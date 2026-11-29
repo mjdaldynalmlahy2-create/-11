@@ -1,0 +1,275 @@
+package com.example
+
+import com.example.core.ai.QuickButtonSpec
+import com.example.core.ai.mergeNewButton
+import com.example.core.common.ArabicTextUtils
+import com.example.core.common.CustomQuickButton
+import com.example.core.common.DateTimeUtils
+import com.example.core.common.MoneyUtils
+import com.example.core.common.QuickExpenseParser
+import com.example.core.common.UuidGenerator
+import com.example.core.database.ExpenseEntity
+import com.example.core.database.SyncState
+import com.example.domain.BudgetCalculator
+import com.example.domain.BudgetHealthStatus
+import com.example.domain.ConsumptionTracker
+import com.example.domain.DuplicateDetector
+import com.example.domain.DuplicateLevel
+import com.example.domain.ImportExportManager
+import com.example.domain.ReportsEngine
+import com.example.domain.TrendDirection
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.Calendar
+import java.util.TimeZone
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class DomainAndSyncTest {
+
+    private fun calMillis(year: Int, month: Int, day: Int, hour: Int = 12, minute: Int = 0): Long {
+        return Calendar.getInstance(TimeZone.getDefault()).apply {
+            set(year, month - 1, day, hour, minute, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    private fun makeExpense(
+        id: String = UuidGenerator.nextId("EXP"),
+        itemName: String,
+        beneficiary: String = "المنزل",
+        amountMajor: Double,
+        spentAt: Long,
+        notes: String = "",
+        editedManually: Boolean = false
+    ): ExpenseEntity {
+        val key = ArabicTextUtils.normalizeArabic(itemName)
+        val minor = MoneyUtils.toMinorUnits(amountMajor)
+        return ExpenseEntity(
+            id = id,
+            itemName = itemName,
+            itemKey = key,
+            beneficiary = beneficiary,
+            amountMinor = minor,
+            notes = notes,
+            dateText = DateTimeUtils.formatOfficialArabicDate(spentAt),
+            amountText = MoneyUtils.formatNumber(minor),
+            spentAt = spentAt,
+            createdAt = spentAt,
+            createdBy = "owner",
+            createdByName = "مدير",
+            updatedAt = spentAt,
+            updatedBy = "owner",
+            editedManually = editedManually,
+            contentSig = ArabicTextUtils.computeContentSig(key, beneficiary, minor, spentAt),
+            syncState = SyncState.SYNCED
+        )
+    }
+
+    @Test
+    fun `smart date parser handles all 9 reference inputs`() {
+        val ref = calMillis(2026, 2, 20)
+
+        fun assertYmd(parsed: Long?, y: Int, m: Int, d: Int) {
+            assertNotNull("Expected valid parsed date for $y-$m-$d", parsed)
+            val c = Calendar.getInstance().apply { timeInMillis = parsed!! }
+            assertEquals(y, c.get(Calendar.YEAR))
+            assertEquals(m, c.get(Calendar.MONTH) + 1)
+            assertEquals(d, c.get(Calendar.DAY_OF_MONTH))
+            assertEquals(12, c.get(Calendar.HOUR_OF_DAY))
+        }
+
+        assertYmd(DateTimeUtils.parseSmartDate("14/1/2026", ref), 2026, 1, 14)
+        assertYmd(DateTimeUtils.parseSmartDate("١٤/١/٢٠٢٦", ref), 2026, 1, 14)
+        assertYmd(DateTimeUtils.parseSmartDate("2026-01-14", ref), 2026, 1, 14)
+        assertYmd(DateTimeUtils.parseSmartDate("14/01", ref), 2026, 1, 14)
+        assertYmd(DateTimeUtils.parseSmartDate("14", ref), 2026, 2, 14)
+        assertYmd(DateTimeUtils.parseSmartDate("اليوم", ref), 2026, 2, 20)
+        assertYmd(DateTimeUtils.parseSmartDate("أمس", ref), 2026, 2, 19)
+        assertYmd(DateTimeUtils.parseSmartDate("14 يناير 2026", ref), 2026, 1, 14)
+        assertNull(DateTimeUtils.parseSmartDate("32/13/2026", ref))
+    }
+
+    @Test
+    fun `official arabic date and 12h time formatting`() {
+        val ts = calMillis(2026, 1, 14, 15, 30)
+        val formattedDate = DateTimeUtils.formatOfficialArabicDate(ts, false)
+        assertTrue(formattedDate.contains("يناير"))
+        assertTrue(formattedDate.contains("2026"))
+        assertEquals("03:30 م", DateTimeUtils.formatTime12Hour(ts, false))
+    }
+
+    @Test
+    fun `arabic normalization unifies alef teh-marbuta diacritics and tatweel`() {
+        assertEquals(
+            ArabicTextUtils.normalizeArabic("أحمد البقالةّ"),
+            ArabicTextUtils.normalizeArabic("احمد البقاله")
+        )
+        assertEquals("قهوه", ArabicTextUtils.normalizeArabic("قَهْـوَة"))
+    }
+
+    @Test
+    fun `budget calculator computes exact percentages statuses and share links`() {
+        val e1 = BudgetCalculator.evaluate("غاز", "غاز", MoneyUtils.toMinorUnits(79.4), MoneyUtils.toMinorUnits(100.0))!!
+        assertEquals(79, e1.percent)
+        assertEquals(BudgetHealthStatus.SAFE, e1.status)
+
+        val e2 = BudgetCalculator.evaluate("غاز", "غاز", MoneyUtils.toMinorUnits(80.0), MoneyUtils.toMinorUnits(100.0))!!
+        assertEquals(80, e2.percent)
+        assertEquals(BudgetHealthStatus.WARNING, e2.status)
+
+        val e3 = BudgetCalculator.evaluate("غاز", "غاز", MoneyUtils.toMinorUnits(100.0), MoneyUtils.toMinorUnits(100.0))!!
+        assertEquals(100, e3.percent)
+        assertEquals(BudgetHealthStatus.WARNING, e3.status)
+
+        val e4 = BudgetCalculator.evaluate("غاز", "غاز", MoneyUtils.toMinorUnits(125.0), MoneyUtils.toMinorUnits(100.0))!!
+        assertEquals(125, e4.percent)
+        assertEquals(BudgetHealthStatus.DANGER, e4.status)
+        assertEquals(1.0f, e4.liquidFraction)
+
+        val link = BudgetCalculator.encodeShareLink(2, 2026, mapOf("غاز" to 5000L), 123456L)
+        val decoded = BudgetCalculator.decodeShareLink(link)!!
+        assertEquals(2, decoded.month)
+        assertEquals(2026, decoded.year)
+        assertEquals(5000L, decoded.budgetsMajor["غاز"])
+    }
+
+    @Test
+    fun `consumption tracker tracks days across months and same-month preview`() {
+        val jan28 = calMillis(2026, 1, 28)
+        val feb1 = calMillis(2026, 2, 1)
+        val feb10 = calMillis(2026, 2, 10)
+
+        val list = listOf(
+            makeExpense(itemName = "حليب", amountMajor = 500.0, spentAt = jan28),
+            makeExpense(itemName = "حليب", amountMajor = 500.0, spentAt = feb1)
+        )
+        val updated = ConsumptionTracker.calculateAllItemsConsumption(list)
+        assertNull(updated[0].daysSinceLast)
+        assertEquals(4, updated[1].daysSinceLast)
+        assertTrue(updated[1].tracked)
+
+        val sameMonthDays = ConsumptionTracker.findPreviousPurchaseInSameMonth("حليب", feb10, updated)
+        assertEquals(9, sameMonthDays)
+    }
+
+    @Test
+    fun `reports engine respects 15 percent monthly trend and 10 percent whatsapp threshold`() {
+        assertEquals(TrendDirection.STABLE, ReportsEngine.evaluateMonthlyTrend(10000L, 11400L))
+        assertEquals(TrendDirection.INCREASE, ReportsEngine.evaluateMonthlyTrend(10000L, 11600L))
+        assertEquals(TrendDirection.DECREASE, ReportsEngine.evaluateMonthlyTrend(10000L, 8400L))
+
+        val jan = calMillis(2026, 1, 10)
+        val feb = calMillis(2026, 2, 10)
+        val report = ReportsEngine.buildWhatsAppReport(
+            expenses = listOf(
+                makeExpense(itemName = "قهوة", amountMajor = 100.0, spentAt = jan),
+                makeExpense(itemName = "قهوة", amountMajor = 109.0, spentAt = feb),
+                makeExpense(itemName = "غاز", amountMajor = 100.0, spentAt = jan),
+                makeExpense(itemName = "غاز", amountMajor = 120.0, spentAt = feb)
+            ),
+            periodLabel = "يناير - فبراير",
+            selectedMonths = setOf("2026-01", "2026-02"),
+            useArabicDigits = false
+        )
+        assertTrue(report.contains("مستقرة"))
+        assertTrue(report.contains("قهوة"))
+        assertTrue(report.contains("غاز"))
+    }
+
+    @Test
+    fun `duplicate detector detects exact, near-time, and smart corrections`() {
+        val t1 = calMillis(2026, 2, 1, 10, 0)
+        val t2 = calMillis(2026, 2, 1, 10, 1)
+        val e1 = makeExpense(itemName = "خبز", amountMajor = 200.0, spentAt = t1)
+        val resExact = DuplicateDetector.checkCandidate(e1.id, null, "خبز", "المنزل", e1.amountMinor, t1, listOf(e1))
+        assertEquals(DuplicateLevel.ID_MATCH, resExact.level)
+
+        val resContent = DuplicateDetector.checkCandidate(null, null, "خبز", "المنزل", e1.amountMinor, t2, listOf(e1))
+        assertEquals(DuplicateLevel.CONTENT_MATCH, resContent.level)
+
+        val resNear = DuplicateDetector.checkCandidate(null, null, "خبز", "أحمد", e1.amountMinor, t2, listOf(e1))
+        assertEquals(DuplicateLevel.NEAR_TIME_MATCH, resNear.level)
+
+        val variants = listOf(
+            makeExpense(itemName = "بقالة", amountMajor = 100.0, spentAt = t1),
+            makeExpense(itemName = "بقاله", amountMajor = 100.0, spentAt = t2)
+        )
+        val suggestions = DuplicateDetector.findSmartCorrections(variants, emptySet())
+        assertEquals(1, suggestions.size)
+    }
+
+    @Test
+    fun `quick expense parser extracts arabic words numbers and dates`() {
+        val ref = calMillis(2026, 2, 20)
+        val p = QuickExpenseParser.parse("اشتريت غاز 3 ألف ونصف أمس", ref)
+        assertEquals("غاز", p.itemName)
+        assertEquals(350_000L, p.amountMinor)
+        assertNotNull(p.spentAtMillis)
+    }
+
+    @Test
+    fun `xlsx round trip and legacy json migration are idempotent with matching totals`() {
+        val t = calMillis(2026, 2, 15)
+        val exp = makeExpense(itemName = "خضار", amountMajor = 1500.0, spentAt = t)
+        val baos = ByteArrayOutputStream()
+        ImportExportManager.exportToXlsx(baos, listOf(exp), emptyList(), emptyMap())
+
+        val preview = ImportExportManager.parseSpreadsheetOrCsv(
+            input = ByteArrayInputStream(baos.toByteArray()),
+            fileName = "export.xlsx",
+            existingExpenses = emptyList(),
+            actorUid = "u1",
+            actorName = "مجد",
+            hiddenItems = emptySet()
+        )
+        assertEquals(1, preview.uniqueRows.size)
+        assertEquals(MoneyUtils.toMinorUnits(1500.0), preview.uniqueRows.first().expense.amountMinor)
+
+        val legacyJson = """
+            {
+              "expenses": {
+                "-Legacy1": {"item": "غاز", "beneficiary": "المنزل", "amount": 3000, "spentAt": $t},
+                "-Legacy2": {"item": "ماء", "beneficiary": "المنزل", "amount": 500, "spentAt": $t}
+              }
+            }
+        """.trimIndent()
+        val firstRun = ImportExportManager.parseBackupOrLegacyJson(legacyJson, emptyList(), "u1", "مجد")
+        assertEquals(2, firstRun.expensesImported)
+        assertTrue(firstRun.totalMatches)
+
+        val secondRun = ImportExportManager.parseBackupOrLegacyJson(legacyJson, firstRun.parsedExpenses, "u1", "مجد")
+        assertEquals(0, secondRun.expensesImported)
+        assertEquals(2, secondRun.expensesSkippedExisting)
+        assertFalse(secondRun.parsedExpenses.isNotEmpty())
+    }
+
+    @Test
+    fun `custom quick button json round trip and merge preserves latest items`() {
+        val spec1 = QuickButtonSpec(
+            label = "قهوة الصباح",
+            emoji = "☕",
+            itemName = "قهوة",
+            beneficiary = "المنزل",
+            amountMajor = 500.0,
+            currency = "YER"
+        )
+        val merged = CustomQuickButton.mergeNewButton(emptyList(), spec1)
+        assertEquals(1, merged.size)
+        val encoded = CustomQuickButton.encodeList(merged)
+        val decoded = CustomQuickButton.decodeList(encoded)
+        assertEquals(1, decoded.size)
+        assertEquals("قهوة الصباح", decoded.first().label)
+        assertEquals(500.0, decoded.first().amountMajor, 0.001)
+        assertEquals("YER", decoded.first().currency)
+    }
+}

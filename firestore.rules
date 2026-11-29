@@ -1,0 +1,512 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function memberPath(fid, uid) {
+      return /databases/$(database)/documents/families/$(fid)/members/$(uid);
+    }
+
+    function isMember(fid) {
+      return isSignedIn() && exists(memberPath(fid, request.auth.uid));
+    }
+
+    function memberData(fid) {
+      return get(memberPath(fid, request.auth.uid)).data;
+    }
+
+    function isActiveMember(fid) {
+      return isMember(fid) && memberData(fid).status == 'ACTIVE';
+    }
+
+    function memberRole(fid) {
+      return memberData(fid).role;
+    }
+
+    function isFamilyOwner(fid) {
+      return isActiveMember(fid) && memberRole(fid) == 'OWNER';
+    }
+
+    function isFamilyEditor(fid) {
+      return isActiveMember(fid) && memberRole(fid) == 'EDITOR';
+    }
+
+    function canWriteFamily(fid) {
+      return isActiveMember(fid) && (memberRole(fid) == 'OWNER' || memberRole(fid) == 'EDITOR');
+    }
+
+    function isValidRole(r) {
+      return r is string && (r == 'OWNER' || r == 'EDITOR' || r == 'VIEWER');
+    }
+
+    function isValidReadableList(arr) {
+      return arr is list && arr.size() >= 1 && arr.size() <= 30 && (arr[0] is string);
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             (!('familyId' in data) || (data.familyId is string && data.familyId.size() <= 128)) &&
+             (!('role' in data) || isValidRole(data.role)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFamily(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.defaultCurrency is string && data.defaultCurrency.size() >= 1 && data.defaultCurrency.size() <= 10 &&
+             isValidReadableList(data.memberUids) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidInvite(data) {
+      return data.familyId is string && isValidId(data.familyId) &&
+             data.familyName is string && data.familyName.size() >= 1 && data.familyName.size() <= 80 &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.role is string && (data.role == 'EDITOR' || data.role == 'VIEWER') &&
+             data.maxUses is int && data.maxUses >= 1 && data.maxUses <= 100 &&
+             data.usedCount is int && data.usedCount >= 0 && data.usedCount <= data.maxUses &&
+             data.revoked is bool &&
+             data.expiresAtMillis is int && data.expiresAtMillis > 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMember(data, fid) {
+      return data.familyId == fid &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidReadableList(data.readableByUids) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             isValidRole(data.role) &&
+             data.status is string && (data.status == 'ACTIVE' || data.status == 'BLOCKED') &&
+             (!('inviteCode' in data) || (data.inviteCode is string && data.inviteCode.size() <= 32)) &&
+             data.joinedAtMillis is int && data.joinedAtMillis > 0 &&
+             data.lastSeenAtMillis is int && data.lastSeenAtMillis > 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSettings(data, fid) {
+      return data.familyId == fid &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidReadableList(data.readableByUids) &&
+             data.blockViewers is bool &&
+             data.hiddenItems is list && data.hiddenItems.size() <= 200 &&
+             (data.hiddenItems.size() == 0 || data.hiddenItems[0] is string) &&
+             data.monthlyBudgetMinor is int && data.monthlyBudgetMinor >= 0 &&
+             data.tickerText is string && data.tickerText.size() <= 1000 &&
+             data.reminderTime is string && data.reminderTime.size() <= 10 &&
+             data.securityStatementEnabled is bool &&
+             data.defaultCurrency is string && data.defaultCurrency.size() >= 1 && data.defaultCurrency.size() <= 10 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidExpense(data, fid) {
+      return data.familyId == fid &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidReadableList(data.readableByUids) &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 120 &&
+             data.itemKey is string && data.itemKey.size() >= 1 && data.itemKey.size() <= 120 &&
+             data.beneficiary is string && data.beneficiary.size() >= 1 && data.beneficiary.size() <= 120 &&
+             data.amountMinor is int && data.amountMinor > 0 &&
+             data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10 &&
+             (!('fxRate' in data) || (data.fxRate is number && data.fxRate > 0)) &&
+             data.notes is string && data.notes.size() <= 2000 &&
+             data.spentAtMillis is int && data.spentAtMillis > 0 &&
+             data.createdAtMillis is int && data.createdAtMillis > 0 &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.version is int && data.version >= 1 &&
+             (!('deletedAtMillis' in data) || (data.deletedAtMillis is int && data.deletedAtMillis > 0)) &&
+             data.hidden is bool &&
+             data.editedManually is bool &&
+             data.contentSig is string && data.contentSig.size() >= 1 && data.contentSig.size() <= 64 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidReceivable(data, fid) {
+      return data.familyId == fid &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidReadableList(data.readableByUids) &&
+             data.person is string && data.person.size() >= 1 && data.person.size() <= 120 &&
+             data.totalMinor is int && data.totalMinor > 0 &&
+             data.type is string && (data.type == 'RECEIVABLE' || data.type == 'DEBT') &&
+             data.dateMillis is int && data.dateMillis > 0 &&
+             (!('dueDateMillis' in data) || (data.dueDateMillis is int && data.dueDateMillis > 0)) &&
+             data.note is string && data.note.size() <= 500 &&
+             data.paid is bool &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80 &&
+             data.version is int && data.version >= 1 &&
+             (!('deletedAtMillis' in data) || (data.deletedAtMillis is int && data.deletedAtMillis > 0)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPayment(data, fid) {
+      return data.familyId == fid &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidReadableList(data.readableByUids) &&
+             data.receivableId is string && isValidId(data.receivableId) &&
+             data.amountMinor is int && data.amountMinor > 0 &&
+             data.paidAtMillis is int && data.paidAtMillis > 0 &&
+             data.note is string && data.note.size() <= 500 &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidNote(data, fid) {
+      return data.familyId == fid &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidReadableList(data.readableByUids) &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+             data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.authorRole is string && data.authorRole.size() >= 1 && data.authorRole.size() <= 20 &&
+             data.type is string && (data.type == 'GENERAL' || data.type == 'FIELD' || data.type == 'EXPENSE') &&
+             (!('relatedExpenseId' in data) || (data.relatedExpenseId is string && data.relatedExpenseId.size() <= 128)) &&
+             (!('relatedItemKey' in data) || (data.relatedItemKey is string && data.relatedItemKey.size() <= 120)) &&
+             data.status is string && (data.status == 'PENDING' || data.status == 'REPLIED') &&
+             (!('adminReply' in data) || (data.adminReply is string && data.adminReply.size() <= 1000)) &&
+             (!('repliedByName' in data) || (data.repliedByName is string && data.repliedByName.size() <= 80)) &&
+             (!('repliedAtMillis' in data) || (data.repliedAtMillis is int && data.repliedAtMillis > 0)) &&
+             data.createdAtMillis is int && data.createdAtMillis > 0 &&
+             (!('deletedAtMillis' in data) || (data.deletedAtMillis is int && data.deletedAtMillis > 0)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBudget(data, fid) {
+      return data.familyId == fid &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidReadableList(data.readableByUids) &&
+             data.itemKey is string && data.itemKey.size() >= 1 && data.itemKey.size() <= 120 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             data.monthlyBudgetMinor is int && data.monthlyBudgetMinor >= 0 &&
+             data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBudgetHistory(data, fid) {
+      return data.familyId == fid &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidReadableList(data.readableByUids) &&
+             data.itemKey is string && data.itemKey.size() >= 1 && data.itemKey.size() <= 120 &&
+             data.oldValueMinor is int && data.oldValueMinor >= 0 &&
+             data.newValueMinor is int && data.newValueMinor >= 0 &&
+             data.source is string && (data.source == 'MANUAL_EDIT' || data.source == 'PLAN' || data.source == 'IMPORT') &&
+             data.note is string && data.note.size() <= 300 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+             data.atMillis is int && data.atMillis > 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAudit(data, fid) {
+      return data.familyId == fid &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidReadableList(data.readableByUids) &&
+             data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 40 &&
+             data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
+             data.action is string && data.action in ['CREATE', 'UPDATE', 'DELETE', 'RESTORE', 'PURGE', 'IMPORT', 'MERGE'] &&
+             data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+             data.atMillis is int && data.atMillis > 0 &&
+             data.diffJson is string && data.diffJson.size() <= 2000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidActivity(data, fid) {
+      return data.familyId == fid &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidReadableList(data.readableByUids) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.role is string && isValidRole(data.role) &&
+             data.atMillis is int && data.atMillis > 0 &&
+             data.deviceLabel is string && data.deviceLabel.size() <= 80 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidFeedback(data, fid) {
+      return data.familyId == fid &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidReadableList(data.readableByUids) &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+             data.comment is string && data.comment.size() <= 1000 &&
+             data.atMillis is int && data.atMillis > 0 &&
+             data.appVersion is string && data.appVersion.size() <= 30 &&
+             data.androidVersion is string && data.androidVersion.size() <= 30 &&
+             data.locale is string && data.locale.size() <= 30 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function inviteDoc(code) {
+      return get(/databases/$(database)/documents/family_invites/$(code)).data;
+    }
+
+    function hasValidInviteForJoin(fid, code, requestedRole) {
+      return code is string && isValidId(code) &&
+             exists(/databases/$(database)/documents/family_invites/$(code)) &&
+             inviteDoc(code).familyId == fid &&
+             inviteDoc(code).revoked == false &&
+             inviteDoc(code).usedCount < inviteDoc(code).maxUses &&
+             inviteDoc(code).role == requestedRole;
+    }
+
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && request.auth.uid == userId;
+      allow create: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+                       incoming().userId == userId &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'familyId', 'role', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+      allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'familyId', 'role', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /family_invites/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(code) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().usedCount == 0 &&
+                       incoming().revoked == false &&
+                       incoming().keys().hasAll(['familyId', 'familyName', 'ownerUid', 'role', 'maxUses', 'usedCount', 'revoked', 'expiresAtMillis', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['familyId', 'familyName', 'ownerUid', 'role', 'maxUses', 'usedCount', 'revoked', 'expiresAtMillis', 'createdAt', 'updatedAt']) &&
+                       isValidInvite(incoming());
+      allow update: if isSignedIn() && isValidId(code) &&
+                       isValidInvite(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().familyId == existing().familyId &&
+                       incoming().role == existing().role &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (existing().ownerUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'maxUses', 'expiresAtMillis', 'updatedAt'])) ||
+                         (existing().revoked == false &&
+                          existing().usedCount < existing().maxUses &&
+                          incoming().usedCount == existing().usedCount + 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidId(code) && existing().ownerUid == request.auth.uid;
+    }
+
+    match /families/{fid} {
+      allow get: if isSignedIn() && isValidId(fid) &&
+                    (existing().ownerUid == request.auth.uid || request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow create: if isSignedIn() && isValidId(fid) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().memberUids.size() == 1 &&
+                       incoming().keys().hasAll(['name', 'ownerUid', 'defaultCurrency', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'ownerUid', 'defaultCurrency', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       isValidFamily(incoming());
+      allow update: if isSignedIn() && isValidId(fid) &&
+                       isValidFamily(incoming()) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (existing().ownerUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'defaultCurrency', 'memberUids', 'updatedAt'])) ||
+                         (existsAfter(memberPath(fid, request.auth.uid)) &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                          request.auth.uid in incoming().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidId(fid) && existing().ownerUid == request.auth.uid;
+
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(memberUid) &&
+                      (request.auth.uid == memberUid || request.auth.uid in existing().readableByUids);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow create: if isSignedIn() && isValidId(memberUid) &&
+                         isValidMember(incoming(), fid) &&
+                         incoming().uid == memberUid &&
+                         (
+                           (request.auth.uid == memberUid &&
+                            incoming().role == 'OWNER' &&
+                            incoming().ownerUid == request.auth.uid &&
+                            incoming().status == 'ACTIVE' &&
+                            getAfter(/databases/$(database)/documents/families/$(fid)).data.ownerUid == request.auth.uid) ||
+                           (request.auth.uid == memberUid &&
+                            (incoming().role == 'EDITOR' || incoming().role == 'VIEWER') &&
+                            incoming().status == 'ACTIVE' &&
+                            ('inviteCode' in incoming()) &&
+                            hasValidInviteForJoin(fid, incoming().inviteCode, incoming().role))
+                         );
+        allow update: if isSignedIn() && isValidId(memberUid) &&
+                         isValidMember(incoming(), fid) &&
+                         incoming().uid == existing().uid &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           (isFamilyOwner(fid) &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'displayName', 'readableByUids', 'lastSeenAtMillis', 'updatedAt'])) ||
+                           (request.auth.uid == memberUid &&
+                            incoming().role == existing().role &&
+                            incoming().status == existing().status &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'lastSeenAtMillis', 'updatedAt']))
+                         );
+        allow delete: if isSignedIn() && isValidId(memberUid) && isFamilyOwner(fid) && memberUid != existing().ownerUid;
+      }
+
+      match /settings/{settingId} {
+        allow get: if isSignedIn() && isValidId(settingId) && isActiveMember(fid);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow create: if isSignedIn() && isValidId(settingId) && isValidSettings(incoming(), fid) &&
+                         (isFamilyOwner(fid) ||
+                          (existsAfter(memberPath(fid, request.auth.uid)) &&
+                           getAfter(memberPath(fid, request.auth.uid)).data.role == 'OWNER' &&
+                           getAfter(memberPath(fid, request.auth.uid)).data.status == 'ACTIVE' &&
+                           getAfter(memberPath(fid, request.auth.uid)).data.ownerUid == request.auth.uid));
+        allow update: if isSignedIn() && isValidId(settingId) && isFamilyOwner(fid) &&
+                         isValidSettings(incoming(), fid) &&
+                         incoming().familyId == existing().familyId &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().createdAt == existing().createdAt;
+        allow delete: if false;
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isSignedIn() && isValidId(expenseId) && isActiveMember(fid) &&
+                      (request.auth.uid in existing().readableByUids);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow create: if isSignedIn() && isValidId(expenseId) &&
+                         canWriteFamily(fid) &&
+                         incoming().createdBy == request.auth.uid &&
+                         isValidExpense(incoming(), fid);
+        allow update: if isSignedIn() && isValidId(expenseId) &&
+                         isValidExpense(incoming(), fid) &&
+                         incoming().familyId == existing().familyId &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().createdBy == existing().createdBy &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           isFamilyOwner(fid) ||
+                           (isFamilyEditor(fid) && existing().createdBy == request.auth.uid &&
+                            !('deletedAtMillis' in incoming()) && !('deletedAtMillis' in existing()))
+                         );
+        allow delete: if isSignedIn() && isValidId(expenseId) && isFamilyOwner(fid);
+      }
+
+      match /receivables/{recId} {
+        allow get: if isSignedIn() && isValidId(recId) && isActiveMember(fid) &&
+                      (request.auth.uid in existing().readableByUids);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow create: if isSignedIn() && isValidId(recId) && canWriteFamily(fid) &&
+                         incoming().createdBy == request.auth.uid && isValidReceivable(incoming(), fid);
+        allow update: if isSignedIn() && isValidId(recId) && canWriteFamily(fid) &&
+                         isValidReceivable(incoming(), fid) &&
+                         incoming().createdBy == existing().createdBy &&
+                         incoming().createdAt == existing().createdAt &&
+                         (isFamilyOwner(fid) || (isFamilyEditor(fid) && !('deletedAtMillis' in incoming()) && !('deletedAtMillis' in existing())));
+        allow delete: if isSignedIn() && isValidId(recId) && isFamilyOwner(fid);
+      }
+
+      match /payments/{payId} {
+        allow get: if isSignedIn() && isValidId(payId) && isActiveMember(fid) &&
+                      (request.auth.uid in existing().readableByUids);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow create: if isSignedIn() && isValidId(payId) && canWriteFamily(fid) &&
+                         incoming().createdBy == request.auth.uid && isValidPayment(incoming(), fid);
+        allow update: if isSignedIn() && isValidId(payId) && isFamilyOwner(fid) &&
+                         isValidPayment(incoming(), fid) &&
+                         incoming().createdAt == existing().createdAt;
+        allow delete: if isSignedIn() && isValidId(payId) && isFamilyOwner(fid);
+      }
+
+      match /notes/{noteId} {
+        allow get: if isSignedIn() && isValidId(noteId) && isActiveMember(fid) &&
+                      (request.auth.uid in existing().readableByUids);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow create: if isSignedIn() && isValidId(noteId) && isActiveMember(fid) &&
+                         incoming().authorUid == request.auth.uid && isValidNote(incoming(), fid);
+        allow update: if isSignedIn() && isValidId(noteId) && isFamilyOwner(fid) &&
+                         isValidNote(incoming(), fid) &&
+                         incoming().authorUid == existing().authorUid &&
+                         incoming().createdAt == existing().createdAt;
+        allow delete: if isSignedIn() && isValidId(noteId) && isFamilyOwner(fid);
+      }
+
+      match /budgets/{budgetId} {
+        allow get: if isSignedIn() && isValidId(budgetId) && isActiveMember(fid) &&
+                      (request.auth.uid in existing().readableByUids);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow create: if isSignedIn() && isValidId(budgetId) && isFamilyOwner(fid) && isValidBudget(incoming(), fid);
+        allow update: if isSignedIn() && isValidId(budgetId) && isFamilyOwner(fid) &&
+                         isValidBudget(incoming(), fid) && incoming().createdAt == existing().createdAt;
+        allow delete: if isSignedIn() && isValidId(budgetId) && isFamilyOwner(fid);
+      }
+
+      match /budgetHistory/{historyId} {
+        allow get: if isSignedIn() && isValidId(historyId) && isActiveMember(fid) &&
+                      (request.auth.uid in existing().readableByUids);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow create: if isSignedIn() && isValidId(historyId) && isFamilyOwner(fid) && isValidBudgetHistory(incoming(), fid);
+        allow update, delete: if false;
+      }
+
+      match /audit/{auditId} {
+        allow get: if isSignedIn() && isValidId(auditId) && isFamilyOwner(fid);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow create: if isSignedIn() && isValidId(auditId) && canWriteFamily(fid) &&
+                         incoming().actorUid == request.auth.uid && isValidAudit(incoming(), fid);
+        allow update, delete: if false;
+      }
+
+      match /activity/{activityId} {
+        allow get: if isSignedIn() && isValidId(activityId) && isFamilyOwner(fid);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow create: if isSignedIn() && isValidId(activityId) && isActiveMember(fid) &&
+                         incoming().uid == request.auth.uid && isValidActivity(incoming(), fid);
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(activityId) && isFamilyOwner(fid);
+      }
+
+      match /feedback/{feedbackId} {
+        allow get: if isSignedIn() && isValidId(feedbackId) && isActiveMember(fid) &&
+                      (request.auth.uid in existing().readableByUids);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow create: if isSignedIn() && isValidId(feedbackId) && isActiveMember(fid) &&
+                         incoming().uid == request.auth.uid && isValidFeedback(incoming(), fid);
+        allow update, delete: if false;
+      }
+    }
+  }
+}

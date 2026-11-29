@@ -1,0 +1,340 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated Google user profile and active family pointer",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "familyId": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "EDITOR", "VIEWER"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "Family": {
+      "title": "Family",
+      "description": "Family workspace root document",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "defaultCurrency": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "ownerUid", "defaultCurrency", "memberUids", "createdAt", "updatedAt"]
+    },
+    "FamilyInvite": {
+      "title": "FamilyInvite",
+      "description": "Invite code issued by family owner for joining as EDITOR or VIEWER",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "familyName": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "role": { "type": "string", "enum": ["EDITOR", "VIEWER"] },
+        "maxUses": { "type": "integer" },
+        "usedCount": { "type": "integer" },
+        "revoked": { "type": "boolean" },
+        "expiresAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "familyName", "ownerUid", "role", "maxUses", "usedCount", "revoked", "expiresAtMillis", "createdAt", "updatedAt"]
+    },
+    "FamilyMember": {
+      "title": "FamilyMember",
+      "description": "Family member record and access status",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "readableByUids": { "type": "array" },
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "EDITOR", "VIEWER"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "BLOCKED"] },
+        "inviteCode": { "type": "string" },
+        "joinedAtMillis": { "type": "integer" },
+        "lastSeenAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "ownerUid", "readableByUids", "uid", "displayName", "role", "status", "joinedAtMillis", "lastSeenAtMillis", "createdAt", "updatedAt"]
+    },
+    "FamilySettings": {
+      "title": "FamilySettings",
+      "description": "Shared family settings synced across devices",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "readableByUids": { "type": "array" },
+        "blockViewers": { "type": "boolean" },
+        "hiddenItems": { "type": "array" },
+        "monthlyBudgetMinor": { "type": "integer" },
+        "tickerText": { "type": "string" },
+        "reminderTime": { "type": "string" },
+        "securityStatementEnabled": { "type": "boolean" },
+        "defaultCurrency": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "ownerUid", "readableByUids", "blockViewers", "hiddenItems", "monthlyBudgetMinor", "tickerText", "reminderTime", "securityStatementEnabled", "defaultCurrency", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Family expense item synced with soft-delete tombstone and conflict versioning",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "readableByUids": { "type": "array" },
+        "itemName": { "type": "string" },
+        "itemKey": { "type": "string" },
+        "beneficiary": { "type": "string" },
+        "amountMinor": { "type": "integer" },
+        "currency": { "type": "string" },
+        "fxRate": { "type": "number" },
+        "notes": { "type": "string" },
+        "spentAtMillis": { "type": "integer" },
+        "createdAtMillis": { "type": "integer" },
+        "createdBy": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "version": { "type": "integer" },
+        "deletedAtMillis": { "type": "integer" },
+        "hidden": { "type": "boolean" },
+        "editedManually": { "type": "boolean" },
+        "contentSig": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "ownerUid", "readableByUids", "itemName", "itemKey", "beneficiary", "amountMinor", "currency", "notes", "spentAtMillis", "createdAtMillis", "createdBy", "createdByName", "updatedBy", "version", "hidden", "editedManually", "contentSig", "createdAt", "updatedAt"]
+    },
+    "Receivable": {
+      "title": "Receivable",
+      "description": "Receivable or Debt record",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "readableByUids": { "type": "array" },
+        "person": { "type": "string" },
+        "totalMinor": { "type": "integer" },
+        "type": { "type": "string", "enum": ["RECEIVABLE", "DEBT"] },
+        "dateMillis": { "type": "integer" },
+        "dueDateMillis": { "type": "integer" },
+        "note": { "type": "string" },
+        "paid": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "version": { "type": "integer" },
+        "deletedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "ownerUid", "readableByUids", "person", "totalMinor", "type", "dateMillis", "note", "paid", "createdBy", "createdByName", "version", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Partial or full payment toward a receivable or debt",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "readableByUids": { "type": "array" },
+        "receivableId": { "type": "string" },
+        "amountMinor": { "type": "integer" },
+        "paidAtMillis": { "type": "integer" },
+        "note": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "ownerUid", "readableByUids", "receivableId", "amountMinor", "paidAtMillis", "note", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Note": {
+      "title": "Note",
+      "description": "Family note or feedback on an expense or category with admin reply",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "readableByUids": { "type": "array" },
+        "text": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorRole": { "type": "string" },
+        "type": { "type": "string", "enum": ["GENERAL", "FIELD", "EXPENSE"] },
+        "relatedExpenseId": { "type": "string" },
+        "relatedItemKey": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "REPLIED"] },
+        "adminReply": { "type": "string" },
+        "repliedByName": { "type": "string" },
+        "repliedAtMillis": { "type": "integer" },
+        "createdAtMillis": { "type": "integer" },
+        "deletedAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "ownerUid", "readableByUids", "text", "authorUid", "authorName", "authorRole", "type", "status", "createdAtMillis", "createdAt", "updatedAt"]
+    },
+    "ItemBudget": {
+      "title": "ItemBudget",
+      "description": "Monthly budget assigned to a normalized itemKey",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "readableByUids": { "type": "array" },
+        "itemKey": { "type": "string" },
+        "displayName": { "type": "string" },
+        "monthlyBudgetMinor": { "type": "integer" },
+        "updatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "ownerUid", "readableByUids", "itemKey", "displayName", "monthlyBudgetMinor", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "BudgetHistory": {
+      "title": "BudgetHistory",
+      "description": "Budget edit history entry",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "readableByUids": { "type": "array" },
+        "itemKey": { "type": "string" },
+        "oldValueMinor": { "type": "integer" },
+        "newValueMinor": { "type": "integer" },
+        "source": { "type": "string", "enum": ["MANUAL_EDIT", "PLAN", "IMPORT"] },
+        "note": { "type": "string" },
+        "actorName": { "type": "string" },
+        "atMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "ownerUid", "readableByUids", "itemKey", "oldValueMinor", "newValueMinor", "source", "note", "actorName", "atMillis", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only audit trail",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "readableByUids": { "type": "array" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "action": { "type": "string", "enum": ["CREATE", "UPDATE", "DELETE", "RESTORE", "PURGE", "IMPORT", "MERGE"] },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "atMillis": { "type": "integer" },
+        "diffJson": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "ownerUid", "readableByUids", "entityType", "entityId", "action", "actorUid", "actorName", "atMillis", "diffJson", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Visitor entry log",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "readableByUids": { "type": "array" },
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string" },
+        "atMillis": { "type": "integer" },
+        "deviceLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "ownerUid", "readableByUids", "uid", "displayName", "role", "atMillis", "deviceLabel", "createdAt"]
+    },
+    "Feedback": {
+      "title": "Feedback",
+      "description": "Viewer app rating and comment",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "readableByUids": { "type": "array" },
+        "uid": { "type": "string" },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string" },
+        "atMillis": { "type": "integer" },
+        "appVersion": { "type": "string" },
+        "androidVersion": { "type": "string" },
+        "locale": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["familyId", "ownerUid", "readableByUids", "uid", "rating", "comment", "atMillis", "appVersion", "androidVersion", "locale", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile document"
+    },
+    "/family_invites/{code}": {
+      "schema": { "$ref": "#/entities/FamilyInvite" },
+      "description": "Invite codes for joining a family"
+    },
+    "/families/{fid}": {
+      "schema": { "$ref": "#/entities/Family" },
+      "description": "Family root workspace"
+    },
+    "/families/{fid}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/FamilyMember" },
+      "description": "Members of the family"
+    },
+    "/families/{fid}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/FamilySettings" },
+      "description": "Shared family settings"
+    },
+    "/families/{fid}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Synced family expenses"
+    },
+    "/families/{fid}/receivables/{recId}": {
+      "schema": { "$ref": "#/entities/Receivable" },
+      "description": "Receivables and debts"
+    },
+    "/families/{fid}/payments/{payId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Payments toward receivables/debts"
+    },
+    "/families/{fid}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/Note" },
+      "description": "Family notes and replies"
+    },
+    "/families/{fid}/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/ItemBudget" },
+      "description": "Item monthly budgets"
+    },
+    "/families/{fid}/budgetHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/BudgetHistory" },
+      "description": "Budget modification history"
+    },
+    "/families/{fid}/audit/{auditId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only audit trail"
+    },
+    "/families/{fid}/activity/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Member activity / visitor log"
+    },
+    "/families/{fid}/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/Feedback" },
+      "description": "Viewer ratings and comments"
+    }
+  }
+}

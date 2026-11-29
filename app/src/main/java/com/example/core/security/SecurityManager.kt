@@ -1,0 +1,273 @@
+package com.example.core.security
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.security.KeyStore
+import java.security.MessageDigest
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+private val Context.securityDataStore by preferencesDataStore(name = "family_security_store")
+
+data class LockoutState(
+    val failedAttempts: Int = 0,
+    val lockedUntilMillis: Long = 0L,
+    val lockoutLevel: Int = 0
+) {
+    fun isLocked(nowMillis: Long = System.currentTimeMillis()): Boolean = lockedUntilMillis > nowMillis
+    fun remainingMinutes(nowMillis: Long = System.currentTimeMillis()): Int {
+        val diff = lockedUntilMillis - nowMillis
+        if (diff <= 0) return 0
+        return ((diff + 59_999L) / 60_000L).toInt().coerceAtLeast(1)
+    }
+}
+
+class SecurityManager(private val context: Context) {
+
+    private object Keys {
+        val FAILED_ATTEMPTS = intPreferencesKey("sec_failed_attempts")
+        val LOCKED_UNTIL = longPreferencesKey("sec_locked_until")
+        val LOCKOUT_LEVEL = intPreferencesKey("sec_lockout_level")
+        val BIOMETRIC_ENABLED = booleanPreferencesKey("sec_biometric_enabled")
+        val APP_LOCK_ENABLED = booleanPreferencesKey("sec_app_lock_enabled")
+        val FLAG_SECURE_ENABLED = booleanPreferencesKey("sec_flag_secure")
+        val ENCRYPTED_PIN_HASH = stringPreferencesKey("sec_pin_hash_enc")
+        val ENCRYPTED_SECRET_ACCESS_HASH = stringPreferencesKey("sec_secret_access_hash_enc")
+        val LAST_BACKGROUND_MS = longPreferencesKey("sec_last_bg_ms")
+    }
+
+    val lockoutFlow: Flow<LockoutState> = context.securityDataStore.data.map { prefs ->
+        LockoutState(
+            failedAttempts = prefs[Keys.FAILED_ATTEMPTS] ?: 0,
+            lockedUntilMillis = prefs[Keys.LOCKED_UNTIL] ?: 0L,
+            lockoutLevel = prefs[Keys.LOCKOUT_LEVEL] ?: 0
+        )
+    }
+
+    val biometricEnabledFlow: Flow<Boolean> = context.securityDataStore.data.map { it[Keys.BIOMETRIC_ENABLED] ?: false }
+    val appLockEnabledFlow: Flow<Boolean> = context.securityDataStore.data.map { it[Keys.APP_LOCK_ENABLED] ?: false }
+    val flagSecureEnabledFlow: Flow<Boolean> = context.securityDataStore.data.map { it[Keys.FLAG_SECURE_ENABLED] ?: false }
+    val hasLocalPinFlow: Flow<Boolean> = context.securityDataStore.data.map { !it[Keys.ENCRYPTED_PIN_HASH].isNullOrBlank() }
+
+    suspend fun recordFailedAttempt(nowMillis: Long = System.currentTimeMillis()): LockoutState {
+        var nextState = LockoutState()
+        context.securityDataStore.edit { prefs ->
+            val currentAttempts = (prefs[Keys.FAILED_ATTEMPTS] ?: 0) + 1
+            val currentLevel = prefs[Keys.LOCKOUT_LEVEL] ?: 0
+            if (currentAttempts >= 3) {
+                val minutes = when (currentLevel) {
+                    0 -> 15L
+                    1 -> 30L
+                    else -> 60L
+                }
+                val until = nowMillis + minutes * 60_000L
+                prefs[Keys.FAILED_ATTEMPTS] = 0
+                prefs[Keys.LOCKED_UNTIL] = until
+                prefs[Keys.LOCKOUT_LEVEL] = currentLevel + 1
+                nextState = LockoutState(0, until, currentLevel + 1)
+            } else {
+                prefs[Keys.FAILED_ATTEMPTS] = currentAttempts
+                nextState = LockoutState(currentAttempts, prefs[Keys.LOCKED_UNTIL] ?: 0L, currentLevel)
+            }
+        }
+        return nextState
+    }
+
+    suspend fun resetLockout() {
+        context.securityDataStore.edit { prefs ->
+            prefs[Keys.FAILED_ATTEMPTS] = 0
+            prefs[Keys.LOCKED_UNTIL] = 0L
+            prefs[Keys.LOCKOUT_LEVEL] = 0
+        }
+    }
+
+    suspend fun setBiometricEnabled(enabled: Boolean) {
+        context.securityDataStore.edit { it[Keys.BIOMETRIC_ENABLED] = enabled }
+    }
+
+    suspend fun setAppLockEnabled(enabled: Boolean) {
+        context.securityDataStore.edit { it[Keys.APP_LOCK_ENABLED] = enabled }
+    }
+
+    suspend fun setFlagSecureEnabled(enabled: Boolean) {
+        context.securityDataStore.edit { it[Keys.FLAG_SECURE_ENABLED] = enabled }
+    }
+
+    suspend fun recordBackgroundTimestamp(millis: Long = System.currentTimeMillis()) {
+        context.securityDataStore.edit { it[Keys.LAST_BACKGROUND_MS] = millis }
+    }
+
+    suspend fun shouldPromptAppLock(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val prefs = context.securityDataStore.data.first()
+        val enabled = prefs[Keys.APP_LOCK_ENABLED] ?: false
+        if (!enabled) return false
+        val lastBg = prefs[Keys.LAST_BACKGROUND_MS] ?: 0L
+        return lastBg > 0L && (nowMillis - lastBg) > 30_000L
+    }
+
+    suspend fun saveLocalPin(pin: String) {
+        val hash = sha256(pin)
+        val encrypted = encryptWithKeystore(hash)
+        context.securityDataStore.edit { it[Keys.ENCRYPTED_PIN_HASH] = encrypted }
+    }
+
+    suspend fun hasLocalPin(): Boolean {
+        val prefs = context.securityDataStore.data.first()
+        return !prefs[Keys.ENCRYPTED_PIN_HASH].isNullOrBlank()
+    }
+
+    suspend fun verifyLocalPin(pin: String): Boolean {
+        val prefs = context.securityDataStore.data.first()
+        val encrypted = prefs[Keys.ENCRYPTED_PIN_HASH] ?: return false
+        val expected = decryptWithKeystore(encrypted) ?: return false
+        return MessageDigest.isEqual(
+            expected.toByteArray(Charsets.UTF_8),
+            sha256(pin).toByteArray(Charsets.UTF_8)
+        )
+    }
+
+    suspend fun setSecretAccessPassword(password: String) {
+        val digestHex = iteratedSaltedSha256Hex(password.trim())
+        val encrypted = encryptWithKeystore(digestHex)
+        context.securityDataStore.edit { it[Keys.ENCRYPTED_SECRET_ACCESS_HASH] = encrypted }
+    }
+
+    suspend fun verifySecretAccessPassword(password: String): Boolean {
+        val trimmed = password.trim()
+        if (trimmed.isEmpty()) return false
+        val prefs = context.securityDataStore.data.first()
+        val customEnc = prefs[Keys.ENCRYPTED_SECRET_ACCESS_HASH]
+        val expectedHex = if (!customEnc.isNullOrBlank()) {
+            decryptWithKeystore(customEnc) ?: return false
+        } else {
+            DEFAULT_SECRET_ACCESS_DIGEST_HEX
+        }
+        val actualHex = iteratedSaltedSha256Hex(trimmed)
+        return MessageDigest.isEqual(
+            actualHex.toByteArray(Charsets.UTF_8),
+            expectedHex.toByteArray(Charsets.UTF_8)
+        )
+    }
+
+    fun isBiometricAvailable(): Boolean {
+        val bm = BiometricManager.from(context)
+        val res = bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+        return res == BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    fun showBiometricPrompt(
+        activity: FragmentActivity,
+        title: String = "التحقق من الهوية",
+        subtitle: String = "استخدم البصمة أو قفل الجهاز للمتابعة",
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val executor = ContextCompat.getMainExecutor(activity)
+        val prompt = BiometricPrompt(
+            activity,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    onSuccess()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    onError(errString.toString())
+                }
+
+                override fun onAuthenticationFailed() {
+                    onError("لم يتم التعرف على البصمة")
+                }
+            }
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setSubtitle(subtitle)
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+            .build()
+        prompt.authenticate(info)
+    }
+
+    private fun sha256(raw: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun iteratedSaltedSha256Hex(secret: String): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        var bytes = md.digest("$SECRET_ACCESS_SALT:$secret".toByteArray(Charsets.UTF_8))
+        repeat(9999) {
+            bytes = md.digest(bytes)
+        }
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    companion object {
+        private const val SECRET_ACCESS_SALT = "fam_exp_secret_v2_salt_2026"
+        private const val DEFAULT_SECRET_ACCESS_DIGEST_HEX =
+            "e1ce5097f17b0e3cd38ecf08b6d6a041e35bf3561273da919cc5f4ef69a80768"
+    }
+
+    private fun getOrCreateKey(): SecretKey {
+        val alias = "family_expenses_sec_key"
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(
+                alias,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build()
+        )
+        return gen.generateKey()
+    }
+
+    private fun encryptWithKeystore(plain: String): String {
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            val iv = cipher.iv
+            val enc = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+            Base64.encodeToString(iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(enc, Base64.NO_WRAP)
+        } catch (_: Exception) {
+            plain
+        }
+    }
+
+    private fun decryptWithKeystore(encoded: String): String? {
+        return try {
+            val parts = encoded.split(":")
+            if (parts.size != 2) return encoded
+            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+            val enc = Base64.decode(parts[1], Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(enc), Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
+    }
+}

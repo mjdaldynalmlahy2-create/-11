@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="add_expense"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_input_add"
+        android:shortcutShortLabel="@string/shortcut_add_expense"
+        android:shortcutLongLabel="@string/shortcut_add_expense">
+        <intent
+            android:action="com.aistudio.familyexpenses.ACTION_ADD_EXPENSE"
+            android:targetPackage="com.aistudio.familyexpenses.mjkxqr"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="view_expenses"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_agenda"
+        android:shortcutShortLabel="@string/shortcut_view_expenses"
+        android:shortcutLongLabel="@string/shortcut_view_expenses">
+        <intent
+            android:action="com.aistudio.familyexpenses.ACTION_VIEW_EXPENSES"
+            android:targetPackage="com.aistudio.familyexpenses.mjkxqr"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>
