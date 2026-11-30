@@ -134,7 +134,7 @@ test("Owner can create and update expense; Viewer can read non-hidden but cannot
       .set({
         familyId: FAMILY_ID,
         ownerUid: OWNER_UID,
-        readableByUids: [OWNER_UID, VIEWER_UID],
+        readableByUids: [OWNER_UID, VIEWER_UID, STRANGER_UID],
         itemName: "خضار",
         itemKey: "خضار",
         beneficiary: "البيت",
@@ -198,6 +198,16 @@ test("Owner can create and update expense; Viewer can read non-hidden but cannot
   if (viewerSnap.size !== 1) {
     throw new Error(`Expected 1 visible expense for viewer, got ${viewerSnap.size}`);
   }
+
+  // A foreign UID listed in readableByUids is not a substitute for family membership.
+  await assertFails(
+    strangerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("expenses")
+      .where("readableByUids", "array-contains", STRANGER_UID)
+      .get()
+  );
 
   // Viewer cannot get hidden expense directly
   await assertFails(
@@ -503,5 +513,26 @@ test("A valid unexpired invitation can be consumed exactly once", async () => {
   batch.update(inviteRef, { usedCount: 1, updatedAt: now });
 
   await assertSucceeds(batch.commit());
+});
+\n
+
+test("User profile cannot grant a role that is not backed by an active family membership", async () => {
+  await seedFamilyAndMembers();
+  const viewerDb = testEnv.authenticatedContext(VIEWER_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+  const userRef = viewerDb.collection("users").doc(VIEWER_UID);
+
+  await assertSucceeds(userRef.set({
+    userId: VIEWER_UID,
+    displayName: "علي",
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  await assertFails(userRef.update({
+    familyId: FAMILY_ID,
+    role: "OWNER",
+    updatedAt: new Date(),
+  }));
 });
 \n
