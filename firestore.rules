@@ -473,16 +473,16 @@ service cloud.firestore {
                          incoming().createdBy == request.auth.uid &&
                          isValidPayment(incoming(), fid) &&
                          incoming().ownerUid == get(/databases/$(database)/documents/families/$(fid)).data.ownerUid &&
-                         exists(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)) &&
-                         get(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)).data.familyId == fid;
+                         existsAfter(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)) &&
+                         getAfter(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)).data.familyId == fid;
         allow update: if isSignedIn() && isValidId(payId) && isFamilyOwner(fid) &&
                          isValidPayment(incoming(), fid) &&
                          incoming().familyId == existing().familyId &&
                          incoming().ownerUid == existing().ownerUid &&
                          incoming().ownerUid == get(/databases/$(database)/documents/families/$(fid)).data.ownerUid &&
                          incoming().receivableId == existing().receivableId &&
-                         exists(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)) &&
-                         get(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)).data.familyId == fid &&
+                         existsAfter(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)) &&
+                         getAfter(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)).data.familyId == fid &&
                          incoming().createdAt == existing().createdAt;
         allow delete: if isSignedIn() && isValidId(payId) && isFamilyOwner(fid);
       }
