@@ -547,7 +547,8 @@ test("A valid unexpired invitation can be consumed exactly once", async () => {
   });
   await assertFails(secondBatch.commit());
 });
-\n
+
+
 
 test("User profile cannot grant a role that is not backed by an active family membership", async () => {
   await seedFamilyAndMembers();
