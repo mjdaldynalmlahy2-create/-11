@@ -277,7 +277,10 @@ service cloud.firestore {
     function hasValidInviteForJoin(fid, code, requestedRole) {
       return code is string && isValidId(code) &&
              exists(/databases/$(database)/documents/family_invites/$(code)) &&
+             exists(/databases/$(database)/documents/families/$(fid)) &&
              inviteDoc(code).familyId == fid &&
+             inviteDoc(code).ownerUid == get(/databases/$(database)/documents/families/$(fid)).data.ownerUid &&
+             inviteDoc(code).expiresAtMillis > request.time.toMillis() &&
              inviteDoc(code).revoked == false &&
              inviteDoc(code).usedCount < inviteDoc(code).maxUses &&
              inviteDoc(code).role == requestedRole;
@@ -303,6 +306,9 @@ service cloud.firestore {
       allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
       allow create: if isSignedIn() && isValidId(code) &&
                        incoming().ownerUid == request.auth.uid &&
+                       isFamilyOwner(incoming().familyId) &&
+                       get(/databases/$(database)/documents/families/$(incoming().familyId)).data.ownerUid == request.auth.uid &&
+                       incoming().expiresAtMillis > request.time.toMillis() &&
                        incoming().usedCount == 0 &&
                        incoming().revoked == false &&
                        incoming().keys().hasAll(['familyId', 'familyName', 'ownerUid', 'role', 'maxUses', 'usedCount', 'revoked', 'expiresAtMillis', 'createdAt', 'updatedAt']) &&
@@ -318,7 +324,12 @@ service cloud.firestore {
                          (existing().ownerUid == request.auth.uid &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'maxUses', 'expiresAtMillis', 'updatedAt'])) ||
                          (existing().revoked == false &&
+                          existing().expiresAtMillis > request.time.toMillis() &&
                           existing().usedCount < existing().maxUses &&
+                          existsAfter(memberPath(existing().familyId, request.auth.uid)) &&
+                          getAfter(memberPath(existing().familyId, request.auth.uid)).data.inviteCode == code &&
+                          getAfter(memberPath(existing().familyId, request.auth.uid)).data.role == existing().role &&
+                          getAfter(memberPath(existing().familyId, request.auth.uid)).data.status == 'ACTIVE' &&
                           incoming().usedCount == existing().usedCount + 1 &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt']))
                        );
