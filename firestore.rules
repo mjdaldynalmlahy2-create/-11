@@ -34,7 +34,11 @@ service cloud.firestore {
     }
 
     function isActiveMember(fid) {
-      return isMember(fid) && memberData(fid).status == 'ACTIVE';
+      return isMember(fid) &&
+             memberData(fid).familyId == fid &&
+             memberData(fid).status == 'ACTIVE' &&
+             exists(/databases/$(database)/documents/families/$(fid)) &&
+             request.auth.uid in get(/databases/$(database)/documents/families/$(fid)).data.memberUids;
     }
 
     function memberRole(fid) {
