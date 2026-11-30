@@ -221,10 +221,8 @@ class FirestoreRemoteDataSource(
             if (invite.expiresAtMillis < System.currentTimeMillis()) return Result.failure(IllegalStateException("انتهت صلاحية رمز الدعوة"))
 
             val fid = invite.familyId
-            val famSnap = withTimeout(10_000L) { db.collection("families").document(fid).get().await() }
-            val fam = famSnap.toObject(FamilyDoc::class.java)
-                ?: return Result.failure(IllegalStateException("العائلة غير موجودة"))
-            val updatedMembers = (fam.memberUids + uid).distinct()
+            // A pending invite grants permission to join, not to read the family document.
+            // Membership is appended atomically with the member document and invite counter.
             val now = System.currentTimeMillis()
             val cleanVisitor = visitorName.trim().ifBlank { "مشاهد" }.take(80)
             val userRef = db.collection("users").document(uid)
@@ -251,15 +249,13 @@ class FirestoreRemoteDataSource(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
-            if (uid !in fam.memberUids) {
-                batch.update(
-                    db.collection("families").document(fid),
-                    mapOf(
-                        "memberUids" to updatedMembers,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+            batch.update(
+                db.collection("families").document(fid),
+                mapOf(
+                    "memberUids" to FieldValue.arrayUnion(uid),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
-            }
+            )
             batch.update(
                 db.collection("family_invites").document(code),
                 mapOf(
