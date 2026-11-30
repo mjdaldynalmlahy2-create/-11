@@ -17,7 +17,7 @@ local.properties
 .env
 debug.keystore
 *-debug.log
- 
+
 # Signing material and local credentials must never be committed
 *.jks
 *.keystore
