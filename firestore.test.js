@@ -536,3 +536,52 @@ test("User profile cannot grant a role that is not backed by an active family me
   }));
 });
 \n
+
+test("Payments must reference an existing receivable in the same family", async () => {
+  await seedFamilyAndMembers();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+  const familyRef = ownerDb.collection("families").doc(FAMILY_ID);
+  const receivableRef = familyRef.collection("receivables").doc("REC-1");
+
+  await assertSucceeds(receivableRef.set({
+    familyId: FAMILY_ID,
+    ownerUid: OWNER_UID,
+    readableByUids: [OWNER_UID, VIEWER_UID],
+    person: "عبدالله",
+    totalMinor: 250000,
+    type: "RECEIVABLE",
+    dateMillis: Date.now() - 2000,
+    note: "مبلغ مستحق",
+    paid: false,
+    createdBy: OWNER_UID,
+    createdByName: "مجد الدين",
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  const validPayment = {
+    familyId: FAMILY_ID,
+    ownerUid: OWNER_UID,
+    readableByUids: [OWNER_UID, VIEWER_UID],
+    receivableId: "REC-1",
+    amountMinor: 50000,
+    paidAtMillis: Date.now() - 1000,
+    note: "دفعة أولى",
+    createdBy: OWNER_UID,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await assertSucceeds(
+    familyRef.collection("payments").doc("PAY-1").set(validPayment)
+  );
+  await assertFails(
+    familyRef.collection("payments").doc("PAY-2").set({
+      ...validPayment,
+      receivableId: "REC-MISSING",
+    })
+  );
+});
+
