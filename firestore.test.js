@@ -562,6 +562,12 @@ test("User profile cannot grant a role that is not backed by an active family me
     updatedAt: now,
   }));
 
+  // A role is not valid profile data without a matching family membership.
+  await assertFails(userRef.update({
+    role: "OWNER",
+    updatedAt: now,
+  }));
+
   await assertFails(userRef.update({
     familyId: FAMILY_ID,
     role: "OWNER",
