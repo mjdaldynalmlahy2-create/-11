@@ -79,9 +79,16 @@ class SyncEngine(
         }
 
         return try {
-        val ownerUid = settings.activeOwnerUid.ifBlank { uid }
         val familyRes = remote.getFamily(fid)
-        val memberUids = familyRes.getOrNull()?.memberUids?.ifEmpty { listOf(uid) } ?: listOf(uid)
+        val family = familyRes.getOrElse { throw it }
+            ?: throw IllegalStateException("العائلة غير موجودة أو لم تعد متاحة لهذا الحساب")
+        val memberUids = family.memberUids.distinct()
+        if (uid !in memberUids) {
+            throw IllegalStateException("الحساب الحالي ليس عضواً في هذه العائلة")
+        }
+        val ownerUid = family.ownerUid.ifBlank {
+            throw IllegalStateException("بيانات مالك العائلة غير مكتملة")
+        }
 
         val pendingOps = db.syncAndDiagnosticsDao().getAllPendingOpsSync()
         val now = System.currentTimeMillis()
@@ -427,7 +434,10 @@ class SyncEngine(
             }
 
             val finishedAt = System.currentTimeMillis()
-            prefs.setSyncTimestamps(finishedAt, finishedAt)
+            // Pull may have completed even when one or more upload batches were deferred.
+            // Do not advance the "fully synced" marker until every queued write succeeds.
+            val lastSuccessfulSync = if (failedOpsCount == 0) finishedAt else settings.lastSyncedAtMillis
+            prefs.setSyncTimestamps(finishedAt, lastSuccessfulSync)
 
             val summary = when {
                 failedOpsCount > 0 ->
