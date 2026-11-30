@@ -626,3 +626,66 @@ test("Payments must reference an existing receivable in the same family", async 
   );
 });
 
+test("Removing a UID from family.memberUids blocks nested reads even if its member document remains ACTIVE", async () => {
+  await seedFamilyAndMembers();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const viewerDb = testEnv.authenticatedContext(VIEWER_UID).firestore();
+  const nowMillis = Date.now() - 2000;
+  const now = new Date(nowMillis);
+
+  await assertSucceeds(
+    ownerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("expenses")
+      .doc("EXP-MEMBER-REMOVED")
+      .set({
+        familyId: FAMILY_ID,
+        ownerUid: OWNER_UID,
+        readableByUids: [OWNER_UID, VIEWER_UID],
+        itemName: "خبز",
+        itemKey: "خبز",
+        beneficiary: "البيت",
+        amountMinor: 1000,
+        currency: "YER",
+        notes: "",
+        spentAtMillis: nowMillis,
+        createdAtMillis: nowMillis,
+        createdBy: OWNER_UID,
+        createdByName: "مجد الدين",
+        updatedBy: OWNER_UID,
+        version: 1,
+        hidden: false,
+        editedManually: false,
+        contentSig: "member-removal-test",
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+
+  // Remove the viewer from the authoritative family roster, intentionally
+  // leaving the member document untouched and still marked ACTIVE.
+  await assertSucceeds(
+    ownerDb.collection("families").doc(FAMILY_ID).update({
+      memberUids: [OWNER_UID],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertFails(
+    viewerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("expenses")
+      .doc("EXP-MEMBER-REMOVED")
+      .get()
+  );
+  await assertFails(
+    viewerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("expenses")
+      .where("readableByUids", "array-contains", VIEWER_UID)
+      .get()
+  );
+});
