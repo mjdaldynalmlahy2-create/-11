@@ -467,9 +467,9 @@ class SyncEngine(
             }
 
             val finishedAt = System.currentTimeMillis()
-            // The queue is authoritative: it also captures operations created while
-            // this sync was already running, not just the initial snapshot.
-            val totalDeferredOpsCount = unresolvedOps.size
+            // Re-read the live queue after pull as well, so edits created during
+            // either push or pull prevent a false "fully synced" status.
+            val totalDeferredOpsCount = db.syncAndDiagnosticsDao().getAllPendingOpsSync().size
             // Pull may have completed even when one or more upload batches were deferred.
             // Do not advance the "fully synced" marker until every queued write succeeds.
             val lastSuccessfulSync = if (totalDeferredOpsCount == 0) finishedAt else settings.lastSyncedAtMillis
