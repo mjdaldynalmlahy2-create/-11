@@ -575,7 +575,8 @@ test("User profile cannot grant a role that is not backed by an active family me
     updatedAt: now,
   }));
 });
-\n
+
+
 
 test("Payments must reference an existing receivable in the same family", async () => {
   await seedFamilyAndMembers();
