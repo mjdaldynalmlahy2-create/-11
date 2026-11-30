@@ -513,6 +513,39 @@ test("A valid unexpired invitation can be consumed exactly once", async () => {
   batch.update(inviteRef, { usedCount: 1, updatedAt: now });
 
   await assertSucceeds(batch.commit());
+
+  // The invitation's maxUses is one: a second user cannot redeem the same code.
+  const secondJoinerUid = "joiner_second";
+  const secondDb = testEnv.authenticatedContext(secondJoinerUid).firestore();
+  const secondBatch = secondDb.batch();
+  const secondMemberUids = [OWNER_UID, VIEWER_UID, joinerUid, secondJoinerUid];
+
+  secondBatch.update(secondDb.collection("families").doc(FAMILY_ID), {
+    memberUids: secondMemberUids,
+    updatedAt: now,
+  });
+  secondBatch.set(
+    secondDb.collection("families").doc(FAMILY_ID).collection("members").doc(secondJoinerUid),
+    {
+      familyId: FAMILY_ID,
+      ownerUid: OWNER_UID,
+      readableByUids: secondMemberUids,
+      uid: secondJoinerUid,
+      displayName: "عضو آخر",
+      role: "EDITOR",
+      status: "ACTIVE",
+      inviteCode: code,
+      joinedAtMillis: Date.now() - 1000,
+      lastSeenAtMillis: Date.now() - 1000,
+      createdAt: now,
+      updatedAt: now,
+    }
+  );
+  secondBatch.update(secondDb.collection("family_invites").doc(code), {
+    usedCount: 2,
+    updatedAt: now,
+  });
+  await assertFails(secondBatch.commit());
 });
 \n
 
