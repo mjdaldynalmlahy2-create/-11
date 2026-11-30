@@ -107,357 +107,357 @@ class SyncEngine(
             var conflictCount = 0
             var failedOpsCount = 0
 
-                // 1. PUSH in batches of max 400
-                val famRef = remote.db.collection("families").document(fid)
-                val existingExpenseIds = fetchAllDocuments(
-                    famRef.collection("expenses").whereArrayContains("readableByUids", uid)
-                ).map { it.id }.toSet()
-                val existingBudgetIds = fetchAllDocuments(
-                    famRef.collection("budgets").whereArrayContains("readableByUids", uid)
-                ).map { it.id }.toSet()
-                val existingRecIds = fetchAllDocuments(
-                    famRef.collection("receivables").whereArrayContains("readableByUids", uid)
-                ).map { it.id }.toSet()
-                val existingNoteIds = fetchAllDocuments(
-                    famRef.collection("notes").whereArrayContains("readableByUids", uid)
-                ).map { it.id }.toSet()
-                val existingPaymentIds = fetchAllDocuments(
-                    famRef.collection("payments").whereArrayContains("readableByUids", uid)
-                ).map { it.id }.toSet()
+            // 1. PUSH in batches of max 400
+            val famRef = remote.db.collection("families").document(fid)
+            val existingExpenseIds = fetchAllDocuments(
+                famRef.collection("expenses").whereArrayContains("readableByUids", uid)
+            ).map { it.id }.toSet()
+            val existingBudgetIds = fetchAllDocuments(
+                famRef.collection("budgets").whereArrayContains("readableByUids", uid)
+            ).map { it.id }.toSet()
+            val existingRecIds = fetchAllDocuments(
+                famRef.collection("receivables").whereArrayContains("readableByUids", uid)
+            ).map { it.id }.toSet()
+            val existingNoteIds = fetchAllDocuments(
+                famRef.collection("notes").whereArrayContains("readableByUids", uid)
+            ).map { it.id }.toSet()
+            val existingPaymentIds = fetchAllDocuments(
+                famRef.collection("payments").whereArrayContains("readableByUids", uid)
+            ).map { it.id }.toSet()
 
-                val chunks = eligibleOps.chunked(400)
-                for (chunk in chunks) {
-                    val uploadedBeforeChunk = uploadedCount
-                    val deletedBeforeChunk = deletedCount
-                    val batch = remote.db.batch()
+            val chunks = eligibleOps.chunked(400)
+            for (chunk in chunks) {
+                val uploadedBeforeChunk = uploadedCount
+                val deletedBeforeChunk = deletedCount
+                val batch = remote.db.batch()
 
-                    for (op in chunk) {
-                        when (op.entityType) {
-                            "EXPENSE" -> {
-                                val exp = db.expenseDao().getById(op.entityId)
-                                val docRef = famRef.collection("expenses").document(op.entityId)
-                                if (op.op == SyncOpType.PURGE) {
-                                    batch.delete(docRef)
-                                    deletedCount++
-                                } else if (exp != null) {
-                                    val readable = if (exp.hidden) listOf(ownerUid) else memberUids
-                                    val payload = buildExpenseMap(fid, ownerUid, readable, exp, includeCreatedAt = op.entityId !in existingExpenseIds)
-                                    if (op.entityId in existingExpenseIds) {
-                                        batch.update(docRef, payload)
-                                    } else {
-                                        batch.set(docRef, payload)
-                                    }
-                                    if (exp.deletedAt != null) deletedCount++ else uploadedCount++
+                for (op in chunk) {
+                    when (op.entityType) {
+                        "EXPENSE" -> {
+                            val exp = db.expenseDao().getById(op.entityId)
+                            val docRef = famRef.collection("expenses").document(op.entityId)
+                            if (op.op == SyncOpType.PURGE) {
+                                batch.delete(docRef)
+                                deletedCount++
+                            } else if (exp != null) {
+                                val readable = if (exp.hidden) listOf(ownerUid) else memberUids
+                                val payload = buildExpenseMap(fid, ownerUid, readable, exp, includeCreatedAt = op.entityId !in existingExpenseIds)
+                                if (op.entityId in existingExpenseIds) {
+                                    batch.update(docRef, payload)
+                                } else {
+                                    batch.set(docRef, payload)
+                                }
+                                if (exp.deletedAt != null) deletedCount++ else uploadedCount++
+                            }
+                        }
+                        "BUDGET" -> {
+                            val b = db.budgetDao().getByKey(op.entityId)
+                            val docId = sanitizeFirestoreDocId(op.entityId)
+                            val docRef = famRef.collection("budgets").document(docId)
+                            if (op.op == SyncOpType.DELETE || b == null) {
+                                batch.delete(docRef)
+                            } else {
+                                val fields = mutableMapOf<String, Any>(
+                                    "familyId" to fid,
+                                    "ownerUid" to ownerUid,
+                                    "readableByUids" to memberUids,
+                                    "itemKey" to b.itemKey,
+                                    "displayName" to b.displayName.take(120),
+                                    "monthlyBudgetMinor" to b.monthlyBudgetMinor,
+                                    "updatedBy" to uid,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                                if (docId in existingBudgetIds) {
+                                    batch.update(docRef, fields)
+                                } else {
+                                    fields["createdAt"] = FieldValue.serverTimestamp()
+                                    batch.set(docRef, fields)
                                 }
                             }
-                            "BUDGET" -> {
-                                val b = db.budgetDao().getByKey(op.entityId)
-                                val docId = sanitizeFirestoreDocId(op.entityId)
-                                val docRef = famRef.collection("budgets").document(docId)
-                                if (op.op == SyncOpType.DELETE || b == null) {
-                                    batch.delete(docRef)
+                            uploadedCount++
+                        }
+                        "RECEIVABLE" -> {
+                            val r = db.receivableDao().getById(op.entityId)
+                            val docRef = famRef.collection("receivables").document(op.entityId)
+                            if (op.op == SyncOpType.PURGE) {
+                                batch.delete(docRef)
+                            } else if (r != null) {
+                                val map = mutableMapOf<String, Any>(
+                                    "familyId" to fid,
+                                    "ownerUid" to ownerUid,
+                                    "readableByUids" to memberUids,
+                                    "person" to r.person.take(120),
+                                    "totalMinor" to r.totalMinor,
+                                    "type" to r.type.name,
+                                    "dateMillis" to r.dateMillis,
+                                    "note" to r.note.take(500),
+                                    "paid" to r.paid,
+                                    "createdBy" to r.createdBy,
+                                    "createdByName" to r.createdByName.take(80),
+                                    "version" to r.version,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                                r.dueDateMillis?.let { map["dueDateMillis"] = it }
+                                r.deletedAt?.let { map["deletedAtMillis"] = it }
+                                if (op.entityId in existingRecIds) {
+                                    batch.update(docRef, map)
                                 } else {
-                                    val fields = mutableMapOf<String, Any>(
-                                        "familyId" to fid,
-                                        "ownerUid" to ownerUid,
-                                        "readableByUids" to memberUids,
-                                        "itemKey" to b.itemKey,
-                                        "displayName" to b.displayName.take(120),
-                                        "monthlyBudgetMinor" to b.monthlyBudgetMinor,
-                                        "updatedBy" to uid,
-                                        "updatedAt" to FieldValue.serverTimestamp()
-                                    )
-                                    if (docId in existingBudgetIds) {
-                                        batch.update(docRef, fields)
-                                    } else {
-                                        fields["createdAt"] = FieldValue.serverTimestamp()
-                                        batch.set(docRef, fields)
-                                    }
+                                    map["createdAt"] = FieldValue.serverTimestamp()
+                                    batch.set(docRef, map)
                                 }
                                 uploadedCount++
                             }
-                            "RECEIVABLE" -> {
-                                val r = db.receivableDao().getById(op.entityId)
-                                val docRef = famRef.collection("receivables").document(op.entityId)
-                                if (op.op == SyncOpType.PURGE) {
-                                    batch.delete(docRef)
-                                } else if (r != null) {
-                                    val map = mutableMapOf<String, Any>(
+                        }
+                        "PAYMENT" -> {
+                            val p = db.receivableDao().observeAllPayments().first().firstOrNull { it.id == op.entityId }
+                            if (p != null && p.id !in existingPaymentIds) {
+                                batch.set(
+                                    famRef.collection("payments").document(p.id),
+                                    mapOf(
                                         "familyId" to fid,
                                         "ownerUid" to ownerUid,
                                         "readableByUids" to memberUids,
-                                        "person" to r.person.take(120),
-                                        "totalMinor" to r.totalMinor,
-                                        "type" to r.type.name,
-                                        "dateMillis" to r.dateMillis,
-                                        "note" to r.note.take(500),
-                                        "paid" to r.paid,
-                                        "createdBy" to r.createdBy,
-                                        "createdByName" to r.createdByName.take(80),
-                                        "version" to r.version,
+                                        "receivableId" to p.receivableId,
+                                        "amountMinor" to p.amountMinor,
+                                        "paidAtMillis" to p.paidAtMillis,
+                                        "note" to p.note.take(500),
+                                        "createdBy" to uid,
+                                        "createdAt" to FieldValue.serverTimestamp(),
                                         "updatedAt" to FieldValue.serverTimestamp()
                                     )
-                                    r.dueDateMillis?.let { map["dueDateMillis"] = it }
-                                    r.deletedAt?.let { map["deletedAtMillis"] = it }
-                                    if (op.entityId in existingRecIds) {
-                                        batch.update(docRef, map)
-                                    } else {
-                                        map["createdAt"] = FieldValue.serverTimestamp()
-                                        batch.set(docRef, map)
-                                    }
-                                    uploadedCount++
-                                }
-                            }
-                            "PAYMENT" -> {
-                                val p = db.receivableDao().observeAllPayments().first().firstOrNull { it.id == op.entityId }
-                                if (p != null && p.id !in existingPaymentIds) {
-                                    batch.set(
-                                        famRef.collection("payments").document(p.id),
-                                        mapOf(
-                                            "familyId" to fid,
-                                            "ownerUid" to ownerUid,
-                                            "readableByUids" to memberUids,
-                                            "receivableId" to p.receivableId,
-                                            "amountMinor" to p.amountMinor,
-                                            "paidAtMillis" to p.paidAtMillis,
-                                            "note" to p.note.take(500),
-                                            "createdBy" to uid,
-                                            "createdAt" to FieldValue.serverTimestamp(),
-                                            "updatedAt" to FieldValue.serverTimestamp()
-                                        )
-                                    )
-                                    uploadedCount++
-                                }
-                            }
-                            "NOTE" -> {
-                                val n = db.noteDao().getById(op.entityId)
-                                if (n != null) {
-                                    val docRef = famRef.collection("notes").document(n.id)
-                                    val readable = listOf(ownerUid, n.authorUid).distinct()
-                                    val map = mutableMapOf<String, Any>(
-                                        "familyId" to fid,
-                                        "ownerUid" to ownerUid,
-                                        "readableByUids" to readable,
-                                        "text" to n.text.take(1000),
-                                        "authorUid" to n.authorUid,
-                                        "authorName" to n.authorName.take(80),
-                                        "authorRole" to n.authorRole,
-                                        "type" to n.type.name,
-                                        "status" to n.status.name,
-                                        "createdAtMillis" to n.createdAt,
-                                        "updatedAt" to FieldValue.serverTimestamp()
-                                    )
-                                    n.relatedExpenseId?.let { map["relatedExpenseId"] = it }
-                                    n.relatedItemKey?.let { map["relatedItemKey"] = it }
-                                    n.adminReply?.let { map["adminReply"] = it.take(1000) }
-                                    n.repliedByName?.let { map["repliedByName"] = it.take(80) }
-                                    n.repliedAtMillis?.let { map["repliedAtMillis"] = it }
-                                    n.deletedAt?.let { map["deletedAtMillis"] = it }
-                                    if (n.id in existingNoteIds) {
-                                        batch.update(docRef, map)
-                                    } else {
-                                        map["createdAt"] = FieldValue.serverTimestamp()
-                                        batch.set(docRef, map)
-                                    }
-                                    uploadedCount++
-                                }
+                                )
+                                uploadedCount++
                             }
                         }
-                    }
-
-                    try {
-                        withTimeout(15_000L) { batch.commit().await() }
-                        for (op in chunk) {
-                            db.syncAndDiagnosticsDao().deleteOp(op.id)
-                            if (op.entityType == "EXPENSE") {
-                                db.expenseDao().getById(op.entityId)?.let { exp ->
-                                    db.expenseDao().upsert(exp.copy(syncState = SyncState.SYNCED, baseVersion = exp.version))
+                        "NOTE" -> {
+                            val n = db.noteDao().getById(op.entityId)
+                            if (n != null) {
+                                val docRef = famRef.collection("notes").document(n.id)
+                                val readable = listOf(ownerUid, n.authorUid).distinct()
+                                val map = mutableMapOf<String, Any>(
+                                    "familyId" to fid,
+                                    "ownerUid" to ownerUid,
+                                    "readableByUids" to readable,
+                                    "text" to n.text.take(1000),
+                                    "authorUid" to n.authorUid,
+                                    "authorName" to n.authorName.take(80),
+                                    "authorRole" to n.authorRole,
+                                    "type" to n.type.name,
+                                    "status" to n.status.name,
+                                    "createdAtMillis" to n.createdAt,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                                n.relatedExpenseId?.let { map["relatedExpenseId"] = it }
+                                n.relatedItemKey?.let { map["relatedItemKey"] = it }
+                                n.adminReply?.let { map["adminReply"] = it.take(1000) }
+                                n.repliedByName?.let { map["repliedByName"] = it.take(80) }
+                                n.repliedAtMillis?.let { map["repliedAtMillis"] = it }
+                                n.deletedAt?.let { map["deletedAtMillis"] = it }
+                                if (n.id in existingNoteIds) {
+                                    batch.update(docRef, map)
+                                } else {
+                                    map["createdAt"] = FieldValue.serverTimestamp()
+                                    batch.set(docRef, map)
                                 }
+                                uploadedCount++
                             }
-                        }
-                        _progress.value = _progress.value.copy(currentStep = _progress.value.currentStep + chunk.size)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        // Counters represent committed writes only; failed batches must not look successful.
-                        uploadedCount = uploadedBeforeChunk
-                        deletedCount = deletedBeforeChunk
-                        failedOpsCount += chunk.size
-                        FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "families/$fid/batch")
-                        for (op in chunk) {
-                            val nextAttempt = op.attempts + 1
-                            val delayMs = backoffScheduleMs[(nextAttempt - 1).coerceIn(0, backoffScheduleMs.lastIndex)]
-                            db.syncAndDiagnosticsDao().markOpFailed(op.id, nextAttempt, System.currentTimeMillis() + delayMs, e.message)
                         }
                     }
                 }
 
-                // 2. PULL (15s timeout, up to 300 docs per page)
-                _progress.value = _progress.value.copy(
-                    currentStep = eligibleOps.size + 1,
-                    statusText = "⚡ جاري جلب البيانات من السحابة..."
+                try {
+                    withTimeout(15_000L) { batch.commit().await() }
+                    for (op in chunk) {
+                        db.syncAndDiagnosticsDao().deleteOp(op.id)
+                        if (op.entityType == "EXPENSE") {
+                            db.expenseDao().getById(op.entityId)?.let { exp ->
+                                db.expenseDao().upsert(exp.copy(syncState = SyncState.SYNCED, baseVersion = exp.version))
+                            }
+                        }
+                    }
+                    _progress.value = _progress.value.copy(currentStep = _progress.value.currentStep + chunk.size)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Counters represent committed writes only; failed batches must not look successful.
+                    uploadedCount = uploadedBeforeChunk
+                    deletedCount = deletedBeforeChunk
+                    failedOpsCount += chunk.size
+                    FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "families/$fid/batch")
+                    for (op in chunk) {
+                        val nextAttempt = op.attempts + 1
+                        val delayMs = backoffScheduleMs[(nextAttempt - 1).coerceIn(0, backoffScheduleMs.lastIndex)]
+                        db.syncAndDiagnosticsDao().markOpFailed(op.id, nextAttempt, System.currentTimeMillis() + delayMs, e.message)
+                    }
+                }
+            }
+
+            // 2. PULL (15s timeout, up to 300 docs per page)
+            _progress.value = _progress.value.copy(
+                currentStep = eligibleOps.size + 1,
+                statusText = "⚡ جاري جلب البيانات من السحابة..."
+            )
+            val remoteExpenses = fetchAllDocuments(
+                famRef.collection("expenses").whereArrayContains("readableByUids", uid)
+            ).mapNotNull {
+                it.toObject(ExpenseDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            for (rDoc in remoteExpenses) {
+                val local = db.expenseDao().getById(rDoc.id)
+                if (local == null) {
+                    db.expenseDao().upsert(rDoc.toLocalEntity())
+                    downloadedCount++
+                } else {
+                    val resolution = mergeExpense(local, rDoc)
+                    if (resolution.first != local) {
+                        db.expenseDao().upsert(resolution.first)
+                        if (resolution.second) conflictCount++ else downloadedCount++
+                    }
+                }
+            }
+
+            // Pull budgets
+            val remoteBudgets = fetchAllDocuments(
+                famRef.collection("budgets").whereArrayContains("readableByUids", uid)
+            ).mapNotNull {
+                it.toObject(ItemBudgetDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            remoteBudgets.forEach { b ->
+                db.budgetDao().upsert(
+                    ItemBudgetEntity(
+                        itemKey = b.itemKey,
+                        displayName = b.displayName,
+                        monthlyBudgetMinor = b.monthlyBudgetMinor,
+                        updatedAt = b.updatedAt?.toDate()?.time ?: System.currentTimeMillis(),
+                        updatedBy = b.updatedBy
+                    )
                 )
-                val remoteExpenses = fetchAllDocuments(
-                    famRef.collection("expenses").whereArrayContains("readableByUids", uid)
-                ).mapNotNull {
-                    it.toObject(ExpenseDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                for (rDoc in remoteExpenses) {
-                    val local = db.expenseDao().getById(rDoc.id)
-                    if (local == null) {
-                        db.expenseDao().upsert(rDoc.toLocalEntity())
-                        downloadedCount++
-                    } else {
-                        val resolution = mergeExpense(local, rDoc)
-                        if (resolution.first != local) {
-                            db.expenseDao().upsert(resolution.first)
-                            if (resolution.second) conflictCount++ else downloadedCount++
-                        }
-                    }
-                }
+            }
 
-                // Pull budgets
-                val remoteBudgets = fetchAllDocuments(
-                    famRef.collection("budgets").whereArrayContains("readableByUids", uid)
-                ).mapNotNull {
-                    it.toObject(ItemBudgetDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                remoteBudgets.forEach { b ->
-                    db.budgetDao().upsert(
-                        ItemBudgetEntity(
-                            itemKey = b.itemKey,
-                            displayName = b.displayName,
-                            monthlyBudgetMinor = b.monthlyBudgetMinor,
-                            updatedAt = b.updatedAt?.toDate()?.time ?: System.currentTimeMillis(),
-                            updatedBy = b.updatedBy
-                        )
+            // Pull receivables & payments & notes
+            fetchAllDocuments(
+                famRef.collection("receivables").whereArrayContains("readableByUids", uid)
+            ).mapNotNull {
+                it.toObject(ReceivableDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.forEach { r ->
+                db.receivableDao().upsertReceivable(
+                    ReceivableEntity(
+                        id = r.id,
+                        person = r.person,
+                        totalMinor = r.totalMinor,
+                        type = enumValues<ReceivableType>().firstOrNull { it.name == r.type } ?: ReceivableType.RECEIVABLE,
+                        dateMillis = r.dateMillis,
+                        dueDateMillis = r.dueDateMillis,
+                        note = r.note,
+                        paid = r.paid,
+                        createdBy = r.createdBy,
+                        createdByName = r.createdByName,
+                        createdAt = r.createdAt?.toDate()?.time ?: r.dateMillis,
+                        updatedAt = r.updatedAt?.toDate()?.time ?: r.dateMillis,
+                        version = r.version,
+                        deletedAt = r.deletedAtMillis,
+                        syncState = SyncState.SYNCED
                     )
-                }
-
-                // Pull receivables & payments & notes
-                fetchAllDocuments(
-                    famRef.collection("receivables").whereArrayContains("readableByUids", uid)
-                ).mapNotNull {
-                    it.toObject(ReceivableDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }.forEach { r ->
-                    db.receivableDao().upsertReceivable(
-                        ReceivableEntity(
-                            id = r.id,
-                            person = r.person,
-                            totalMinor = r.totalMinor,
-                            type = enumValues<ReceivableType>().firstOrNull { it.name == r.type } ?: ReceivableType.RECEIVABLE,
-                            dateMillis = r.dateMillis,
-                            dueDateMillis = r.dueDateMillis,
-                            note = r.note,
-                            paid = r.paid,
-                            createdBy = r.createdBy,
-                            createdByName = r.createdByName,
-                            createdAt = r.createdAt?.toDate()?.time ?: r.dateMillis,
-                            updatedAt = r.updatedAt?.toDate()?.time ?: r.dateMillis,
-                            version = r.version,
-                            deletedAt = r.deletedAtMillis,
-                            syncState = SyncState.SYNCED
-                        )
-                    )
-                }
-
-                fetchAllDocuments(
-                    famRef.collection("payments").whereArrayContains("readableByUids", uid)
-                ).mapNotNull {
-                    it.toObject(PaymentDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }.forEach { p ->
-                    db.receivableDao().insertPayment(
-                        PaymentEntity(
-                            id = p.id,
-                            receivableId = p.receivableId,
-                            amountMinor = p.amountMinor,
-                            paidAtMillis = p.paidAtMillis,
-                            note = p.note,
-                            createdBy = p.createdBy,
-                            syncState = SyncState.SYNCED
-                        )
-                    )
-                }
-
-                fetchAllDocuments(
-                    famRef.collection("notes").whereArrayContains("readableByUids", uid)
-                ).mapNotNull {
-                    it.toObject(NoteDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }.forEach { n ->
-                    db.noteDao().upsert(
-                        NoteEntity(
-                            id = n.id,
-                            text = n.text,
-                            authorUid = n.authorUid,
-                            authorName = n.authorName,
-                            authorRole = n.authorRole,
-                            type = enumValues<NoteType>().firstOrNull { it.name == n.type } ?: NoteType.GENERAL,
-                            relatedExpenseId = n.relatedExpenseId,
-                            relatedItemKey = n.relatedItemKey,
-                            status = enumValues<NoteStatus>().firstOrNull { it.name == n.status } ?: NoteStatus.PENDING,
-                            adminReply = n.adminReply,
-                            repliedByName = n.repliedByName,
-                            repliedAtMillis = n.repliedAtMillis,
-                            createdAt = n.createdAtMillis,
-                            deletedAt = n.deletedAtMillis,
-                            syncState = SyncState.SYNCED
-                        )
-                    )
-                }
-
-                // Pull family visitor/activity logs
-                runCatching {
-                    val actSnap = withTimeout(10_000L) {
-                        famRef.collection("activity").whereArrayContains("readableByUids", uid).limit(100).get().await()
-                    }
-                    actSnap.toObjects(ActivityDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).forEach { act ->
-                        db.auditAndActivityDao().insertActivity(
-                            ActivityLogEntity(
-                                id = act.id,
-                                uid = act.uid,
-                                displayName = act.displayName.ifBlank { "عضو" },
-                                role = act.role,
-                                at = if (act.atMillis > 0L) act.atMillis else (act.createdAt?.toDate()?.time ?: System.currentTimeMillis()),
-                                deviceLabel = act.deviceLabel
-                            )
-                        )
-                    }
-                    db.auditAndActivityDao().trimActivityLogs()
-                }
-
-                // 3. Recalculate consumption 100ms after sync per Spec 5.4 & 8.4
-                delay(100L)
-                val active = db.expenseDao().getAllActiveSync()
-                val updatedConsumption = ConsumptionTracker.calculateAllItemsConsumption(active)
-                if (updatedConsumption.isNotEmpty()) {
-                    db.expenseDao().updateAll(updatedConsumption)
-                }
-
-                val finishedAt = System.currentTimeMillis()
-                // Pull may have completed even when one or more upload batches were deferred.
-                // Do not advance the "fully synced" marker until every queued write succeeds.
-                val lastSuccessfulSync = if (failedOpsCount == 0) finishedAt else settings.lastSyncedAtMillis
-                prefs.setSyncTimestamps(finishedAt, lastSuccessfulSync)
-
-                val summary = when {
-                    failedOpsCount > 0 ->
-                        "⚠️ مزامنة جزئية - تحميل $downloadedCount - رفع $uploadedCount - حذف $deletedCount - عمليات مؤجلة $failedOpsCount"
-                    downloadedCount == 0 && uploadedCount == 0 && deletedCount == 0 ->
-                        "⚡⚡ لا توجد بيانات جديدة - كل شي مزامن!"
-                    else ->
-                        "⚡ مزامنة البيانات - تحميل $downloadedCount - رفع $uploadedCount - حذف $deletedCount"
-                }
-
-                _progress.value = SyncProgressState(
-                    syncing = false,
-                    currentStep = _progress.value.totalSteps,
-                    totalSteps = _progress.value.totalSteps,
-                    statusText = if (failedOpsCount > 0) "اكتملت المزامنة مع عمليات مؤجلة" else "اكتملت المزامنة بنجاح",
-                    summaryBanner = summary,
-                    conflictAlertCount = conflictCount,
-                    lastSyncedAt = finishedAt
                 )
-                Result.success(summary)
+            }
+
+            fetchAllDocuments(
+                famRef.collection("payments").whereArrayContains("readableByUids", uid)
+            ).mapNotNull {
+                it.toObject(PaymentDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.forEach { p ->
+                db.receivableDao().insertPayment(
+                    PaymentEntity(
+                        id = p.id,
+                        receivableId = p.receivableId,
+                        amountMinor = p.amountMinor,
+                        paidAtMillis = p.paidAtMillis,
+                        note = p.note,
+                        createdBy = p.createdBy,
+                        syncState = SyncState.SYNCED
+                    )
+                )
+            }
+
+            fetchAllDocuments(
+                famRef.collection("notes").whereArrayContains("readableByUids", uid)
+            ).mapNotNull {
+                it.toObject(NoteDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.forEach { n ->
+                db.noteDao().upsert(
+                    NoteEntity(
+                        id = n.id,
+                        text = n.text,
+                        authorUid = n.authorUid,
+                        authorName = n.authorName,
+                        authorRole = n.authorRole,
+                        type = enumValues<NoteType>().firstOrNull { it.name == n.type } ?: NoteType.GENERAL,
+                        relatedExpenseId = n.relatedExpenseId,
+                        relatedItemKey = n.relatedItemKey,
+                        status = enumValues<NoteStatus>().firstOrNull { it.name == n.status } ?: NoteStatus.PENDING,
+                        adminReply = n.adminReply,
+                        repliedByName = n.repliedByName,
+                        repliedAtMillis = n.repliedAtMillis,
+                        createdAt = n.createdAtMillis,
+                        deletedAt = n.deletedAtMillis,
+                        syncState = SyncState.SYNCED
+                    )
+                )
+            }
+
+            // Pull family visitor/activity logs
+            runCatching {
+                val actSnap = withTimeout(10_000L) {
+                    famRef.collection("activity").whereArrayContains("readableByUids", uid).limit(100).get().await()
+                }
+                actSnap.toObjects(ActivityDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).forEach { act ->
+                    db.auditAndActivityDao().insertActivity(
+                        ActivityLogEntity(
+                            id = act.id,
+                            uid = act.uid,
+                            displayName = act.displayName.ifBlank { "عضو" },
+                            role = act.role,
+                            at = if (act.atMillis > 0L) act.atMillis else (act.createdAt?.toDate()?.time ?: System.currentTimeMillis()),
+                            deviceLabel = act.deviceLabel
+                        )
+                    )
+                }
+                db.auditAndActivityDao().trimActivityLogs()
+            }
+
+            // 3. Recalculate consumption 100ms after sync per Spec 5.4 & 8.4
+            delay(100L)
+            val active = db.expenseDao().getAllActiveSync()
+            val updatedConsumption = ConsumptionTracker.calculateAllItemsConsumption(active)
+            if (updatedConsumption.isNotEmpty()) {
+                db.expenseDao().updateAll(updatedConsumption)
+            }
+
+            val finishedAt = System.currentTimeMillis()
+            // Pull may have completed even when one or more upload batches were deferred.
+            // Do not advance the "fully synced" marker until every queued write succeeds.
+            val lastSuccessfulSync = if (failedOpsCount == 0) finishedAt else settings.lastSyncedAtMillis
+            prefs.setSyncTimestamps(finishedAt, lastSuccessfulSync)
+
+            val summary = when {
+                failedOpsCount > 0 ->
+                    "⚠️ مزامنة جزئية - تحميل $downloadedCount - رفع $uploadedCount - حذف $deletedCount - عمليات مؤجلة $failedOpsCount"
+                downloadedCount == 0 && uploadedCount == 0 && deletedCount == 0 ->
+                    "⚡⚡ لا توجد بيانات جديدة - كل شي مزامن!"
+                else ->
+                    "⚡ مزامنة البيانات - تحميل $downloadedCount - رفع $uploadedCount - حذف $deletedCount"
+            }
+
+            _progress.value = SyncProgressState(
+                syncing = false,
+                currentStep = _progress.value.totalSteps,
+                totalSteps = _progress.value.totalSteps,
+                statusText = if (failedOpsCount > 0) "اكتملت المزامنة مع عمليات مؤجلة" else "اكتملت المزامنة بنجاح",
+                summaryBanner = summary,
+                conflictAlertCount = conflictCount,
+                lastSyncedAt = finishedAt
+            )
+            Result.success(summary)
         } catch (e: CancellationException) {
             _progress.value = _progress.value.copy(syncing = false)
             throw e
