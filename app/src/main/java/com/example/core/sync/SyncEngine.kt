@@ -93,6 +93,7 @@ class SyncEngine(
             val pendingOps = db.syncAndDiagnosticsDao().getAllPendingOpsSync()
             val now = System.currentTimeMillis()
             val eligibleOps = if (isManual) pendingOps else pendingOps.filter { it.nextRetryAt <= now }
+            val deferredBeforeRunCount = pendingOps.size - eligibleOps.size
 
             _progress.value = SyncProgressState(
                 syncing = true,
@@ -439,9 +440,10 @@ class SyncEngine(
             val lastSuccessfulSync = if (failedOpsCount == 0) finishedAt else settings.lastSyncedAtMillis
             prefs.setSyncTimestamps(finishedAt, lastSuccessfulSync)
 
+            val totalDeferredOpsCount = deferredBeforeRunCount + failedOpsCount
             val summary = when {
-                failedOpsCount > 0 ->
-                    "⚠️ مزامنة جزئية - تحميل $downloadedCount - رفع $uploadedCount - حذف $deletedCount - عمليات مؤجلة $failedOpsCount"
+                totalDeferredOpsCount > 0 ->
+                    "⚠️ مزامنة جزئية - تحميل $downloadedCount - رفع $uploadedCount - حذف $deletedCount - عمليات مؤجلة $totalDeferredOpsCount"
                 downloadedCount == 0 && uploadedCount == 0 && deletedCount == 0 ->
                     "⚡⚡ لا توجد بيانات جديدة - كل شي مزامن!"
                 else ->
@@ -452,10 +454,10 @@ class SyncEngine(
                 syncing = false,
                 currentStep = _progress.value.totalSteps,
                 totalSteps = _progress.value.totalSteps,
-                statusText = if (failedOpsCount > 0) "اكتملت المزامنة مع عمليات مؤجلة" else "اكتملت المزامنة بنجاح",
+                statusText = if (totalDeferredOpsCount > 0) "اكتملت المزامنة مع عمليات مؤجلة" else "اكتملت المزامنة بنجاح",
                 summaryBanner = summary,
                 conflictAlertCount = conflictCount,
-                lastSyncedAt = finishedAt
+                lastSyncedAt = lastSuccessfulSync
             )
             Result.success(summary)
         } catch (e: CancellationException) {
