@@ -932,8 +932,11 @@ class MainViewModel(
             return
         }
         viewModelScope.launch {
-            repo.securityManager.setSecretAccessPassword(clean)
-            emitSnackbar("✅ تم تحديث كلمة مرور الدخول الخاص")
+            val saved = runCatching { repo.securityManager.setSecretAccessPassword(clean) }.isSuccess
+            emitSnackbar(
+                if (saved) "✅ تم تحديث كلمة مرور الدخول الخاص"
+                else "⚠️ تعذر حفظ كلمة المرور في مخزن Android الآمن؛ لم يتم حفظها"
+            )
         }
     }
 
@@ -1467,8 +1470,11 @@ class MainViewModel(
             emitSnackbar("⚠️ يجب أن يتكون رمز PIN من 4 أرقام على الأقل")
             return@launch
         }
-        repo.securityManager.saveLocalPin(pin)
-        emitSnackbar("🔐 تم حفظ رمز PIN المحلي بأمان")
+        val saved = runCatching { repo.securityManager.saveLocalPin(pin) }.isSuccess
+        emitSnackbar(
+            if (saved) "🔐 تم حفظ رمز PIN المحلي بأمان"
+            else "⚠️ تعذر حفظ رمز PIN في مخزن Android الآمن؛ لم يتم حفظه"
+        )
     }
 
     fun dismissSecurityDialog(dontShowAgain: Boolean) {
