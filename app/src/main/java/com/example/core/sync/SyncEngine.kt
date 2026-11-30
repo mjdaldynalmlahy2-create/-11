@@ -53,12 +53,18 @@ data class SyncProgressState(
     val lastSyncedAt: Long = 0L
 )
 
+private object ProcessSyncExecutionLock {
+    // A process-wide mutex coordinates repository-driven sync and WorkManager
+    // workers, which construct separate SyncEngine instances.
+    val mutex = Mutex()
+}
+
 class SyncEngine(
     private val db: AppDatabase,
     private val remote: FirestoreRemoteDataSource,
     private val prefs: AppPreferences
 ) {
-    private val syncMutex = Mutex()
+    private val syncMutex = ProcessSyncExecutionLock.mutex
     private val _progress = MutableStateFlow(SyncProgressState())
     val progress: StateFlow<SyncProgressState> = _progress.asStateFlow()
 
@@ -435,12 +441,11 @@ class SyncEngine(
             }
 
             val finishedAt = System.currentTimeMillis()
+            val totalDeferredOpsCount = deferredBeforeRunCount + failedOpsCount
             // Pull may have completed even when one or more upload batches were deferred.
             // Do not advance the "fully synced" marker until every queued write succeeds.
             val lastSuccessfulSync = if (totalDeferredOpsCount == 0) finishedAt else settings.lastSyncedAtMillis
             prefs.setSyncTimestamps(finishedAt, lastSuccessfulSync)
-
-            val totalDeferredOpsCount = deferredBeforeRunCount + failedOpsCount
             val summary = when {
                 totalDeferredOpsCount > 0 ->
                     "⚠️ مزامنة جزئية - تحميل $downloadedCount - رفع $uploadedCount - حذف $deletedCount - عمليات مؤجلة $totalDeferredOpsCount"
