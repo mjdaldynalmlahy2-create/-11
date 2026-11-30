@@ -94,7 +94,7 @@ fun FamilyExpensesTheme(
     val ctx = LocalContext.current
     val reduceMotion = remember(ctx) { MotionTokens.isReducedMotionEnabled(ctx) }
     val spec = AppThemes.find(themeId)
-    val effectiveDark = darkMode || (themeId == "night" && !darkMode && false)
+    val effectiveDark = darkMode || spec.preferDarkDefault
 
     val rawColorScheme = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         if (effectiveDark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
