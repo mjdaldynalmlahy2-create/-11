@@ -688,4 +688,14 @@ test("Removing a UID from family.memberUids blocks nested reads even if its memb
       .where("readableByUids", "array-contains", VIEWER_UID)
       .get()
   );
+  // Former members must not read other members' profile documents, even if
+  // those documents retain a stale readableByUids entry for this UID.
+  await assertFails(
+    viewerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("members")
+      .doc(OWNER_UID)
+      .get()
+  );
 });
