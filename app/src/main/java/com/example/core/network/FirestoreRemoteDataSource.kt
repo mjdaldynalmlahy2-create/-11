@@ -1,5 +1,6 @@
 package com.example.core.network
 
+import java.security.SecureRandom
 import android.content.Context
 import android.os.Build
 import com.example.R
@@ -167,7 +168,8 @@ class FirestoreRemoteDataSource(
         val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
         val safeRole = if (role == "EDITOR") "EDITOR" else "VIEWER"
         val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        val code = (1..8).map { chars.random() }.joinToString("")
+        val secureRandom = SecureRandom()
+        val code = (1..8).map { chars[secureRandom.nextInt(chars.length)] }.joinToString("")
         val expiresAt = System.currentTimeMillis() + 7L * 86_400_000L
         val path = "family_invites/$code"
         return try {
