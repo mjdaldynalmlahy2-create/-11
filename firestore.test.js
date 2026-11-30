@@ -408,3 +408,100 @@ test("Atomic createFamily batch creates family, owner member, settings, and upda
   });
   await assertSucceeds(batch.commit());
 });
+
+test("Expired invitation cannot be consumed to join a family", async () => {
+  await seedFamilyAndMembers();
+  const joinerUid = "joiner_expired";
+  const now = new Date(Date.now() - 1000);
+  const code = "EXPIRED01";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("family_invites").doc(code).set({
+      familyId: FAMILY_ID,
+      familyName: "عائلة الملاهي",
+      ownerUid: OWNER_UID,
+      role: "EDITOR",
+      maxUses: 1,
+      usedCount: 0,
+      revoked: false,
+      expiresAtMillis: Date.now() - 60_000,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const joinerDb = testEnv.authenticatedContext(joinerUid).firestore();
+  const batch = joinerDb.batch();
+  const familyRef = joinerDb.collection("families").doc(FAMILY_ID);
+  const inviteRef = joinerDb.collection("family_invites").doc(code);
+  const memberRef = familyRef.collection("members").doc(joinerUid);
+  const memberUids = [OWNER_UID, VIEWER_UID, joinerUid];
+
+  batch.update(familyRef, { memberUids, updatedAt: now });
+  batch.set(memberRef, {
+    familyId: FAMILY_ID,
+    ownerUid: OWNER_UID,
+    readableByUids: memberUids,
+    uid: joinerUid,
+    displayName: "عضو جديد",
+    role: "EDITOR",
+    status: "ACTIVE",
+    inviteCode: code,
+    joinedAtMillis: Date.now() - 1000,
+    lastSeenAtMillis: Date.now() - 1000,
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.update(inviteRef, { usedCount: 1, updatedAt: now });
+
+  await assertFails(batch.commit());
+});
+
+test("A valid unexpired invitation can be consumed exactly once", async () => {
+  await seedFamilyAndMembers();
+  const joinerUid = "joiner_valid";
+  const now = new Date(Date.now() - 1000);
+  const code = "VALIDINV01";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("family_invites").doc(code).set({
+      familyId: FAMILY_ID,
+      familyName: "عائلة الملاهي",
+      ownerUid: OWNER_UID,
+      role: "EDITOR",
+      maxUses: 1,
+      usedCount: 0,
+      revoked: false,
+      expiresAtMillis: Date.now() + 60_000,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const joinerDb = testEnv.authenticatedContext(joinerUid).firestore();
+  const batch = joinerDb.batch();
+  const familyRef = joinerDb.collection("families").doc(FAMILY_ID);
+  const inviteRef = joinerDb.collection("family_invites").doc(code);
+  const memberRef = familyRef.collection("members").doc(joinerUid);
+  const memberUids = [OWNER_UID, VIEWER_UID, joinerUid];
+
+  batch.update(familyRef, { memberUids, updatedAt: now });
+  batch.set(memberRef, {
+    familyId: FAMILY_ID,
+    ownerUid: OWNER_UID,
+    readableByUids: memberUids,
+    uid: joinerUid,
+    displayName: "عضو جديد",
+    role: "EDITOR",
+    status: "ACTIVE",
+    inviteCode: code,
+    joinedAtMillis: Date.now() - 1000,
+    lastSeenAtMillis: Date.now() - 1000,
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.update(inviteRef, { usedCount: 1, updatedAt: now });
+
+  await assertSucceeds(batch.commit());
+});
+\n
