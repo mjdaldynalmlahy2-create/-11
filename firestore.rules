@@ -62,8 +62,8 @@ service cloud.firestore {
     }
 
     function hasMatchingActiveMembership(data, uid) {
-      return !('familyId' in data) || data.familyId == '' ||
-             (data.familyId is string && data.familyId.size() <= 128 &&
+      return ((!('familyId' in data) || data.familyId == '') && !('role' in data)) ||
+             (data.familyId is string && data.familyId.size() >= 1 && data.familyId.size() <= 128 &&
               ('role' in data) &&
               existsAfter(memberPath(data.familyId, uid)) &&
               getAfter(memberPath(data.familyId, uid)).data.uid == uid &&
