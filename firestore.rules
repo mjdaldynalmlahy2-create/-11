@@ -382,7 +382,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(fid) && existing().ownerUid == request.auth.uid;
 
       match /members/{memberUid} {
-        allow get: if isSignedIn() && isValidId(memberUid) &&
+        allow get: if isSignedIn() && isValidId(memberUid) && isActiveMember(fid) &&
                       (request.auth.uid == memberUid || request.auth.uid in existing().readableByUids);
         allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(memberUid) &&
