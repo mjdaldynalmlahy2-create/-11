@@ -532,7 +532,7 @@ test("User profile cannot grant a role that is not backed by an active family me
   await assertFails(userRef.update({
     familyId: FAMILY_ID,
     role: "OWNER",
-    updatedAt: new Date(),
+    updatedAt: now,
   }));
 });
 \n
