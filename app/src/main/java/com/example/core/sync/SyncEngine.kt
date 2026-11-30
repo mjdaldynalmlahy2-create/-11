@@ -299,7 +299,28 @@ class SyncEngine(
                 }
             }
 
-            // 2. PULL (15s timeout, up to 300 docs per page)
+            // Keep locally queued changes authoritative if a write was deferred or failed.
+            // Otherwise an older cloud snapshot could overwrite the user's unsynced edit
+            // (or resurrect a locally deleted budget/note) before its retry succeeds.
+            val unresolvedOps = db.syncAndDiagnosticsDao().getAllPendingOpsSync()
+            val pendingBudgetKeys = unresolvedOps
+                .filter { it.entityType == "BUDGET" }
+                .map { it.entityId }
+                .toSet()
+            val pendingReceivableIds = unresolvedOps
+                .filter { it.entityType == "RECEIVABLE" }
+                .map { it.entityId }
+                .toSet()
+            val pendingPaymentIds = unresolvedOps
+                .filter { it.entityType == "PAYMENT" }
+                .map { it.entityId }
+                .toSet()
+            val pendingNoteIds = unresolvedOps
+                .filter { it.entityType == "NOTE" }
+                .map { it.entityId }
+                .toSet()
+
+            // 2. PULL (15s timeout per page, up to 300 docs per page)
             _progress.value = _progress.value.copy(
                 currentStep = eligibleOps.size + 1,
                 statusText = "⚡ جاري جلب البيانات من السحابة..."
@@ -330,15 +351,17 @@ class SyncEngine(
                 it.toObject(ItemBudgetDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             }
             remoteBudgets.forEach { b ->
-                db.budgetDao().upsert(
-                    ItemBudgetEntity(
-                        itemKey = b.itemKey,
-                        displayName = b.displayName,
-                        monthlyBudgetMinor = b.monthlyBudgetMinor,
-                        updatedAt = b.updatedAt?.toDate()?.time ?: System.currentTimeMillis(),
-                        updatedBy = b.updatedBy
+                if (b.itemKey !in pendingBudgetKeys) {
+                    db.budgetDao().upsert(
+                        ItemBudgetEntity(
+                            itemKey = b.itemKey,
+                            displayName = b.displayName,
+                            monthlyBudgetMinor = b.monthlyBudgetMinor,
+                            updatedAt = b.updatedAt?.toDate()?.time ?: System.currentTimeMillis(),
+                            updatedBy = b.updatedBy
+                        )
                     )
-                )
+                }
             }
 
             // Pull receivables & payments & notes
@@ -347,25 +370,27 @@ class SyncEngine(
             ).mapNotNull {
                 it.toObject(ReceivableDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             }.forEach { r ->
-                db.receivableDao().upsertReceivable(
-                    ReceivableEntity(
-                        id = r.id,
-                        person = r.person,
-                        totalMinor = r.totalMinor,
-                        type = enumValues<ReceivableType>().firstOrNull { it.name == r.type } ?: ReceivableType.RECEIVABLE,
-                        dateMillis = r.dateMillis,
-                        dueDateMillis = r.dueDateMillis,
-                        note = r.note,
-                        paid = r.paid,
-                        createdBy = r.createdBy,
-                        createdByName = r.createdByName,
-                        createdAt = r.createdAt?.toDate()?.time ?: r.dateMillis,
-                        updatedAt = r.updatedAt?.toDate()?.time ?: r.dateMillis,
-                        version = r.version,
-                        deletedAt = r.deletedAtMillis,
-                        syncState = SyncState.SYNCED
+                if (r.id !in pendingReceivableIds) {
+                    db.receivableDao().upsertReceivable(
+                        ReceivableEntity(
+                            id = r.id,
+                            person = r.person,
+                            totalMinor = r.totalMinor,
+                            type = enumValues<ReceivableType>().firstOrNull { it.name == r.type } ?: ReceivableType.RECEIVABLE,
+                            dateMillis = r.dateMillis,
+                            dueDateMillis = r.dueDateMillis,
+                            note = r.note,
+                            paid = r.paid,
+                            createdBy = r.createdBy,
+                            createdByName = r.createdByName,
+                            createdAt = r.createdAt?.toDate()?.time ?: r.dateMillis,
+                            updatedAt = r.updatedAt?.toDate()?.time ?: r.dateMillis,
+                            version = r.version,
+                            deletedAt = r.deletedAtMillis,
+                            syncState = SyncState.SYNCED
+                        )
                     )
-                )
+                }
             }
 
             fetchAllDocuments(
@@ -373,17 +398,19 @@ class SyncEngine(
             ).mapNotNull {
                 it.toObject(PaymentDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             }.forEach { p ->
-                db.receivableDao().insertPayment(
-                    PaymentEntity(
-                        id = p.id,
-                        receivableId = p.receivableId,
-                        amountMinor = p.amountMinor,
-                        paidAtMillis = p.paidAtMillis,
-                        note = p.note,
-                        createdBy = p.createdBy,
-                        syncState = SyncState.SYNCED
+                if (p.id !in pendingPaymentIds) {
+                    db.receivableDao().insertPayment(
+                        PaymentEntity(
+                            id = p.id,
+                            receivableId = p.receivableId,
+                            amountMinor = p.amountMinor,
+                            paidAtMillis = p.paidAtMillis,
+                            note = p.note,
+                            createdBy = p.createdBy,
+                            syncState = SyncState.SYNCED
+                        )
                     )
-                )
+                }
             }
 
             fetchAllDocuments(
@@ -391,25 +418,27 @@ class SyncEngine(
             ).mapNotNull {
                 it.toObject(NoteDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             }.forEach { n ->
-                db.noteDao().upsert(
-                    NoteEntity(
-                        id = n.id,
-                        text = n.text,
-                        authorUid = n.authorUid,
-                        authorName = n.authorName,
-                        authorRole = n.authorRole,
-                        type = enumValues<NoteType>().firstOrNull { it.name == n.type } ?: NoteType.GENERAL,
-                        relatedExpenseId = n.relatedExpenseId,
-                        relatedItemKey = n.relatedItemKey,
-                        status = enumValues<NoteStatus>().firstOrNull { it.name == n.status } ?: NoteStatus.PENDING,
-                        adminReply = n.adminReply,
-                        repliedByName = n.repliedByName,
-                        repliedAtMillis = n.repliedAtMillis,
-                        createdAt = n.createdAtMillis,
-                        deletedAt = n.deletedAtMillis,
-                        syncState = SyncState.SYNCED
+                if (n.id !in pendingNoteIds) {
+                    db.noteDao().upsert(
+                        NoteEntity(
+                            id = n.id,
+                            text = n.text,
+                            authorUid = n.authorUid,
+                            authorName = n.authorName,
+                            authorRole = n.authorRole,
+                            type = enumValues<NoteType>().firstOrNull { it.name == n.type } ?: NoteType.GENERAL,
+                            relatedExpenseId = n.relatedExpenseId,
+                            relatedItemKey = n.relatedItemKey,
+                            status = enumValues<NoteStatus>().firstOrNull { it.name == n.status } ?: NoteStatus.PENDING,
+                            adminReply = n.adminReply,
+                            repliedByName = n.repliedByName,
+                            repliedAtMillis = n.repliedAtMillis,
+                            createdAt = n.createdAtMillis,
+                            deletedAt = n.deletedAtMillis,
+                            syncState = SyncState.SYNCED
+                        )
                     )
-                )
+                }
             }
 
             // Pull family visitor/activity logs
