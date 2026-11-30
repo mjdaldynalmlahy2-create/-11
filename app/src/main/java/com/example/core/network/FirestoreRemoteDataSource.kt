@@ -1,8 +1,8 @@
 package com.example.core.network
 
-import java.security.SecureRandom
 import android.content.Context
 import android.os.Build
+import java.security.SecureRandom
 import com.example.R
 import com.example.core.common.UuidGenerator
 import com.google.firebase.Firebase
