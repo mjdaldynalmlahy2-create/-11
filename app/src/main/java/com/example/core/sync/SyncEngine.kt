@@ -31,6 +31,7 @@ import com.example.core.network.ReceivableDoc
 import com.example.domain.ConsumptionTracker
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.Query
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,37 +98,30 @@ class SyncEngine(
         var deletedCount = 0
         var downloadedCount = 0
         var conflictCount = 0
+        var failedOpsCount = 0
 
             // 1. PUSH in batches of max 400
             val famRef = remote.db.collection("families").document(fid)
-            val existingExpenseIds = runCatching {
-                withTimeout(10_000L) {
-                    famRef.collection("expenses").whereArrayContains("readableByUids", uid).limit(300).get().await().documents.map { it.id }.toSet()
-                }
-            }.getOrDefault(emptySet())
-            val existingBudgetIds = runCatching {
-                withTimeout(10_000L) {
-                    famRef.collection("budgets").whereArrayContains("readableByUids", uid).limit(300).get().await().documents.map { it.id }.toSet()
-                }
-            }.getOrDefault(emptySet())
-            val existingRecIds = runCatching {
-                withTimeout(10_000L) {
-                    famRef.collection("receivables").whereArrayContains("readableByUids", uid).limit(300).get().await().documents.map { it.id }.toSet()
-                }
-            }.getOrDefault(emptySet())
-            val existingNoteIds = runCatching {
-                withTimeout(10_000L) {
-                    famRef.collection("notes").whereArrayContains("readableByUids", uid).limit(300).get().await().documents.map { it.id }.toSet()
-                }
-            }.getOrDefault(emptySet())
-            val existingPaymentIds = runCatching {
-                withTimeout(10_000L) {
-                    famRef.collection("payments").whereArrayContains("readableByUids", uid).limit(300).get().await().documents.map { it.id }.toSet()
-                }
-            }.getOrDefault(emptySet())
+            val existingExpenseIds = fetchAllDocuments(
+                famRef.collection("expenses").whereArrayContains("readableByUids", uid)
+            ).map { it.id }.toSet()
+            val existingBudgetIds = fetchAllDocuments(
+                famRef.collection("budgets").whereArrayContains("readableByUids", uid)
+            ).map { it.id }.toSet()
+            val existingRecIds = fetchAllDocuments(
+                famRef.collection("receivables").whereArrayContains("readableByUids", uid)
+            ).map { it.id }.toSet()
+            val existingNoteIds = fetchAllDocuments(
+                famRef.collection("notes").whereArrayContains("readableByUids", uid)
+            ).map { it.id }.toSet()
+            val existingPaymentIds = fetchAllDocuments(
+                famRef.collection("payments").whereArrayContains("readableByUids", uid)
+            ).map { it.id }.toSet()
 
             val chunks = eligibleOps.chunked(400)
             for (chunk in chunks) {
+                val uploadedBeforeChunk = uploadedCount
+                val deletedBeforeChunk = deletedCount
                 val batch = remote.db.batch()
 
                 for (op in chunk) {
@@ -278,6 +272,10 @@ class SyncEngine(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    // Counters represent committed writes only; failed batches must not look successful.
+                    uploadedCount = uploadedBeforeChunk
+                    deletedCount = deletedBeforeChunk
+                    failedOpsCount += chunk.size
                     FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "families/$fid/batch")
                     for (op in chunk) {
                         val nextAttempt = op.attempts + 1
@@ -292,14 +290,11 @@ class SyncEngine(
                 currentStep = eligibleOps.size + 1,
                 statusText = "⚡ جاري جلب البيانات من السحابة..."
             )
-            val remoteSnap = withTimeout(15_000L) {
-                famRef.collection("expenses")
-                    .whereArrayContains("readableByUids", uid)
-                    .limit(300)
-                    .get()
-                    .await()
+            val remoteExpenses = fetchAllDocuments(
+                famRef.collection("expenses").whereArrayContains("readableByUids", uid)
+            ).mapNotNull {
+                it.toObject(ExpenseDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             }
-            val remoteExpenses = remoteSnap.toObjects(ExpenseDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             for (rDoc in remoteExpenses) {
                 val local = db.expenseDao().getById(rDoc.id)
                 if (local == null) {
@@ -315,10 +310,11 @@ class SyncEngine(
             }
 
             // Pull budgets
-            val budgetSnap = withTimeout(15_000L) {
-                famRef.collection("budgets").whereArrayContains("readableByUids", uid).limit(300).get().await()
+            val remoteBudgets = fetchAllDocuments(
+                famRef.collection("budgets").whereArrayContains("readableByUids", uid)
+            ).mapNotNull {
+                it.toObject(ItemBudgetDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             }
-            val remoteBudgets = budgetSnap.toObjects(ItemBudgetDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             remoteBudgets.forEach { b ->
                 db.budgetDao().upsert(
                     ItemBudgetEntity(
@@ -332,10 +328,11 @@ class SyncEngine(
             }
 
             // Pull receivables & payments & notes
-            val recSnap = withTimeout(15_000L) {
-                famRef.collection("receivables").whereArrayContains("readableByUids", uid).limit(300).get().await()
-            }
-            recSnap.toObjects(ReceivableDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).forEach { r ->
+            fetchAllDocuments(
+                famRef.collection("receivables").whereArrayContains("readableByUids", uid)
+            ).mapNotNull {
+                it.toObject(ReceivableDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.forEach { r ->
                 db.receivableDao().upsertReceivable(
                     ReceivableEntity(
                         id = r.id,
@@ -357,10 +354,11 @@ class SyncEngine(
                 )
             }
 
-            val paySnap = withTimeout(15_000L) {
-                famRef.collection("payments").whereArrayContains("readableByUids", uid).limit(300).get().await()
-            }
-            paySnap.toObjects(PaymentDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).forEach { p ->
+            fetchAllDocuments(
+                famRef.collection("payments").whereArrayContains("readableByUids", uid)
+            ).mapNotNull {
+                it.toObject(PaymentDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.forEach { p ->
                 db.receivableDao().insertPayment(
                     PaymentEntity(
                         id = p.id,
@@ -374,10 +372,11 @@ class SyncEngine(
                 )
             }
 
-            val noteSnap = withTimeout(15_000L) {
-                famRef.collection("notes").whereArrayContains("readableByUids", uid).limit(300).get().await()
-            }
-            noteSnap.toObjects(NoteDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).forEach { n ->
+            fetchAllDocuments(
+                famRef.collection("notes").whereArrayContains("readableByUids", uid)
+            ).mapNotNull {
+                it.toObject(NoteDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.forEach { n ->
                 db.noteDao().upsert(
                     NoteEntity(
                         id = n.id,
@@ -430,17 +429,20 @@ class SyncEngine(
             val finishedAt = System.currentTimeMillis()
             prefs.setSyncTimestamps(finishedAt, finishedAt)
 
-            val summary = if (downloadedCount == 0 && uploadedCount == 0 && deletedCount == 0) {
-                "⚡⚡ لا توجد بيانات جديدة - كل شي مزامن!"
-            } else {
-                "⚡ مزامنة البيانات بسرعة البرق - تحميل $downloadedCount - رفع $uploadedCount - حذف $deletedCount"
+            val summary = when {
+                failedOpsCount > 0 ->
+                    "⚠️ مزامنة جزئية - تحميل $downloadedCount - رفع $uploadedCount - حذف $deletedCount - عمليات مؤجلة $failedOpsCount"
+                downloadedCount == 0 && uploadedCount == 0 && deletedCount == 0 ->
+                    "⚡⚡ لا توجد بيانات جديدة - كل شي مزامن!"
+                else ->
+                    "⚡ مزامنة البيانات - تحميل $downloadedCount - رفع $uploadedCount - حذف $deletedCount"
             }
 
             _progress.value = SyncProgressState(
                 syncing = false,
                 currentStep = _progress.value.totalSteps,
                 totalSteps = _progress.value.totalSteps,
-                statusText = "⚡⚡⚡ اكتملت المزامنة بسرعة البرق!",
+                statusText = if (failedOpsCount > 0) "اكتملت المزامنة مع عمليات مؤجلة" else "اكتملت المزامنة بنجاح",
                 summaryBanner = summary,
                 conflictAlertCount = conflictCount,
                 lastSyncedAt = finishedAt
@@ -460,6 +462,31 @@ class SyncEngine(
 
     fun clearBanners() {
         _progress.value = _progress.value.copy(summaryBanner = null, conflictAlertCount = 0)
+    }
+
+    /**
+     * Reads every matching document in bounded pages.
+     * The previous one-page limit silently left older expenses and finance records unsynced.
+     */
+    private suspend fun fetchAllDocuments(
+        baseQuery: Query,
+        pageSize: Int = 300
+    ): List<DocumentSnapshot> {
+        require(pageSize in 1..500) { "Firestore page size must be between 1 and 500" }
+        val documents = ArrayList<DocumentSnapshot>()
+        var cursor: DocumentSnapshot? = null
+
+        while (true) {
+            val pageQuery = (if (cursor == null) baseQuery else baseQuery.startAfter(cursor))
+                .limit(pageSize.toLong())
+            val page = withTimeout(15_000L) { pageQuery.get().await() }
+            documents.addAll(page.documents)
+
+            if (page.size() < pageSize) break
+            cursor = page.documents.lastOrNull() ?: break
+        }
+
+        return documents
     }
 
     private fun buildExpenseMap(
