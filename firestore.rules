@@ -477,6 +477,12 @@ service cloud.firestore {
                          isValidPayment(incoming(), fid);
         allow update: if isSignedIn() && isValidId(payId) && isFamilyOwner(fid) &&
                          isValidPayment(incoming(), fid) &&
+                         incoming().familyId == existing().familyId &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().ownerUid == get(/databases/$(database)/documents/families/$(fid)).data.ownerUid &&
+                         incoming().receivableId == existing().receivableId &&
+                         exists(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)) &&
+                         get(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)).data.familyId == fid &&
                          incoming().createdAt == existing().createdAt;
         allow delete: if isSignedIn() && isValidId(payId) && isFamilyOwner(fid);
       }
