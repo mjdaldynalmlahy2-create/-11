@@ -36,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
@@ -56,6 +57,7 @@ class SyncEngine(
     private val remote: FirestoreRemoteDataSource,
     private val prefs: AppPreferences
 ) {
+    private val syncMutex = Mutex()
     private val _progress = MutableStateFlow(SyncProgressState())
     val progress: StateFlow<SyncProgressState> = _progress.asStateFlow()
 
@@ -66,16 +68,16 @@ class SyncEngine(
         if (settings.syncMode == SyncMode.OFFLINE_FROZEN) {
             return Result.failure(IllegalStateException("🔌 وضع القطع مفعل - المزامنة معطلة"))
         }
-        if (_progress.value.syncing) {
-            return Result.failure(IllegalStateException("المزامنة جارية بالفعل..."))
-        }
-
         val uid = remote.currentUserId()
         val fid = settings.activeFamilyId
         if (uid.isNullOrBlank() || fid.isBlank()) {
             return Result.failure(IllegalStateException("⚠️ لا يوجد حساب عائلة متصل للمزامنة"))
         }
+        if (!syncMutex.tryLock()) {
+            return Result.failure(IllegalStateException("المزامنة جارية بالفعل..."))
+        }
 
+        return try {
         val ownerUid = settings.activeOwnerUid.ifBlank { uid }
         val familyRes = remote.getFamily(fid)
         val memberUids = familyRes.getOrNull()?.memberUids?.ifEmpty { listOf(uid) } ?: listOf(uid)
@@ -96,7 +98,6 @@ class SyncEngine(
         var downloadedCount = 0
         var conflictCount = 0
 
-        return try {
             // 1. PUSH in batches of max 400
             val famRef = remote.db.collection("families").document(fid)
             val existingExpenseIds = runCatching {
@@ -452,6 +453,8 @@ class SyncEngine(
             FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "families/$fid")
             _progress.value = _progress.value.copy(syncing = false, summaryBanner = "⚠️ تعذر الاتصال - سيتم حفظ البيانات محلياً")
             Result.failure(e)
+        } finally {
+            syncMutex.unlock()
         }
     }
 
