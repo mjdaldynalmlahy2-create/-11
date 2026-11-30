@@ -99,7 +99,6 @@ class SyncEngine(
             val pendingOps = db.syncAndDiagnosticsDao().getAllPendingOpsSync()
             val now = System.currentTimeMillis()
             val eligibleOps = if (isManual) pendingOps else pendingOps.filter { it.nextRetryAt <= now }
-            val deferredBeforeRunCount = pendingOps.size - eligibleOps.size
 
             _progress.value = SyncProgressState(
                 syncing = true,
@@ -112,7 +111,6 @@ class SyncEngine(
             var deletedCount = 0
             var downloadedCount = 0
             var conflictCount = 0
-            var failedOpsCount = 0
 
             // 1. PUSH in batches of max 400
             val famRef = remote.db.collection("families").document(fid)
@@ -289,7 +287,6 @@ class SyncEngine(
                     // Counters represent committed writes only; failed batches must not look successful.
                     uploadedCount = uploadedBeforeChunk
                     deletedCount = deletedBeforeChunk
-                    failedOpsCount += chunk.size
                     FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "families/$fid/batch")
                     for (op in chunk) {
                         val nextAttempt = op.attempts + 1
@@ -470,7 +467,9 @@ class SyncEngine(
             }
 
             val finishedAt = System.currentTimeMillis()
-            val totalDeferredOpsCount = deferredBeforeRunCount + failedOpsCount
+            // The queue is authoritative: it also captures operations created while
+            // this sync was already running, not just the initial snapshot.
+            val totalDeferredOpsCount = unresolvedOps.size
             // Pull may have completed even when one or more upload batches were deferred.
             // Do not advance the "fully synced" marker until every queued write succeeds.
             val lastSuccessfulSync = if (totalDeferredOpsCount == 0) finishedAt else settings.lastSyncedAtMillis
