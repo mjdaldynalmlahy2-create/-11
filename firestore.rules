@@ -471,10 +471,10 @@ service cloud.firestore {
         allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(payId) && canWriteFamily(fid) &&
                          incoming().createdBy == request.auth.uid &&
+                         isValidPayment(incoming(), fid) &&
                          incoming().ownerUid == get(/databases/$(database)/documents/families/$(fid)).data.ownerUid &&
                          exists(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)) &&
-                         get(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)).data.familyId == fid &&
-                         isValidPayment(incoming(), fid);
+                         get(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)).data.familyId == fid;
         allow update: if isSignedIn() && isValidId(payId) && isFamilyOwner(fid) &&
                          isValidPayment(incoming(), fid) &&
                          incoming().familyId == existing().familyId &&
