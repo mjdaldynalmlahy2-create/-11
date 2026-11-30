@@ -437,7 +437,7 @@ class SyncEngine(
             val finishedAt = System.currentTimeMillis()
             // Pull may have completed even when one or more upload batches were deferred.
             // Do not advance the "fully synced" marker until every queued write succeeds.
-            val lastSuccessfulSync = if (failedOpsCount == 0) finishedAt else settings.lastSyncedAtMillis
+            val lastSuccessfulSync = if (totalDeferredOpsCount == 0) finishedAt else settings.lastSyncedAtMillis
             prefs.setSyncTimestamps(finishedAt, lastSuccessfulSync)
 
             val totalDeferredOpsCount = deferredBeforeRunCount + failedOpsCount
