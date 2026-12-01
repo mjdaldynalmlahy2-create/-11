@@ -87,18 +87,35 @@ class FamilyExpensesRepository(
     val errorLogs = syncDao.observeErrorLogs()
     val pendingSyncCount = syncDao.observePendingCount()
     val recurringTemplates = syncDao.observeRecurring()
-    val currencyRates = syncDao.observeCurrencyRates()
     val ignoredCorrections = syncDao.observeIgnoredCorrections()
 
     suspend fun seedDefaultCurrenciesIfEmpty() = withContext(Dispatchers.IO) {
-        val current = currencyRates.first()
-        if (current.isEmpty()) {
-            val now = System.currentTimeMillis()
-            syncDao.upsertCurrencyRate(CurrencyRateEntity("YER", "ر.ي", 1.0, now))
-            syncDao.upsertCurrencyRate(CurrencyRateEntity("SAR", "ر.س", 140.0, now))
-            syncDao.upsertCurrencyRate(CurrencyRateEntity("USD", "$", 530.0, now))
-            syncDao.upsertCurrencyRate(CurrencyRateEntity("AED", "د.إ", 144.0, now))
+        val previousRates = syncDao.observeCurrencyRates().first()
+        val rateByCode = previousRates.associate { it.code.uppercase() to it.rateToBase }
+        val fallbackRates = mapOf("SAR" to 140.0, "USD" to 530.0, "AED" to 144.0)
+        val currentSettings = prefs.settingsFlow.first()
+
+        // Convert saved quick-button amounts once, using the rate already stored on this device.
+        val normalizedButtons = currentSettings.customQuickButtons.map { button ->
+            val code = button.currency.uppercase()
+            val rate = if (code == "YER") 1.0 else {
+                rateByCode[code] ?: fallbackRates[code] ?: 1.0
+            }
+            val amountYER = if (code == "YER") button.amountMajor else {
+                MoneyUtils.toMajorDouble(MoneyUtils.toMinorUnits(button.amountMajor * rate))
+            }
+            button.copy(amountMajor = amountYER, currency = "YER")
         }
+        if (normalizedButtons != currentSettings.customQuickButtons) {
+            prefs.setCustomQuickButtons(normalizedButtons)
+        }
+
+        prefs.setDefaultCurrency("YER")
+        expenseDao.normalizeCurrencyToYER()
+        syncDao.deleteNonYemeniCurrencyRates()
+        syncDao.upsertCurrencyRate(
+            CurrencyRateEntity("YER", "ر.ي", 1.0, System.currentTimeMillis())
+        )
     }
 
     suspend fun addExpense(
@@ -125,11 +142,7 @@ class FamilyExpensesRepository(
         val now = System.currentTimeMillis()
         val id = UuidGenerator.nextId("EXP")
 
-        val baseMinor = if (currency != "YER" && fxRate != null && fxRate > 0.0) {
-            (amountMinor * fxRate).toLong().coerceAtLeast(1L)
-        } else {
-            amountMinor
-        }
+        val baseMinor = amountMinor
 
         val entity = ExpenseEntity(
             id = id,
@@ -137,8 +150,8 @@ class FamilyExpensesRepository(
             itemKey = itemKey,
             beneficiary = cleanBen,
             amountMinor = baseMinor,
-            currency = currency,
-            fxRate = fxRate,
+            currency = "YER",
+            fxRate = null,
             notes = cleanNotes,
             dateText = DateTimeUtils.formatOfficialArabicDate(spentAtMillis),
             amountText = MoneyUtils.formatNumber(baseMinor),
@@ -195,19 +208,15 @@ class FamilyExpensesRepository(
         val actorName = settings.visitorName.ifBlank { "مدير النظام" }
         val now = System.currentTimeMillis()
 
-        val baseMinor = if (currency != "YER" && fxRate != null && fxRate > 0.0) {
-            (amountMinor * fxRate).toLong().coerceAtLeast(1L)
-        } else {
-            amountMinor
-        }
+        val baseMinor = amountMinor
 
         val updated = existing.copy(
             itemName = cleanItem,
             itemKey = itemKey,
             beneficiary = cleanBen,
             amountMinor = baseMinor,
-            currency = currency,
-            fxRate = fxRate,
+            currency = "YER",
+            fxRate = null,
             notes = cleanNotes,
             dateText = DateTimeUtils.formatOfficialArabicDate(spentAtMillis),
             amountText = MoneyUtils.formatNumber(baseMinor),
@@ -653,10 +662,6 @@ class FamilyExpensesRepository(
 
     suspend fun deleteRecurring(id: String) = withContext(Dispatchers.IO) {
         syncDao.deleteRecurring(id)
-    }
-
-    suspend fun saveCurrencyRate(code: String, symbol: String, rateToBase: Double) = withContext(Dispatchers.IO) {
-        syncDao.upsertCurrencyRate(CurrencyRateEntity(code.uppercase(), symbol, rateToBase.coerceAtLeast(0.01), System.currentTimeMillis()))
     }
 
     suspend fun syncOwnerFamilySettingsToCloud(): Result<Unit> = withContext(Dispatchers.IO) {
