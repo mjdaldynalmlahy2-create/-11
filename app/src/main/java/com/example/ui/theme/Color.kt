@@ -165,6 +165,20 @@ object AppThemes {
             darkBg = Color(0xFF12100B),
             darkSurface = Color(0xFF1E1A11),
             darkCardTint = Color(0xFF2D2719)
+        ),
+        AppThemeSpec(
+            id = "prestige",
+            arabicName = "ملكي فاخر",
+            emoji = "🏛️",
+            primary = Color(0xFFB88A2B),
+            secondary = Color(0xFF24364B),
+            accent = Color(0xFFD8B96E),
+            lightBg = Color(0xFFF7F5F0),
+            lightSurface = Color(0xFFFFFFFF),
+            lightCardTint = Color(0xFFF0E9D8),
+            darkBg = Color(0xFF0D1420),
+            darkSurface = Color(0xFF172334),
+            darkCardTint = Color(0xFF243449)
         )
     )
 

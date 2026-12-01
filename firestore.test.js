@@ -134,7 +134,7 @@ test("Owner can create and update expense; Viewer can read non-hidden but cannot
       .set({
         familyId: FAMILY_ID,
         ownerUid: OWNER_UID,
-        readableByUids: [OWNER_UID, VIEWER_UID],
+        readableByUids: [OWNER_UID, VIEWER_UID, STRANGER_UID],
         itemName: "خضار",
         itemKey: "خضار",
         beneficiary: "البيت",
@@ -198,6 +198,16 @@ test("Owner can create and update expense; Viewer can read non-hidden but cannot
   if (viewerSnap.size !== 1) {
     throw new Error(`Expected 1 visible expense for viewer, got ${viewerSnap.size}`);
   }
+
+  // A foreign UID listed in readableByUids is not a substitute for family membership.
+  await assertFails(
+    strangerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("expenses")
+      .where("readableByUids", "array-contains", STRANGER_UID)
+      .get()
+  );
 
   // Viewer cannot get hidden expense directly
   await assertFails(
@@ -407,4 +417,285 @@ test("Atomic createFamily batch creates family, owner member, settings, and upda
     updatedAt: now,
   });
   await assertSucceeds(batch.commit());
+});
+
+test("Expired invitation cannot be consumed to join a family", async () => {
+  await seedFamilyAndMembers();
+  const joinerUid = "joiner_expired";
+  const now = new Date(Date.now() - 1000);
+  const code = "EXPIRED01";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("family_invites").doc(code).set({
+      familyId: FAMILY_ID,
+      familyName: "عائلة الملاهي",
+      ownerUid: OWNER_UID,
+      role: "EDITOR",
+      maxUses: 1,
+      usedCount: 0,
+      revoked: false,
+      expiresAtMillis: Date.now() - 60_000,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const joinerDb = testEnv.authenticatedContext(joinerUid).firestore();
+  const batch = joinerDb.batch();
+  const familyRef = joinerDb.collection("families").doc(FAMILY_ID);
+  const inviteRef = joinerDb.collection("family_invites").doc(code);
+  const memberRef = familyRef.collection("members").doc(joinerUid);
+  const memberUids = [OWNER_UID, VIEWER_UID, joinerUid];
+
+  batch.update(familyRef, { memberUids, updatedAt: now });
+  batch.set(memberRef, {
+    familyId: FAMILY_ID,
+    ownerUid: OWNER_UID,
+    readableByUids: memberUids,
+    uid: joinerUid,
+    displayName: "عضو جديد",
+    role: "EDITOR",
+    status: "ACTIVE",
+    inviteCode: code,
+    joinedAtMillis: Date.now() - 1000,
+    lastSeenAtMillis: Date.now() - 1000,
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.update(inviteRef, { usedCount: 1, updatedAt: now });
+
+  await assertFails(batch.commit());
+});
+
+test("A valid unexpired invitation can be consumed exactly once", async () => {
+  await seedFamilyAndMembers();
+  const joinerUid = "joiner_valid";
+  const now = new Date(Date.now() - 1000);
+  const code = "VALIDINV01";
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("family_invites").doc(code).set({
+      familyId: FAMILY_ID,
+      familyName: "عائلة الملاهي",
+      ownerUid: OWNER_UID,
+      role: "EDITOR",
+      maxUses: 1,
+      usedCount: 0,
+      revoked: false,
+      expiresAtMillis: Date.now() + 60_000,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const joinerDb = testEnv.authenticatedContext(joinerUid).firestore();
+  const batch = joinerDb.batch();
+  const familyRef = joinerDb.collection("families").doc(FAMILY_ID);
+  const inviteRef = joinerDb.collection("family_invites").doc(code);
+  const memberRef = familyRef.collection("members").doc(joinerUid);
+  const memberUids = [OWNER_UID, VIEWER_UID, joinerUid];
+
+  batch.update(familyRef, { memberUids, updatedAt: now });
+  batch.set(memberRef, {
+    familyId: FAMILY_ID,
+    ownerUid: OWNER_UID,
+    readableByUids: memberUids,
+    uid: joinerUid,
+    displayName: "عضو جديد",
+    role: "EDITOR",
+    status: "ACTIVE",
+    inviteCode: code,
+    joinedAtMillis: Date.now() - 1000,
+    lastSeenAtMillis: Date.now() - 1000,
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.update(inviteRef, { usedCount: 1, updatedAt: now });
+
+  await assertSucceeds(batch.commit());
+
+  // The invitation's maxUses is one: a second user cannot redeem the same code.
+  const secondJoinerUid = "joiner_second";
+  const secondDb = testEnv.authenticatedContext(secondJoinerUid).firestore();
+  const secondBatch = secondDb.batch();
+  const secondMemberUids = [OWNER_UID, VIEWER_UID, joinerUid, secondJoinerUid];
+
+  secondBatch.update(secondDb.collection("families").doc(FAMILY_ID), {
+    memberUids: secondMemberUids,
+    updatedAt: now,
+  });
+  secondBatch.set(
+    secondDb.collection("families").doc(FAMILY_ID).collection("members").doc(secondJoinerUid),
+    {
+      familyId: FAMILY_ID,
+      ownerUid: OWNER_UID,
+      readableByUids: secondMemberUids,
+      uid: secondJoinerUid,
+      displayName: "عضو آخر",
+      role: "EDITOR",
+      status: "ACTIVE",
+      inviteCode: code,
+      joinedAtMillis: Date.now() - 1000,
+      lastSeenAtMillis: Date.now() - 1000,
+      createdAt: now,
+      updatedAt: now,
+    }
+  );
+  secondBatch.update(secondDb.collection("family_invites").doc(code), {
+    usedCount: 2,
+    updatedAt: now,
+  });
+  await assertFails(secondBatch.commit());
+});
+
+
+
+test("User profile cannot grant a role that is not backed by an active family membership", async () => {
+  await seedFamilyAndMembers();
+  const viewerDb = testEnv.authenticatedContext(VIEWER_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+  const userRef = viewerDb.collection("users").doc(VIEWER_UID);
+
+  await assertSucceeds(userRef.set({
+    userId: VIEWER_UID,
+    displayName: "علي",
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  // A role is not valid profile data without a matching family membership.
+  await assertFails(userRef.update({
+    role: "OWNER",
+    updatedAt: now,
+  }));
+
+  await assertFails(userRef.update({
+    familyId: FAMILY_ID,
+    role: "OWNER",
+    updatedAt: now,
+  }));
+});
+
+
+
+test("Payments must reference an existing receivable in the same family", async () => {
+  await seedFamilyAndMembers();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+  const familyRef = ownerDb.collection("families").doc(FAMILY_ID);
+  const receivableRef = familyRef.collection("receivables").doc("REC-1");
+
+  await assertSucceeds(receivableRef.set({
+    familyId: FAMILY_ID,
+    ownerUid: OWNER_UID,
+    readableByUids: [OWNER_UID, VIEWER_UID],
+    person: "عبدالله",
+    totalMinor: 250000,
+    type: "RECEIVABLE",
+    dateMillis: Date.now() - 2000,
+    note: "مبلغ مستحق",
+    paid: false,
+    createdBy: OWNER_UID,
+    createdByName: "مجد الدين",
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  const validPayment = {
+    familyId: FAMILY_ID,
+    ownerUid: OWNER_UID,
+    readableByUids: [OWNER_UID, VIEWER_UID],
+    receivableId: "REC-1",
+    amountMinor: 50000,
+    paidAtMillis: Date.now() - 1000,
+    note: "دفعة أولى",
+    createdBy: OWNER_UID,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  await assertSucceeds(
+    familyRef.collection("payments").doc("PAY-1").set(validPayment)
+  );
+  await assertFails(
+    familyRef.collection("payments").doc("PAY-2").set({
+      ...validPayment,
+      receivableId: "REC-MISSING",
+    })
+  );
+});
+
+test("Removing a UID from family.memberUids blocks nested reads even if its member document remains ACTIVE", async () => {
+  await seedFamilyAndMembers();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const viewerDb = testEnv.authenticatedContext(VIEWER_UID).firestore();
+  const nowMillis = Date.now() - 2000;
+  const now = new Date(nowMillis);
+
+  await assertSucceeds(
+    ownerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("expenses")
+      .doc("EXP-MEMBER-REMOVED")
+      .set({
+        familyId: FAMILY_ID,
+        ownerUid: OWNER_UID,
+        readableByUids: [OWNER_UID, VIEWER_UID],
+        itemName: "خبز",
+        itemKey: "خبز",
+        beneficiary: "البيت",
+        amountMinor: 1000,
+        currency: "YER",
+        notes: "",
+        spentAtMillis: nowMillis,
+        createdAtMillis: nowMillis,
+        createdBy: OWNER_UID,
+        createdByName: "مجد الدين",
+        updatedBy: OWNER_UID,
+        version: 1,
+        hidden: false,
+        editedManually: false,
+        contentSig: "member-removal-test",
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+
+  // Remove the viewer from the authoritative family roster, intentionally
+  // leaving the member document untouched and still marked ACTIVE.
+  await assertSucceeds(
+    ownerDb.collection("families").doc(FAMILY_ID).update({
+      memberUids: [OWNER_UID],
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertFails(
+    viewerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("expenses")
+      .doc("EXP-MEMBER-REMOVED")
+      .get()
+  );
+  await assertFails(
+    viewerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("expenses")
+      .where("readableByUids", "array-contains", VIEWER_UID)
+      .get()
+  );
+  // Former members must not read other members' profile documents, even if
+  // those documents retain a stale readableByUids entry for this UID.
+  await assertFails(
+    viewerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("members")
+      .doc(OWNER_UID)
+      .get()
+  );
 });

@@ -135,12 +135,22 @@ class SecurityManager(private val context: Context) {
 
     suspend fun verifyLocalPin(pin: String): Boolean {
         val prefs = context.securityDataStore.data.first()
-        val encrypted = prefs[Keys.ENCRYPTED_PIN_HASH] ?: return false
-        val expected = decryptWithKeystore(encrypted) ?: return false
-        return MessageDigest.isEqual(
+        val encoded = prefs[Keys.ENCRYPTED_PIN_HASH] ?: return false
+        val expected = decryptWithKeystore(encoded) ?: return false
+        val verified = MessageDigest.isEqual(
             expected.toByteArray(Charsets.UTF_8),
             sha256(pin).toByteArray(Charsets.UTF_8)
         )
+
+        // Older builds could store the SHA-256 digest without Android Keystore
+        // encryption when the keystore was temporarily unavailable. Upgrade it
+        // after a successful verification; never write new values in plaintext.
+        if (verified && ':' !in encoded) {
+            runCatching { encryptWithKeystore(expected) }.onSuccess { upgraded ->
+                context.securityDataStore.edit { it[Keys.ENCRYPTED_PIN_HASH] = upgraded }
+            }
+        }
+        return verified
     }
 
     suspend fun setSecretAccessPassword(password: String) {
@@ -160,10 +170,18 @@ class SecurityManager(private val context: Context) {
             DEFAULT_SECRET_ACCESS_DIGEST_HEX
         }
         val actualHex = iteratedSaltedSha256Hex(trimmed)
-        return MessageDigest.isEqual(
+        val verified = MessageDigest.isEqual(
             actualHex.toByteArray(Charsets.UTF_8),
             expectedHex.toByteArray(Charsets.UTF_8)
         )
+
+        // Migrate legacy digest-only values after a successful sign-in.
+        if (verified && !customEnc.isNullOrBlank() && ':' !in customEnc) {
+            runCatching { encryptWithKeystore(expectedHex) }.onSuccess { upgraded ->
+                context.securityDataStore.edit { it[Keys.ENCRYPTED_SECRET_ACCESS_HASH] = upgraded }
+            }
+        }
+        return verified
     }
 
     fun isBiometricAvailable(): Boolean {
@@ -246,26 +264,33 @@ class SecurityManager(private val context: Context) {
     }
 
     private fun encryptWithKeystore(plain: String): String {
-        return try {
+        try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
             val iv = cipher.iv
             val enc = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-            Base64.encodeToString(iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(enc, Base64.NO_WRAP)
-        } catch (_: Exception) {
-            plain
+            return Base64.encodeToString(iv, Base64.NO_WRAP) + ":" +
+                Base64.encodeToString(enc, Base64.NO_WRAP)
+        } catch (e: Exception) {
+            // Fail closed. Returning the input here would persist a credential
+            // digest without the at-rest encryption callers explicitly expect.
+            throw IllegalStateException("تعذر استخدام مخزن مفاتيح Android الآمن", e)
         }
     }
 
     private fun decryptWithKeystore(encoded: String): String? {
+        // Accept only a legacy 64-character digest for migration. Arbitrary
+        // plaintext is never treated as a decrypted credential.
+        val parts = encoded.split(":", limit = 2)
+        if (parts.size != 2) {
+            return encoded.takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
+        }
         return try {
-            val parts = encoded.split(":")
-            if (parts.size != 2) return encoded
             val iv = Base64.decode(parts[0], Base64.NO_WRAP)
-            val enc = Base64.decode(parts[1], Base64.NO_WRAP)
+            val encryptedBytes = Base64.decode(parts[1], Base64.NO_WRAP)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(enc), Charsets.UTF_8)
+            String(cipher.doFinal(encryptedBytes), Charsets.UTF_8)
         } catch (_: Exception) {
             null
         }

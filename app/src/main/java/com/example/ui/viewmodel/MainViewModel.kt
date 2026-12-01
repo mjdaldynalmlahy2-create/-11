@@ -636,12 +636,26 @@ class MainViewModel(
 
     // ---- Google Sign-In via CredentialManager (NO anonymous or password auth) ----
 
+    private fun resolveGoogleServerClientId(activity: Activity): String? {
+        // Google Services Gradle plugin creates this resource from the private,
+        // project-specific google-services.json file. Resolve it dynamically so
+        // source-only builds still compile when that local config is not present.
+        val resourceId = activity.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            activity.packageName
+        )
+        if (resourceId == 0) return null
+        return activity.getString(resourceId).takeIf { it.isNotBlank() }
+    }
+
     suspend fun attemptAutoSignIn(activity: Activity) {
         if (auth.currentUser != null) return
+        val serverClientId = resolveGoogleServerClientId(activity) ?: return
         val cm = CredentialManager.create(activity)
         val googleIdOption = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(true)
-            .setServerClientId(activity.getString(R.string.default_web_client_id))
+            .setServerClientId(serverClientId)
             .setAutoSelectEnabled(true)
             .build()
         val request = GetCredentialRequest.Builder().addCredentialOption(googleIdOption).build()
@@ -670,11 +684,18 @@ class MainViewModel(
                 )
                 return@launch
             }
+            val serverClientId = resolveGoogleServerClientId(activity)
+            if (serverClientId == null) {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                _authState.value = _authState.value.copy(
+                    isSigningIn = false,
+                    errorMessage = "⚠️ إعداد تسجيل Google غير مكتمل. أضف ملف Firebase google-services.json الصحيح ثم أعد البناء."
+                )
+                return@launch
+            }
             _authState.value = _authState.value.copy(isSigningIn = true, errorMessage = null)
             val cm = CredentialManager.create(activity)
-            val option = GetSignInWithGoogleOption.Builder(
-                activity.getString(R.string.default_web_client_id)
-            ).build()
+            val option = GetSignInWithGoogleOption.Builder(serverClientId).build()
             val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
             try {
                 val result = cm.getCredential(activity, request)
@@ -932,8 +953,11 @@ class MainViewModel(
             return
         }
         viewModelScope.launch {
-            repo.securityManager.setSecretAccessPassword(clean)
-            emitSnackbar("✅ تم تحديث كلمة مرور الدخول الخاص")
+            val saved = runCatching { repo.securityManager.setSecretAccessPassword(clean) }.isSuccess
+            emitSnackbar(
+                if (saved) "✅ تم تحديث كلمة مرور الدخول الخاص"
+                else "⚠️ تعذر حفظ كلمة المرور في مخزن Android الآمن؛ لم يتم حفظها"
+            )
         }
     }
 
@@ -1467,8 +1491,11 @@ class MainViewModel(
             emitSnackbar("⚠️ يجب أن يتكون رمز PIN من 4 أرقام على الأقل")
             return@launch
         }
-        repo.securityManager.saveLocalPin(pin)
-        emitSnackbar("🔐 تم حفظ رمز PIN المحلي بأمان")
+        val saved = runCatching { repo.securityManager.saveLocalPin(pin) }.isSuccess
+        emitSnackbar(
+            if (saved) "🔐 تم حفظ رمز PIN المحلي بأمان"
+            else "⚠️ تعذر حفظ رمز PIN في مخزن Android الآمن؛ لم يتم حفظه"
+        )
     }
 
     fun dismissSecurityDialog(dontShowAgain: Boolean) {

@@ -34,7 +34,11 @@ service cloud.firestore {
     }
 
     function isActiveMember(fid) {
-      return isMember(fid) && memberData(fid).status == 'ACTIVE';
+      return isMember(fid) &&
+             memberData(fid).familyId == fid &&
+             memberData(fid).status == 'ACTIVE' &&
+             exists(/databases/$(database)/documents/families/$(fid)) &&
+             request.auth.uid in get(/databases/$(database)/documents/families/$(fid)).data.memberUids;
     }
 
     function memberRole(fid) {
@@ -59,6 +63,17 @@ service cloud.firestore {
 
     function isValidReadableList(arr) {
       return arr is list && arr.size() >= 1 && arr.size() <= 30 && (arr[0] is string);
+    }
+
+    function hasMatchingActiveMembership(data, uid) {
+      return ((!('familyId' in data) || data.familyId == '') && !('role' in data)) ||
+             (data.familyId is string && data.familyId.size() >= 1 && data.familyId.size() <= 128 &&
+              ('role' in data) &&
+              existsAfter(memberPath(data.familyId, uid)) &&
+              getAfter(memberPath(data.familyId, uid)).data.uid == uid &&
+              getAfter(memberPath(data.familyId, uid)).data.familyId == data.familyId &&
+              getAfter(memberPath(data.familyId, uid)).data.role == data.role &&
+              getAfter(memberPath(data.familyId, uid)).data.status == 'ACTIVE');
     }
 
     function isValidUserProfile(data) {
@@ -277,7 +292,10 @@ service cloud.firestore {
     function hasValidInviteForJoin(fid, code, requestedRole) {
       return code is string && isValidId(code) &&
              exists(/databases/$(database)/documents/family_invites/$(code)) &&
+             exists(/databases/$(database)/documents/families/$(fid)) &&
              inviteDoc(code).familyId == fid &&
+             inviteDoc(code).ownerUid == get(/databases/$(database)/documents/families/$(fid)).data.ownerUid &&
+             inviteDoc(code).expiresAtMillis > request.time.toMillis() &&
              inviteDoc(code).revoked == false &&
              inviteDoc(code).usedCount < inviteDoc(code).maxUses &&
              inviteDoc(code).role == requestedRole;
@@ -289,12 +307,15 @@ service cloud.firestore {
                        incoming().userId == userId &&
                        incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'familyId', 'role', 'createdAt', 'updatedAt']) &&
-                       isValidUserProfile(incoming());
+                       isValidUserProfile(incoming()) &&
+                       hasMatchingActiveMembership(incoming(), userId);
       allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidUserProfile(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'familyId', 'role', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'familyId', 'role', 'updatedAt']) &&
+                       (!incoming().diff(existing()).affectedKeys().hasAny(['familyId', 'role']) ||
+                        hasMatchingActiveMembership(incoming(), userId));
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
@@ -303,6 +324,9 @@ service cloud.firestore {
       allow list: if isSignedIn() && resource.data.ownerUid == request.auth.uid;
       allow create: if isSignedIn() && isValidId(code) &&
                        incoming().ownerUid == request.auth.uid &&
+                       isFamilyOwner(incoming().familyId) &&
+                       get(/databases/$(database)/documents/families/$(incoming().familyId)).data.ownerUid == request.auth.uid &&
+                       incoming().expiresAtMillis > request.time.toMillis() &&
                        incoming().usedCount == 0 &&
                        incoming().revoked == false &&
                        incoming().keys().hasAll(['familyId', 'familyName', 'ownerUid', 'role', 'maxUses', 'usedCount', 'revoked', 'expiresAtMillis', 'createdAt', 'updatedAt']) &&
@@ -318,7 +342,12 @@ service cloud.firestore {
                          (existing().ownerUid == request.auth.uid &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'maxUses', 'expiresAtMillis', 'updatedAt'])) ||
                          (existing().revoked == false &&
+                          existing().expiresAtMillis > request.time.toMillis() &&
                           existing().usedCount < existing().maxUses &&
+                          existsAfter(memberPath(existing().familyId, request.auth.uid)) &&
+                          getAfter(memberPath(existing().familyId, request.auth.uid)).data.inviteCode == code &&
+                          getAfter(memberPath(existing().familyId, request.auth.uid)).data.role == existing().role &&
+                          getAfter(memberPath(existing().familyId, request.auth.uid)).data.status == 'ACTIVE' &&
                           incoming().usedCount == existing().usedCount + 1 &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt']))
                        );
@@ -327,8 +356,9 @@ service cloud.firestore {
 
     match /families/{fid} {
       allow get: if isSignedIn() && isValidId(fid) &&
-                    (existing().ownerUid == request.auth.uid || request.auth.uid in existing().memberUids);
-      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+                    (existing().ownerUid == request.auth.uid ||
+                     (isActiveMember(fid) && request.auth.uid in existing().memberUids));
+      allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.memberUids;
       allow create: if isSignedIn() && isValidId(fid) &&
                        incoming().ownerUid == request.auth.uid &&
                        request.auth.uid in incoming().memberUids &&
@@ -352,9 +382,9 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(fid) && existing().ownerUid == request.auth.uid;
 
       match /members/{memberUid} {
-        allow get: if isSignedIn() && isValidId(memberUid) &&
+        allow get: if isSignedIn() && isValidId(memberUid) && isActiveMember(fid) &&
                       (request.auth.uid == memberUid || request.auth.uid in existing().readableByUids);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(memberUid) &&
                          isValidMember(incoming(), fid) &&
                          incoming().uid == memberUid &&
@@ -388,7 +418,7 @@ service cloud.firestore {
 
       match /settings/{settingId} {
         allow get: if isSignedIn() && isValidId(settingId) && isActiveMember(fid);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(settingId) && isValidSettings(incoming(), fid) &&
                          (isFamilyOwner(fid) ||
                           (existsAfter(memberPath(fid, request.auth.uid)) &&
@@ -406,7 +436,7 @@ service cloud.firestore {
       match /expenses/{expenseId} {
         allow get: if isSignedIn() && isValidId(expenseId) && isActiveMember(fid) &&
                       (request.auth.uid in existing().readableByUids);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(expenseId) &&
                          canWriteFamily(fid) &&
                          incoming().createdBy == request.auth.uid &&
@@ -428,7 +458,7 @@ service cloud.firestore {
       match /receivables/{recId} {
         allow get: if isSignedIn() && isValidId(recId) && isActiveMember(fid) &&
                       (request.auth.uid in existing().readableByUids);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(recId) && canWriteFamily(fid) &&
                          incoming().createdBy == request.auth.uid && isValidReceivable(incoming(), fid);
         allow update: if isSignedIn() && isValidId(recId) && canWriteFamily(fid) &&
@@ -442,11 +472,21 @@ service cloud.firestore {
       match /payments/{payId} {
         allow get: if isSignedIn() && isValidId(payId) && isActiveMember(fid) &&
                       (request.auth.uid in existing().readableByUids);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(payId) && canWriteFamily(fid) &&
-                         incoming().createdBy == request.auth.uid && isValidPayment(incoming(), fid);
+                         incoming().createdBy == request.auth.uid &&
+                         isValidPayment(incoming(), fid) &&
+                         incoming().ownerUid == get(/databases/$(database)/documents/families/$(fid)).data.ownerUid &&
+                         existsAfter(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)) &&
+                         getAfter(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)).data.familyId == fid;
         allow update: if isSignedIn() && isValidId(payId) && isFamilyOwner(fid) &&
                          isValidPayment(incoming(), fid) &&
+                         incoming().familyId == existing().familyId &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().ownerUid == get(/databases/$(database)/documents/families/$(fid)).data.ownerUid &&
+                         incoming().receivableId == existing().receivableId &&
+                         existsAfter(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)) &&
+                         getAfter(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)).data.familyId == fid &&
                          incoming().createdAt == existing().createdAt;
         allow delete: if isSignedIn() && isValidId(payId) && isFamilyOwner(fid);
       }
@@ -454,7 +494,7 @@ service cloud.firestore {
       match /notes/{noteId} {
         allow get: if isSignedIn() && isValidId(noteId) && isActiveMember(fid) &&
                       (request.auth.uid in existing().readableByUids);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(noteId) && isActiveMember(fid) &&
                          incoming().authorUid == request.auth.uid && isValidNote(incoming(), fid);
         allow update: if isSignedIn() && isValidId(noteId) && isFamilyOwner(fid) &&
@@ -467,7 +507,7 @@ service cloud.firestore {
       match /budgets/{budgetId} {
         allow get: if isSignedIn() && isValidId(budgetId) && isActiveMember(fid) &&
                       (request.auth.uid in existing().readableByUids);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(budgetId) && isFamilyOwner(fid) && isValidBudget(incoming(), fid);
         allow update: if isSignedIn() && isValidId(budgetId) && isFamilyOwner(fid) &&
                          isValidBudget(incoming(), fid) && incoming().createdAt == existing().createdAt;
@@ -477,14 +517,14 @@ service cloud.firestore {
       match /budgetHistory/{historyId} {
         allow get: if isSignedIn() && isValidId(historyId) && isActiveMember(fid) &&
                       (request.auth.uid in existing().readableByUids);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(historyId) && isFamilyOwner(fid) && isValidBudgetHistory(incoming(), fid);
         allow update, delete: if false;
       }
 
       match /audit/{auditId} {
         allow get: if isSignedIn() && isValidId(auditId) && isFamilyOwner(fid);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(auditId) && canWriteFamily(fid) &&
                          incoming().actorUid == request.auth.uid && isValidAudit(incoming(), fid);
         allow update, delete: if false;
@@ -492,7 +532,7 @@ service cloud.firestore {
 
       match /activity/{activityId} {
         allow get: if isSignedIn() && isValidId(activityId) && isFamilyOwner(fid);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(activityId) && isActiveMember(fid) &&
                          incoming().uid == request.auth.uid && isValidActivity(incoming(), fid);
         allow update: if false;
@@ -502,7 +542,7 @@ service cloud.firestore {
       match /feedback/{feedbackId} {
         allow get: if isSignedIn() && isValidId(feedbackId) && isActiveMember(fid) &&
                       (request.auth.uid in existing().readableByUids);
-        allow list: if isSignedIn() && request.auth.uid in resource.data.readableByUids;
+        allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(feedbackId) && isActiveMember(fid) &&
                          incoming().uid == request.auth.uid && isValidFeedback(incoming(), fid);
         allow update, delete: if false;

@@ -18,3 +18,13 @@ local.properties
 debug.keystore
 *-debug.log
 
+# Signing material and local credentials must never be committed
+*.jks
+*.keystore
+*.p12
+key.properties
+/keystore.properties
+
+# Local service configuration and generated build artifacts
+google-services.json
+.firebase/
