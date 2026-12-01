@@ -47,6 +47,9 @@ interface ExpenseDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(expenses: List<ExpenseEntity>)
 
+    @Query("UPDATE expenses SET currency = 'YER', fxRate = NULL WHERE currency != 'YER' OR fxRate IS NOT NULL")
+    suspend fun normalizeCurrencyToYER(): Int
+
     @Update
     suspend fun updateAll(expenses: List<ExpenseEntity>)
 
@@ -271,6 +274,9 @@ interface SyncAndDiagnosticsDao {
 
     @Query("DELETE FROM currency_rates WHERE code = :code")
     suspend fun deleteCurrencyRate(code: String)
+
+    @Query("DELETE FROM currency_rates WHERE code != 'YER'")
+    suspend fun deleteNonYemeniCurrencyRates(): Int
 
     @Query("SELECT * FROM ignore_corrections")
     fun observeIgnoredCorrections(): Flow<List<IgnoreCorrectionEntity>>
