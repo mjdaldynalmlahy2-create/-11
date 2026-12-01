@@ -79,7 +79,7 @@ data class CustomQuickButton(
                         put("itemName", btn.itemName)
                         put("beneficiary", btn.beneficiary)
                         put("amountMajor", btn.amountMajor)
-                        put("currency", btn.currency)
+                        put("currency", "YER")
                     }
                 )
             }
@@ -245,7 +245,7 @@ class AppPreferences(private val context: Context) {
             monthlyBudgetMinor = p[K.MONTHLY_BUDGET] ?: 0L,
             customTickerText = p[K.CUSTOM_TICKER] ?: "",
             hiddenItemsCsv = p[K.HIDDEN_ITEMS] ?: "",
-            defaultCurrency = p[K.DEFAULT_CURRENCY] ?: "YER",
+            defaultCurrency = "YER",
             selectedMonthsCsv = p[K.SELECTED_MONTHS] ?: "",
             sortDescending = p[K.SORT_DESC] ?: true,
             lastPulledAtMillis = p[K.LAST_PULLED] ?: 0L,
@@ -304,7 +304,7 @@ class AppPreferences(private val context: Context) {
     suspend fun setMonthlyBudgetMinor(minor: Long) = context.appPrefsStore.edit { it[K.MONTHLY_BUDGET] = minor }
     suspend fun setCustomTickerText(text: String) = context.appPrefsStore.edit { it[K.CUSTOM_TICKER] = text }
     suspend fun setHiddenItems(items: Set<String>) = context.appPrefsStore.edit { it[K.HIDDEN_ITEMS] = items.joinToString("|") }
-    suspend fun setDefaultCurrency(code: String) = context.appPrefsStore.edit { it[K.DEFAULT_CURRENCY] = code }
+    suspend fun setDefaultCurrency(code: String) = context.appPrefsStore.edit { it[K.DEFAULT_CURRENCY] = "YER" }
     suspend fun setSelectedMonths(months: Set<String>) = context.appPrefsStore.edit { it[K.SELECTED_MONTHS] = months.joinToString("|") }
     suspend fun setSortDescending(desc: Boolean) = context.appPrefsStore.edit { it[K.SORT_DESC] = desc }
     suspend fun setSyncTimestamps(pulledAt: Long, syncedAt: Long) = context.appPrefsStore.edit {
@@ -362,13 +362,13 @@ class AppPreferences(private val context: Context) {
             it[K.SHOW_TICKER] = snapshot.showTicker
             it[K.CUSTOM_TICKER] = snapshot.customTickerText
             it[K.SHOW_STAMP] = snapshot.showFloatingStamp
-            it[K.DEFAULT_CURRENCY] = snapshot.defaultCurrency
+            it[K.DEFAULT_CURRENCY] = "YER"
             it[K.MONTHLY_BUDGET] = snapshot.monthlyBudgetMinor
             it[K.REMINDER_TIME] = snapshot.reminderTime
             it[K.NOTIFICATIONS] = snapshot.notificationsEnabled
             it[K.AI_CUSTOM_BANNER] = snapshot.aiCustomBannerText
             it[K.HIDDEN_DASHBOARD_SECTIONS] = snapshot.hiddenDashboardSectionsCsv
-            it[K.CUSTOM_QUICK_BUTTONS] = snapshot.customQuickButtonsJson
+            it[K.CUSTOM_QUICK_BUTTONS] = CustomQuickButton.encodeList(snapshot.customQuickButtons.map { button -> button.copy(currency = "YER") })
         }
     }
 
