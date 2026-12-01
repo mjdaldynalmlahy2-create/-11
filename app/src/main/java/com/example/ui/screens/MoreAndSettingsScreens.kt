@@ -332,7 +332,7 @@ fun SettingsScreen(
                             OutlinedTextField(
                                 value = monthlyBudgetStr,
                                 onValueChange = { monthlyBudgetStr = it },
-                                label = { Text("الميزانية الشهرية العامة") },
+                                label = { Text("الميزانية الشهرية العامة (ريال يمني)") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.weight(1f)
                             )
@@ -1006,7 +1006,7 @@ fun RecurringExpensesScreen(
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("🔁 إضافة مصروف متكرر", fontWeight = FontWeight.Bold)
                         OutlinedTextField(value = item, onValueChange = { item = it }, label = { Text("البند (مثال: إيجار، إنترنت)") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = amt, onValueChange = { amt = it }, label = { Text("المبلغ") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = amt, onValueChange = { amt = it }, label = { Text("المبلغ بالريال اليمني") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(RecurrenceFreq.DAILY to "يومي", RecurrenceFreq.WEEKLY to "أسبوعي", RecurrenceFreq.MONTHLY to "شهري").forEach { (f, lbl) ->
                                 FilterChip(selected = freq == f, onClick = { freq = f }, label = { Text(lbl) })
