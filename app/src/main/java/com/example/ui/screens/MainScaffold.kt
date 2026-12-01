@@ -419,7 +419,7 @@ internal fun AuthenticatedMainContent(
                 onClearActivity = vm::clearActivityLogs,
                 onBack = { moreSubRoute = MoreSubRoute.MENU }
             )
-            MoreSubRoute.RECURRING -> RecurringAndCurrencyScreen(
+            MoreSubRoute.RECURRING -> RecurringExpensesScreen(
                 templates = recurringTemplates,
                 useArabicDigits = settings.useArabicDigits,
                 onAddRecurring = vm::addRecurring,
