@@ -549,7 +549,7 @@ class SyncEngine(
             "itemKey" to exp.itemKey.take(120),
             "beneficiary" to exp.beneficiary.take(120),
             "amountMinor" to exp.amountMinor,
-            "currency" to exp.currency.take(10),
+            "currency" to "YER",
             "notes" to exp.notes.take(2000),
             "spentAtMillis" to exp.spentAt,
             "createdAtMillis" to exp.createdAt,
@@ -565,7 +565,6 @@ class SyncEngine(
         if (includeCreatedAt) {
             map["createdAt"] = FieldValue.serverTimestamp()
         }
-        exp.fxRate?.takeIf { it > 0.0 }?.let { map["fxRate"] = it }
         exp.deletedAt?.takeIf { it > 0L }?.let { map["deletedAtMillis"] = it }
         return map
     }
@@ -626,8 +625,8 @@ class SyncEngine(
             itemKey = itemKey.ifBlank { ArabicTextUtils.normalizeArabic(itemName) },
             beneficiary = beneficiary.ifBlank { "غير محدد" },
             amountMinor = amountMinor,
-            currency = currency.ifBlank { "YER" },
-            fxRate = fxRate,
+            currency = "YER",
+            fxRate = null,
             notes = notes,
             dateText = DateTimeUtils.formatOfficialArabicDate(spentAtMillis),
             amountText = MoneyUtils.formatNumber(amountMinor),

@@ -91,7 +91,6 @@ import com.example.core.common.MoneyUtils
 import com.example.core.common.OrientationLock
 import com.example.core.common.SyncMode
 import com.example.core.database.ActivityLogEntity
-import com.example.core.database.CurrencyRateEntity
 import com.example.core.database.ErrorLogEntity
 import com.example.core.database.ExpenseEntity
 import com.example.core.database.RecurrenceFreq
@@ -328,21 +327,16 @@ fun SettingsScreen(
             item {
                 Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("💰 الميزانية والعملة والشريط", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("💰 الميزانية والشريط", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
                                 value = monthlyBudgetStr,
                                 onValueChange = { monthlyBudgetStr = it },
-                                label = { Text("الميزانية الشهرية العامة") },
+                                label = { Text("الميزانية الشهرية العامة (ريال يمني)") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.weight(1f)
                             )
                             Button(onClick = { vm.setMonthlyBudgetMajor(monthlyBudgetStr.toLongOrNull() ?: 0L) }) { Text("حفظ") }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("YER", "SAR", "USD", "AED").forEach { code ->
-                                FilterChip(selected = settings.defaultCurrency == code, onClick = { vm.setDefaultCurrency(code) }, label = { Text(code) })
-                            }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
@@ -980,29 +974,24 @@ fun LogsAndDiagnosticsScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RecurringAndCurrencyScreen(
+fun RecurringExpensesScreen(
     templates: List<RecurringTemplateEntity>,
-    rates: List<CurrencyRateEntity>,
     useArabicDigits: Boolean,
     onAddRecurring: (String, String, Long, RecurrenceFreq) -> Unit,
     onLogNow: (RecurringTemplateEntity) -> Unit = {},
     onToggleRecurring: (RecurringTemplateEntity) -> Unit,
     onDeleteRecurring: (String) -> Unit,
-    onSaveRate: (String, String, Double) -> Unit,
     onMessage: (String) -> Unit = {},
     onBack: () -> Unit
 ) {
     var item by remember { mutableStateOf("") }
     var amt by remember { mutableStateOf("") }
     var freq by remember { mutableStateOf(RecurrenceFreq.MONTHLY) }
-    var usdRate by remember(rates) { mutableStateOf(rates.firstOrNull { it.code == "USD" }?.rateToBase?.toString() ?: "530.0") }
-    var sarRate by remember(rates) { mutableStateOf(rates.firstOrNull { it.code == "SAR" }?.rateToBase?.toString() ?: "140.0") }
-    var aedRate by remember(rates) { mutableStateOf(rates.firstOrNull { it.code == "AED" }?.rateToBase?.toString() ?: "144.0") }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("المتكررات وأسعار الصرف") },
+                title = { Text("المصروفات المتكررة") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") } }
             )
         }
@@ -1015,37 +1004,9 @@ fun RecurringAndCurrencyScreen(
             item {
                 Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("💱 أسعار الصرف مقابل العملة الأساسية (YER)", fontWeight = FontWeight.Bold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(value = sarRate, onValueChange = { sarRate = it }, label = { Text("1 ر.س = ر.ي") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
-                            Button(onClick = {
-                                val r = sarRate.toDoubleOrNull()
-                                if (r != null && r > 0.0) onSaveRate("SAR", "ر.س", r) else onMessage("⚠️ أدخل سعر صرف صحيحاً للريال السعودي")
-                            }) { Text("حفظ") }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(value = usdRate, onValueChange = { usdRate = it }, label = { Text("1 $ = ر.ي") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
-                            Button(onClick = {
-                                val r = usdRate.toDoubleOrNull()
-                                if (r != null && r > 0.0) onSaveRate("USD", "$", r) else onMessage("⚠️ أدخل سعر صرف صحيحاً للدولار")
-                            }) { Text("حفظ") }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(value = aedRate, onValueChange = { aedRate = it }, label = { Text("1 د.إ = ر.ي") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
-                            Button(onClick = {
-                                val r = aedRate.toDoubleOrNull()
-                                if (r != null && r > 0.0) onSaveRate("AED", "د.إ", r) else onMessage("⚠️ أدخل سعر صرف صحيحاً للدرهم")
-                            }) { Text("حفظ") }
-                        }
-                    }
-                }
-            }
-            item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("🔁 إضافة مصروف متكرر", fontWeight = FontWeight.Bold)
                         OutlinedTextField(value = item, onValueChange = { item = it }, label = { Text("البند (مثال: إيجار، إنترنت)") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = amt, onValueChange = { amt = it }, label = { Text("المبلغ") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(value = amt, onValueChange = { amt = it }, label = { Text("المبلغ بالريال اليمني") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(RecurrenceFreq.DAILY to "يومي", RecurrenceFreq.WEEKLY to "أسبوعي", RecurrenceFreq.MONTHLY to "شهري").forEach { (f, lbl) ->
                                 FilterChip(selected = freq == f, onClick = { freq = f }, label = { Text(lbl) })

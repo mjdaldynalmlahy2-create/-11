@@ -36,7 +36,6 @@ import com.example.core.database.AttachmentEntity
 import com.example.core.database.AuditLogEntity
 import com.example.core.database.BudgetChangeSource
 import com.example.core.database.BudgetHistoryEntity
-import com.example.core.database.CurrencyRateEntity
 import com.example.core.database.ErrorLogEntity
 import com.example.core.database.ExpenseEntity
 import com.example.core.database.ItemBudgetEntity
@@ -310,7 +309,6 @@ class MainViewModel(
     val recurringTemplates: StateFlow<List<RecurringTemplateEntity>> = repo.recurringTemplates
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val currencyRates: StateFlow<List<CurrencyRateEntity>> = repo.currencyRates
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val ignoredCorrections = repo.ignoredCorrections
@@ -1072,9 +1070,9 @@ class MainViewModel(
     ) {
         viewModelScope.launch {
             val res = if (editingId == null) {
-                repo.addExpense(itemName, beneficiary, amountMinor, currency, fxRate, notes, spentAtMillis, attachmentUris)
+                repo.addExpense(itemName, beneficiary, amountMinor, "YER", null, notes, spentAtMillis, attachmentUris)
             } else {
-                repo.updateExpense(editingId, itemName, beneficiary, amountMinor, currency, fxRate, notes, spentAtMillis, attachmentUris)
+                repo.updateExpense(editingId, itemName, beneficiary, amountMinor, "YER", null, notes, spentAtMillis, attachmentUris)
             }
             res.onSuccess {
                 soundManager?.play(if (editingId == null) SoundEvent.EXPENSE_ADDED else SoundEvent.EXPENSE_EDITED)
@@ -1363,13 +1361,6 @@ class MainViewModel(
             emitSnackbar("🗑️ تم حذف القالب المتكرر")
         }
     }
-    fun saveCurrencyRate(code: String, symbol: String, rate: Double) {
-        viewModelScope.launch {
-            repo.saveCurrencyRate(code, symbol, rate)
-            emitSnackbar("💱 تم تحديث سعر الصرف")
-        }
-    }
-
     // ---- Invites / Members / Viewer Feedback ----
 
     fun createInvite(role: String, maxUses: Int) {
@@ -1454,9 +1445,8 @@ class MainViewModel(
         emitSnackbar("📢 تم تحديث نص الشريط المتحرك")
     }
     fun setDefaultCurrency(code: String) = viewModelScope.launch {
-        repo.prefs.setDefaultCurrency(code)
+        repo.prefs.setDefaultCurrency("YER")
         repo.syncOwnerFamilySettingsToCloud()
-        emitSnackbar("💱 تم تعيين العملة الافتراضية: $code")
     }
     fun setBlockViewers(blocked: Boolean) = viewModelScope.launch {
         repo.prefs.setBlockViewers(blocked)
@@ -1857,16 +1847,13 @@ class MainViewModel(
             return
         }
         viewModelScope.launch {
-            val rate = if (button.currency == "YER") 1.0 else {
-                currencyRates.value.firstOrNull { it.code == button.currency }?.rateToBase ?: 1.0
-            }
             val minor = MoneyUtils.toMinorUnits(button.amountMajor)
             repo.addExpense(
                 itemName = button.itemName,
                 beneficiary = button.beneficiary,
                 amountMinor = minor,
-                currency = button.currency,
-                fxRate = rate,
+                currency = "YER",
+                fxRate = null,
                 notes = "اختصار ذكي: ${button.label}",
                 spentAtMillis = System.currentTimeMillis(),
                 attachmentUris = emptyList()

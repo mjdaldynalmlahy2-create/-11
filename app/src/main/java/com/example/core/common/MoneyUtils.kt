@@ -63,11 +63,5 @@ object MoneyUtils {
         return if (useArabicDigits) toArabicDigits(str) else str
     }
 
-    fun currencySymbol(code: String): String = when (code.uppercase(Locale.ROOT)) {
-        "YER" -> "ر.ي"
-        "SAR" -> "ر.س"
-        "USD" -> "$"
-        "AED" -> "د.إ"
-        else -> code
-    }
+    fun currencySymbol(code: String): String = "ر.ي"
 }

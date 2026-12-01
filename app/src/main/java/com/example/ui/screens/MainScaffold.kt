@@ -185,7 +185,6 @@ internal fun AuthenticatedMainContent(
     val activityLogs by vm.activityLogs.collectAsStateWithLifecycle()
     val errorLogs by vm.errorLogs.collectAsStateWithLifecycle()
     val recurringTemplates by vm.recurringTemplates.collectAsStateWithLifecycle()
-    val currencyRates by vm.currencyRates.collectAsStateWithLifecycle()
     val members by vm.familyMembers.collectAsStateWithLifecycle()
     val invites by vm.familyInvites.collectAsStateWithLifecycle()
     val availableMonths by vm.availableMonths.collectAsStateWithLifecycle()
@@ -420,15 +419,13 @@ internal fun AuthenticatedMainContent(
                 onClearActivity = vm::clearActivityLogs,
                 onBack = { moreSubRoute = MoreSubRoute.MENU }
             )
-            MoreSubRoute.RECURRING -> RecurringAndCurrencyScreen(
+            MoreSubRoute.RECURRING -> RecurringExpensesScreen(
                 templates = recurringTemplates,
-                rates = currencyRates,
                 useArabicDigits = settings.useArabicDigits,
                 onAddRecurring = vm::addRecurring,
                 onLogNow = vm::logRecurringNow,
                 onToggleRecurring = vm::toggleRecurring,
                 onDeleteRecurring = vm::deleteRecurring,
-                onSaveRate = vm::saveCurrencyRate,
                 onMessage = vm::emitSnackbar,
                 onBack = { moreSubRoute = MoreSubRoute.MENU }
             )
@@ -827,8 +824,6 @@ internal fun AuthenticatedMainContent(
         AddEditExpenseSheet(
             editingExpense = editingExpense,
             existingExpenses = allActive,
-            currencies = currencyRates,
-            defaultCurrency = settings.defaultCurrency,
             useArabicDigits = settings.useArabicDigits,
             prefillQuickButton = prefillQuickButton,
             onSave = { editId, item, ben, minor, cur, fx, notesStr, spentAt, uris ->
