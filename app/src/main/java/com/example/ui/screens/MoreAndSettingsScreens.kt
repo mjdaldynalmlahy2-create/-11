@@ -327,7 +327,7 @@ fun SettingsScreen(
             item {
                 Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("💰 الميزانية والعملة والشريط", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("💰 الميزانية والشريط", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
                                 value = monthlyBudgetStr,
