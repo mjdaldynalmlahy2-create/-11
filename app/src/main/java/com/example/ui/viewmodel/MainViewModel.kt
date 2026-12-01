@@ -1070,9 +1070,9 @@ class MainViewModel(
     ) {
         viewModelScope.launch {
             val res = if (editingId == null) {
-                repo.addExpense(itemName, beneficiary, amountMinor, currency, fxRate, notes, spentAtMillis, attachmentUris)
+                repo.addExpense(itemName, beneficiary, amountMinor, "YER", null, notes, spentAtMillis, attachmentUris)
             } else {
-                repo.updateExpense(editingId, itemName, beneficiary, amountMinor, currency, fxRate, notes, spentAtMillis, attachmentUris)
+                repo.updateExpense(editingId, itemName, beneficiary, amountMinor, "YER", null, notes, spentAtMillis, attachmentUris)
             }
             res.onSuccess {
                 soundManager?.play(if (editingId == null) SoundEvent.EXPENSE_ADDED else SoundEvent.EXPENSE_EDITED)
