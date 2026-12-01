@@ -84,7 +84,6 @@ import com.example.core.common.CustomQuickButton
 import com.example.core.common.DateTimeUtils
 import com.example.core.common.MoneyUtils
 import com.example.core.common.QuickExpenseParser
-import com.example.core.database.CurrencyRateEntity
 import com.example.core.database.ExpenseEntity
 import com.example.domain.ConsumptionTracker
 import com.example.ui.components.CameraCaptureDialog
@@ -96,8 +95,6 @@ import com.example.ui.theme.LocalFamilyColors
 fun AddEditExpenseSheet(
     editingExpense: ExpenseEntity?,
     existingExpenses: List<ExpenseEntity>,
-    currencies: List<CurrencyRateEntity>,
-    defaultCurrency: String,
     useArabicDigits: Boolean,
     prefillQuickButton: CustomQuickButton? = null,
     onSave: (
@@ -128,17 +125,9 @@ fun AddEditExpenseSheet(
     var amountText by remember(editingExpense) {
         mutableStateOf(
             editingExpense?.let { exp ->
-                val rawMinor = if (exp.currency != "YER" && exp.fxRate != null && exp.fxRate > 0.0) {
-                    kotlin.math.round(exp.amountMinor.toDouble() / exp.fxRate).toLong()
-                } else {
-                    exp.amountMinor
-                }
-                MoneyUtils.toMajorDouble(rawMinor).toString().removeSuffix(".0")
+                MoneyUtils.toMajorDouble(exp.amountMinor).toString().removeSuffix(".0")
             } ?: ""
         )
-    }
-    var selectedCurrency by remember(editingExpense, prefillQuickButton) {
-        mutableStateOf(editingExpense?.currency ?: prefillQuickButton?.currency ?: defaultCurrency)
     }
     var notes by remember(editingExpense) { mutableStateOf(editingExpense?.notes ?: "") }
     var spentAtMillis by remember(editingExpense) { mutableLongStateOf(editingExpense?.spentAt ?: System.currentTimeMillis()) }
@@ -223,7 +212,6 @@ fun AddEditExpenseSheet(
             return
         }
         val resolvedMillis = DateTimeUtils.resolveExpenseTimestamp(dateInput, spentAtMillis)
-        val fx = currencies.firstOrNull { it.code == selectedCurrency }?.rateToBase
 
         if (!forceBypassSimilarCheck && editingExpense == null) {
             val norm = ArabicTextUtils.normalizeArabic(itemName)
@@ -236,7 +224,7 @@ fun AddEditExpenseSheet(
                 return
             }
         }
-        onSave(editingExpense?.id, itemName, beneficiary, minor, selectedCurrency, fx, notes, resolvedMillis, pickedUris.toList())
+        onSave(editingExpense?.id, itemName, beneficiary, minor, "YER", null, notes, resolvedMillis, pickedUris.toList())
     }
 
     Dialog(
@@ -495,7 +483,7 @@ fun AddEditExpenseSheet(
                         }
                     }
 
-                    // Amount gets its own prominent section for quicker scanning.
+                    // Every expense is recorded directly in Yemeni rials.
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f),
                         shape = RoundedCornerShape(22.dp),
@@ -506,59 +494,24 @@ fun AddEditExpenseSheet(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                "المبلغ والعملة",
+                                "المبلغ بالريال اليمني",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             OutlinedTextField(
                                 value = amountText,
                                 onValueChange = { amountText = it },
-                                label = { Text("المبلغ *") },
-                                placeholder = { Text("أدخل قيمة المصروف") },
+                                label = { Text("المبلغ بالريال اليمني *") },
+                                placeholder = { Text("أدخل قيمة المصروف بالريال اليمني") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth().testTag("expense_amount_input")
                             )
-                            if (currencies.isNotEmpty()) {
-                                Text(
-                                    "اختر العملة",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    currencies.forEach { c ->
-                                        FilterChip(
-                                            selected = selectedCurrency == c.code,
-                                            onClick = { selectedCurrency = c.code },
-                                            label = { Text("${c.symbol}  ${c.code}") }
-                                        )
-                                    }
-                                }
-                            }
-                            if (selectedCurrency != "YER") {
-                                val fx = currencies.firstOrNull { it.code == selectedCurrency }?.rateToBase
-                                val enteredMinor = MoneyUtils.parseAmountToMinor(amountText)
-                                if (fx != null && fx > 0.0) {
-                                    val previewBase = enteredMinor?.let { (it * fx).toLong() }
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = if (previewBase != null) {
-                                                "سعر الصرف: 1 $selectedCurrency = $fx ر.ي  •  المعادل: ${MoneyUtils.formatAmount(previewBase, useArabicDigits)}"
-                                            } else {
-                                                "سعر الصرف المعتمد: 1 $selectedCurrency = $fx ر.ي"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(12.dp)
-                                        )
-                                    }
-                                }
-                            }
+                            Text(
+                                "العملة المعتمدة في جميع العمليات: الريال اليمني (ر.ي)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
