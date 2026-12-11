@@ -334,14 +334,25 @@ class FamilyExpensesRepository(
                 previousSettings.activeOwnerUid != targetUid)
         )
         val mustArchiveAndClear = previousScope.isNotBlank() || legacyIdentityMismatch
+        val previousScopeUid = previousScope.takeIf { it.startsWith("firebase:") }
+            ?.removePrefix("firebase:")
+            ?.substringBefore(":")
+        val previousScopeFamilyId = previousScope.takeIf { it.contains(":family:") }
+            ?.substringAfter(":family:")
+        val canSyncPreviousWorkspace =
+            previousScopeUid != null &&
+                previousScopeUid == remote.currentUserId() &&
+                previousScopeFamilyId != null &&
+                previousScopeFamilyId == previousSettings.activeFamilyId
 
         if (mustArchiveAndClear) {
-            if (previousSettings.activeFamilyId.isNotBlank()) {
+            if (previousSettings.activeFamilyId.isNotBlank() && canSyncPreviousWorkspace) {
                 check(!syncEngine.isSyncRunning()) {
                     "هناك مزامنة جارية. انتظر اكتمالها ثم بدّل مساحة العمل."
                 }
-                // Try to push queued edits before leaving the family. Any
-                // operations that remain are preserved in the archive below.
+                // Only sync when both the authenticated UID and family ID match
+                // the saved scope. A newly signed-in account must never upload
+                // the previous account's pending queue.
                 syncEngine.runSyncNow(isManual = true)
                 check(!syncEngine.isSyncRunning()) {
                     "لم تنتهِ المزامنة؛ لم يتم تبديل مساحة العمل."
