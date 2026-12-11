@@ -1,7 +1,9 @@
 package com.example
 
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageInstaller
 import android.os.Bundle
 import android.net.Uri
 import android.os.Build
@@ -15,7 +17,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -163,24 +164,83 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun launchUpdateInstaller(apkFile: File) {
-        runCatching {
-            val apkUri = FileProvider.getUriForFile(
-                this,
-                "${packageName}.fileprovider",
-                apkFile
-            )
-            val installIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
-                data = apkUri
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        var sessionId = -1
+        try {
+            val installer = packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(
+                PackageInstaller.SessionParams.MODE_FULL_INSTALL
+            ).apply {
+                setAppPackageName(packageName)
             }
-            startActivity(installIntent)
-        }.onFailure {
+            sessionId = installer.createSession(params)
+            installer.openSession(sessionId).use { session ->
+                session.openWrite("base.apk", 0, apkFile.length()).use { output ->
+                    apkFile.inputStream().use { input -> input.copyTo(output) }
+                    session.fsync(output)
+                }
+
+                val callbackIntent = Intent(this, MainActivity::class.java).apply {
+                    action = ACTION_INSTALL_SESSION_STATUS
+                    putExtra(PackageInstaller.EXTRA_SESSION_ID, sessionId)
+                    addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        PendingIntent.FLAG_MUTABLE
+                    } else {
+                        0
+                    }
+                val callback = PendingIntent.getActivity(
+                    this,
+                    sessionId,
+                    callbackIntent,
+                    pendingFlags
+                )
+                session.commit(callback.intentSender)
+            }
+        } catch (error: Exception) {
+            if (sessionId >= 0) {
+                runCatching { packageManager.packageInstaller.abandonSession(sessionId) }
+            }
             Toast.makeText(
                 this,
-                "تعذر فتح مثبت Android: ${it.message ?: "خطأ غير معروف"}",
+                "تعذر بدء تثبيت التحديث: ${error.message ?: "خطأ غير معروف"}",
                 Toast.LENGTH_LONG
             ).show()
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun handleInstallSessionStatus(intent: Intent?) {
+        if (intent?.action != ACTION_INSTALL_SESSION_STATUS) return
+
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val confirmationIntent = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                if (confirmationIntent != null) {
+                    confirmationIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(confirmationIntent)
+                } else {
+                    Toast.makeText(this, "افتح إشعار النظام لإكمال تثبيت التحديث", Toast.LENGTH_LONG).show()
+                }
+            }
+            PackageInstaller.STATUS_SUCCESS -> {
+                Toast.makeText(this, "تم تثبيت التحديث بنجاح", Toast.LENGTH_LONG).show()
+            }
+            else -> {
+                val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                Toast.makeText(
+                    this,
+                    "لم يكتمل تثبيت التحديث: ${message ?: "تحقق من توافق التوقيع والإصدار"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    companion object {
+        private const val ACTION_INSTALL_SESSION_STATUS =
+            "com.aistudio.familyexpenses.ACTION_INSTALL_SESSION_STATUS"
     }
 
     override fun onStart() {
@@ -196,6 +256,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        handleInstallSessionStatus(intent)
         intent?.data?.let { uri ->
             viewModel.handleIncomingDeepLink(uri)
         }
