@@ -1077,7 +1077,12 @@ fun AboutAppScreen(onBack: () -> Unit) {
         ) {
             Text("💰", fontSize = 56.sp)
             Text(stringResource(R.string.app_full_title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
-            Text(stringResource(R.string.splash_version), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            Text("الإصدار ${com.example.BuildConfig.VERSION_NAME}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            Text(
+                "يتم التحقق من وجود تحديثات تلقائياً عند تشغيل التطبيق.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             HorizontalDivider()
             Text(stringResource(R.string.author_name_info), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(stringResource(R.string.author_name_en), style = MaterialTheme.typography.bodyMedium)
