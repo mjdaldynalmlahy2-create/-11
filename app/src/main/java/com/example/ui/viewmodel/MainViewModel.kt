@@ -915,6 +915,13 @@ class MainViewModel(
                 )
                 return@launch
             }
+            if (!repo.securityManager.hasSecretAccessPassword()) {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                _authState.value = _authState.value.copy(
+                    errorMessage = "🔐 لم يتم إعداد الدخول الخاص على هذا الجهاز. سجّل الدخول بحسابك أولاً ثم عيّن كلمة مرور خاصة من الإعدادات."
+                )
+                return@launch
+            }
             if (!repo.securityManager.verifySecretAccessPassword(password)) {
                 soundManager?.play(SoundEvent.LOGIN_FAIL)
                 val nextLock = repo.securityManager.recordFailedAttempt()
@@ -946,8 +953,8 @@ class MainViewModel(
 
     fun updateSecretAccessPassword(newPassword: String) {
         val clean = newPassword.trim()
-        if (clean.length < 3) {
-            emitSnackbar("⚠️ كلمة المرور يجب أن تكون 3 أحرف على الأقل")
+        if (clean.length < 8) {
+            emitSnackbar("⚠️ كلمة المرور يجب أن تكون 8 أحرف على الأقل")
             return
         }
         viewModelScope.launch {
