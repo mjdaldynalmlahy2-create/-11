@@ -53,6 +53,7 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
+import java.security.MessageDigest
 import java.net.URL
 
 class FamilyExpensesRepository(
@@ -296,6 +297,59 @@ class FamilyExpensesRepository(
         val deleted = expenseDao.getAllIncludingDeletedSync().filter { it.deletedAt != null }
         deleted.forEach { purgeExpenseForever(it.id) }
         expenseDao.purgeAllTrash()
+    }
+
+    /**
+     * Binds the single local Room database to one account/workspace at a time.
+     * On a later identity change, archive the previous data and attachments
+     * inside app-private storage before clearing the live database. This is a
+     * compatibility guard until all Room entities and DAO queries are natively
+     * workspace-scoped.
+     *
+     * A blank stored scope is treated as a legacy installation: preserve its
+     * current data and bind it to the first verified account to avoid silently
+     * destroying an existing user's records during upgrade.
+     */
+    suspend fun ensureLocalWorkspaceScope(scopeId: String): Boolean = withContext(Dispatchers.IO) {
+        require(scopeId.isNotBlank() && scopeId.length <= 256) { "معرّف مساحة العمل غير صالح" }
+        val previousScope = prefs.localDataScopeFlow.first()
+        if (previousScope == scopeId) return@withContext false
+
+        if (previousScope.isNotBlank()) {
+            val archiveRoot = File(context.filesDir, "workspace_archives")
+            check(archiveRoot.exists() || archiveRoot.mkdirs()) {
+                "تعذر إنشاء مجلد أرشيف مساحة العمل"
+            }
+            val scopeDigest = MessageDigest.getInstance("SHA-256")
+                .digest(previousScope.toByteArray(Charsets.UTF_8))
+                .take(10)
+                .joinToString("") { "%02x".format(it) }
+            val archiveDir = File(archiveRoot, "${scopeDigest}_${System.currentTimeMillis()}")
+            check(archiveDir.mkdirs()) { "تعذر إنشاء أرشيف مساحة العمل السابقة" }
+
+            // Export the financial records and preserve attachment bytes before
+            // any destructive database operation. If archiving fails, abort.
+            File(archiveDir, "backup.json").writeText(exportFullJsonBackup(password = null))
+            val attachmentsDir = File(context.filesDir, "attachments")
+            if (attachmentsDir.exists()) {
+                attachmentsDir.copyRecursively(
+                    target = File(archiveDir, "attachments"),
+                    overwrite = true,
+                    onError = { _, exception -> throw exception }
+                )
+            }
+
+            db.clearAllTables()
+            if (attachmentsDir.exists()) {
+                check(attachmentsDir.deleteRecursively()) {
+                    "تعذر تنظيف مرفقات مساحة العمل السابقة"
+                }
+            }
+            prefs.resetWorkspacePreferences()
+        }
+
+        prefs.setLocalDataScope(scopeId)
+        true
     }
 
     suspend fun deleteAllDataSafely() = withContext(Dispatchers.IO) {
