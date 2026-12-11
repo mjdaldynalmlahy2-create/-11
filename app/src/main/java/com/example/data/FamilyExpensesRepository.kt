@@ -22,6 +22,9 @@ import com.example.core.database.BudgetChangeSource
 import com.example.core.database.BudgetHistoryEntity
 import com.example.core.database.CurrencyRateEntity
 import com.example.core.database.ExpenseEntity
+import com.example.core.database.ErrorLevel
+import com.example.core.database.ErrorLogEntity
+import com.example.core.database.FeedbackEntity
 import com.example.core.database.IgnoreCorrectionEntity
 import com.example.core.database.ItemBudgetEntity
 import com.example.core.database.NoteEntity
@@ -398,6 +401,7 @@ class FamilyExpensesRepository(
                 }
             }
             File(archiveDir, "attachments.json").writeText(attachmentMetadata.toString(2))
+            File(archiveDir, "auxiliary.json").writeText(exportWorkspaceAuxiliaryJson().toString(2))
             val attachmentsDir = File(context.filesDir, "attachments")
             if (attachmentsDir.exists()) {
                 attachmentsDir.copyRecursively(
@@ -484,6 +488,8 @@ class FamilyExpensesRepository(
             )
         }
 
+        restoreWorkspaceAuxiliaryJson(File(archiveDir, "auxiliary.json"))
+
         val metadataFile = File(archiveDir, "attachments.json")
         if (metadataFile.isFile) {
             val array = runCatching { JSONArray(metadataFile.readText()) }.getOrNull()
@@ -517,6 +523,258 @@ class FamilyExpensesRepository(
                 }
                 if (attachments.isNotEmpty()) attachmentDao.upsertAll(attachments)
             }
+        }
+    }
+
+    private suspend fun exportWorkspaceAuxiliaryJson(): JSONObject {
+        val root = JSONObject()
+        root.put("auditLogs", JSONArray().apply {
+            auditDao.observeAuditLogs().first().forEach { row ->
+                put(JSONObject().apply {
+                    put("id", row.id)
+                    put("entityType", row.entityType)
+                    put("entityId", row.entityId)
+                    put("action", row.action.name)
+                    put("actorUid", row.actorUid)
+                    put("actorName", row.actorName)
+                    put("at", row.at)
+                    put("diffJson", row.diffJson)
+                })
+            }
+        })
+        root.put("activityLogs", JSONArray().apply {
+            auditDao.observeActivityLogs().first().forEach { row ->
+                put(JSONObject().apply {
+                    put("id", row.id)
+                    put("uid", row.uid)
+                    put("displayName", row.displayName)
+                    put("role", row.role)
+                    put("at", row.at)
+                    put("deviceLabel", row.deviceLabel)
+                })
+            }
+        })
+        root.put("feedback", JSONArray().apply {
+            feedbackList.first().forEach { row ->
+                put(JSONObject().apply {
+                    put("id", row.id)
+                    put("uid", row.uid)
+                    put("rating", row.rating)
+                    put("comment", row.comment)
+                    put("at", row.at)
+                    put("appVersion", row.appVersion)
+                    put("androidVersion", row.androidVersion)
+                    put("locale", row.locale)
+                })
+            }
+        })
+        root.put("errorLogs", JSONArray().apply {
+            errorLogs.first().forEach { row ->
+                put(JSONObject().apply {
+                    put("id", row.id)
+                    put("level", row.level.name)
+                    put("message", row.message)
+                    put("stack", row.stack)
+                    put("at", row.at)
+                })
+            }
+        })
+        root.put("recurringTemplates", JSONArray().apply {
+            recurringTemplates.first().forEach { row ->
+                put(JSONObject().apply {
+                    put("id", row.id)
+                    put("itemName", row.itemName)
+                    put("beneficiary", row.beneficiary)
+                    put("amountMinor", row.amountMinor)
+                    put("frequency", row.frequency.name)
+                    put("nextDueMillis", row.nextDueMillis)
+                    put("enabled", row.enabled)
+                    put("createdAt", row.createdAt)
+                })
+            }
+        })
+        root.put("currencyRates", JSONArray().apply {
+            syncDao.observeCurrencyRates().first().forEach { row ->
+                put(JSONObject().apply {
+                    put("code", row.code)
+                    put("symbol", row.symbol)
+                    put("rateToBase", row.rateToBase)
+                    put("updatedAt", row.updatedAt)
+                })
+            }
+        })
+        root.put("ignoredCorrections", JSONArray().apply {
+            ignoredCorrections.first().forEach { row ->
+                put(JSONObject().apply {
+                    put("pairKey", row.pairKey)
+                    put("nameA", row.nameA)
+                    put("nameB", row.nameB)
+                    put("createdAt", row.createdAt)
+                })
+            }
+        })
+        root.put("budgetHistory", JSONArray().apply {
+            budgetHistory.first().forEach { row ->
+                put(JSONObject().apply {
+                    put("id", row.id)
+                    put("itemKey", row.itemKey)
+                    put("displayName", row.displayName)
+                    put("oldValueMinor", row.oldValueMinor)
+                    put("newValueMinor", row.newValueMinor)
+                    put("source", row.source.name)
+                    put("note", row.note)
+                    put("at", row.at)
+                    put("actorName", row.actorName)
+                })
+            }
+        })
+        return root
+    }
+
+    private suspend fun restoreWorkspaceAuxiliaryJson(file: File) {
+        if (!file.isFile) return
+        val root = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return
+
+        root.optJSONArray("auditLogs")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val id = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val action = runCatching { AuditAction.valueOf(row.optString("action")) }.getOrNull() ?: continue
+                auditDao.insertAudit(
+                    AuditLogEntity(
+                        id = id,
+                        entityType = row.optString("entityType"),
+                        entityId = row.optString("entityId"),
+                        action = action,
+                        actorUid = row.optString("actorUid"),
+                        actorName = row.optString("actorName"),
+                        at = row.optLong("at"),
+                        diffJson = row.optString("diffJson")
+                    )
+                )
+            }
+        }
+        root.optJSONArray("activityLogs")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val id = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+                auditDao.insertActivity(
+                    ActivityLogEntity(
+                        id = id,
+                        uid = row.optString("uid"),
+                        displayName = row.optString("displayName"),
+                        role = row.optString("role"),
+                        at = row.optLong("at"),
+                        deviceLabel = row.optString("deviceLabel")
+                    )
+                )
+            }
+            auditDao.trimActivityLogs()
+        }
+        root.optJSONArray("feedback")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val id = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+                auditDao.insertFeedback(
+                    FeedbackEntity(
+                        id = id,
+                        uid = row.optString("uid"),
+                        rating = row.optInt("rating"),
+                        comment = row.optString("comment"),
+                        at = row.optLong("at"),
+                        appVersion = row.optString("appVersion"),
+                        androidVersion = row.optString("androidVersion"),
+                        locale = row.optString("locale")
+                    )
+                )
+            }
+        }
+        root.optJSONArray("errorLogs")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val id = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val level = runCatching { ErrorLevel.valueOf(row.optString("level")) }.getOrDefault(ErrorLevel.ERROR)
+                syncDao.insertErrorLog(
+                    ErrorLogEntity(
+                        id = id,
+                        level = level,
+                        message = row.optString("message"),
+                        stack = row.optString("stack"),
+                        at = row.optLong("at")
+                    )
+                )
+            }
+            syncDao.trimErrorLogs()
+        }
+        root.optJSONArray("recurringTemplates")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val id = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val frequency = runCatching { RecurrenceFreq.valueOf(row.optString("frequency")) }
+                    .getOrDefault(RecurrenceFreq.MONTHLY)
+                syncDao.upsertRecurring(
+                    RecurringTemplateEntity(
+                        id = id,
+                        itemName = row.optString("itemName"),
+                        beneficiary = row.optString("beneficiary"),
+                        amountMinor = row.optLong("amountMinor"),
+                        frequency = frequency,
+                        nextDueMillis = row.optLong("nextDueMillis"),
+                        enabled = row.optBoolean("enabled", true),
+                        createdAt = row.optLong("createdAt")
+                    )
+                )
+            }
+        }
+        root.optJSONArray("currencyRates")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val code = row.optString("code").takeIf { it.isNotBlank() } ?: continue
+                syncDao.upsertCurrencyRate(
+                    CurrencyRateEntity(
+                        code = code,
+                        symbol = row.optString("symbol"),
+                        rateToBase = row.optDouble("rateToBase", 1.0),
+                        updatedAt = row.optLong("updatedAt")
+                    )
+                )
+            }
+        }
+        root.optJSONArray("ignoredCorrections")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val pairKey = row.optString("pairKey").takeIf { it.isNotBlank() } ?: continue
+                syncDao.insertIgnoredCorrection(
+                    IgnoreCorrectionEntity(
+                        pairKey = pairKey,
+                        nameA = row.optString("nameA"),
+                        nameB = row.optString("nameB"),
+                        createdAt = row.optLong("createdAt")
+                    )
+                )
+            }
+        }
+        root.optJSONArray("budgetHistory")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val id = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val source = runCatching { BudgetChangeSource.valueOf(row.optString("source")) }
+                    .getOrDefault(BudgetChangeSource.MANUAL_EDIT)
+                budgetDao.insertHistory(
+                    BudgetHistoryEntity(
+                        id = id,
+                        itemKey = row.optString("itemKey"),
+                        displayName = row.optString("displayName"),
+                        oldValueMinor = row.optLong("oldValueMinor"),
+                        newValueMinor = row.optLong("newValueMinor"),
+                        source = source,
+                        note = row.optString("note"),
+                        at = row.optLong("at"),
+                        actorName = row.optString("actorName")
+                    )
+                )
+            }
+            budgetDao.trimHistory()
         }
     }
 
