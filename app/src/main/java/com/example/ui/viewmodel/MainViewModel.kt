@@ -527,7 +527,10 @@ class MainViewModel(
                 // catches account/family changes made on another device as well.
                 val profile = repo.remote.loadOrCreateUserProfile().getOrNull()
                 ensureFirebaseWorkspaceScope(u.uid, profile?.familyId)
-                if (profile != null && profile.familyId.isNotBlank()) {
+                if (profile == null) {
+                    repo.prefs.clearFamilySession()
+                    startupError = "تعذر التحقق من حسابك لدى Firebase. تم إخفاء مساحة العائلة حتى عودة الاتصال وإعادة التحقق."
+                } else if (profile.familyId.isNotBlank()) {
                     val family = repo.remote.getFamily(profile.familyId).getOrNull()
                     val member = repo.remote.getMember(profile.familyId, u.uid).getOrNull()
                     when {
@@ -677,12 +680,12 @@ class MainViewModel(
             return
         }
 
-        // If cloud verification failed, at least prevent a different Google
-        // account from inheriting the last account's local database.
-        val currentScope = repo.prefs.localDataScopeFlow.first()
-        if (currentScope.isBlank() || !currentScope.startsWith("firebase:$uid:")) {
-            repo.ensureLocalWorkspaceScope("firebase:$uid:unverified")
-        }
+        // Cloud identity could not be verified. Move away from any family
+        // scope even when the UID matches: the account may have been moved or
+        // blocked while this device was offline. The old data is archived and
+        // restored automatically after a later successful verification.
+        repo.ensureLocalWorkspaceScope("firebase:$uid:unverified")
+        repo.prefs.clearFamilySession()
     }
 
     // ---- Google Sign-In via CredentialManager (NO anonymous or password auth) ----
