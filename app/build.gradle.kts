@@ -1,8 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 
-val appVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 20000
-val appVersionName = providers.gradleProperty("appVersionName").orNull ?: "2.0.0"
-
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -10,6 +7,9 @@ plugins {
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
 }
+
+val appVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 20000
+val appVersionName = providers.gradleProperty("appVersionName").orNull ?: "2.0.0"
 
 android {
   namespace = "com.example"
