@@ -79,6 +79,10 @@ data class MigrationReconciliationReport(
 
 object ImportExportManager {
 
+    private const val MAX_XLSX_ENTRIES = 512
+    private const val MAX_XLSX_ENTRY_BYTES = 16 * 1024 * 1024
+    private const val MAX_XLSX_EXPANDED_BYTES = 24 * 1024 * 1024
+
     fun buildExcelFilename(nowMillis: Long = System.currentTimeMillis()): String {
         val cal = java.util.Calendar.getInstance().apply { timeInMillis = nowMillis }
         val y = cal.get(java.util.Calendar.YEAR)
@@ -309,14 +313,43 @@ object ImportExportManager {
     private fun readFirstSheetFromXlsx(input: InputStream): List<List<String>> {
         val sharedStrings = mutableListOf<String>()
         var sheetBytes: ByteArray? = null
+        var expandedBytes = 0
+        var entryCount = 0
         ZipInputStream(input).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
+                entryCount++
+                require(entryCount <= MAX_XLSX_ENTRIES) {
+                    "ملف Excel يحتوي على عدد غير مسموح به من مكونات ZIP"
+                }
+
                 val name = entry.name
-                if (name == "xl/sharedStrings.xml") {
-                    sharedStrings.addAll(parseSharedStrings(zip.readBytes()))
-                } else if (name == "xl/worksheets/sheet1.xml") {
-                    sheetBytes = zip.readBytes()
+                val shouldCapture = name == "xl/sharedStrings.xml" ||
+                    name == "xl/worksheets/sheet1.xml"
+                val remainingBytes = MAX_XLSX_EXPANDED_BYTES - expandedBytes
+                require(remainingBytes > 0) {
+                    "حجم محتويات ملف Excel بعد فك الضغط يتجاوز الحد المسموح"
+                }
+                if (entry.size >= 0L) {
+                    require(entry.size <= MAX_XLSX_ENTRY_BYTES.toLong()) {
+                        "أحد مكونات ملف Excel أكبر من الحد المسموح"
+                    }
+                    require(entry.size <= remainingBytes.toLong()) {
+                        "حجم محتويات ملف Excel بعد فك الضغط يتجاوز الحد المسموح"
+                    }
+                }
+
+                val (bytes, consumed) = readZipEntryBounded(
+                    zip = zip,
+                    maxBytes = minOf(MAX_XLSX_ENTRY_BYTES, remainingBytes),
+                    capture = shouldCapture
+                )
+                expandedBytes += consumed
+                when (name) {
+                    "xl/sharedStrings.xml" -> if (bytes != null) {
+                        sharedStrings.addAll(parseSharedStrings(bytes))
+                    }
+                    "xl/worksheets/sheet1.xml" -> sheetBytes = bytes
                 }
                 zip.closeEntry()
                 entry = zip.nextEntry
@@ -324,6 +357,30 @@ object ImportExportManager {
         }
         val sb = sheetBytes ?: return emptyList()
         return parseWorksheetXml(sb, sharedStrings)
+    }
+
+    /**
+     * Reads each ZIP entry with explicit decompressed-size limits. Unneeded
+     * entries are consumed without retaining them in memory.
+     */
+    private fun readZipEntryBounded(
+        zip: ZipInputStream,
+        maxBytes: Int,
+        capture: Boolean
+    ): Pair<ByteArray?, Int> {
+        val output = if (capture) ByteArrayOutputStream() else null
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val count = zip.read(buffer)
+            if (count < 0) break
+            total += count
+            require(total <= maxBytes) {
+                "حجم محتويات ملف Excel بعد فك الضغط يتجاوز الحد المسموح"
+            }
+            output?.write(buffer, 0, count)
+        }
+        return output?.toByteArray() to total
     }
 
     private fun parseSharedStrings(bytes: ByteArray): List<String> {
