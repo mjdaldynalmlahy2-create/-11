@@ -316,7 +316,22 @@ class FamilyExpensesRepository(
         val previousScope = prefs.localDataScopeFlow.first()
         if (previousScope == scopeId) return@withContext false
 
-        if (previousScope.isNotBlank()) {
+        val previousSettings = prefs.settingsFlow.first()
+        val targetUid = scopeId.takeIf { it.startsWith("firebase:") }
+            ?.removePrefix("firebase:")
+            ?.substringBefore(":")
+        val targetFamilyId = scopeId.substringAfter(":family:", "").takeIf { it.isNotBlank() }
+        val legacyIdentityMismatch = previousScope.isBlank() && (
+            (previousSettings.activeFamilyId.isNotBlank() &&
+                previousSettings.activeFamilyId != targetFamilyId) ||
+            (previousSettings.activeFamilyId.isBlank() &&
+                previousSettings.activeOwnerUid.isNotBlank() &&
+                targetUid != null &&
+                previousSettings.activeOwnerUid != targetUid)
+        )
+        val mustArchiveAndClear = previousScope.isNotBlank() || legacyIdentityMismatch
+
+        if (mustArchiveAndClear) {
             val archiveRoot = File(context.filesDir, "workspace_archives")
             check(archiveRoot.exists() || archiveRoot.mkdirs()) {
                 "تعذر إنشاء مجلد أرشيف مساحة العمل"
