@@ -31,7 +31,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], application = TestFirebaseApplication::class)
 class AuthAndDashboardUiTest {
 
   @get:Rule
@@ -197,27 +197,17 @@ class AuthAndDashboardUiTest {
   }
 
   @Test
-  fun `unlockSecretSingleUserMode validates password and logs visitor name`() {
+  fun `secret local mode requires an owner-configured password`() {
     val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
     val vm = MainViewModel(app, app.repository, app.soundManager)
-
-    vm.unlockSecretSingleUserMode("مجد الدين", "العائلة")
-    composeRule.waitUntil(timeoutMillis = 5000L) {
-      shadowOf(Looper.getMainLooper()).idle()
-      vm.authState.value.errorMessage != null
-    }
-    assertFalse(vm.authState.value.isSecretSingleUserMode)
-    assertFalse(vm.authState.value.isAuthenticated)
 
     vm.unlockSecretSingleUserMode("مجد الدين", "majdaldiin")
     composeRule.waitUntil(timeoutMillis = 5000L) {
       shadowOf(Looper.getMainLooper()).idle()
-      vm.authState.value.isSecretSingleUserMode
+      vm.authState.value.errorMessage?.contains("لم يتم إعداد الدخول الخاص") == true
     }
-    assertTrue(vm.authState.value.isAuthenticated)
-    assertEquals("مجد الدين", vm.authState.value.displayName)
 
-    val logs = runBlocking(Dispatchers.IO) { app.repository.activityLogs.first() }
-    assertTrue(logs.any { it.displayName == "مجد الدين" && it.role == "دخول خاص" })
-  }
-}
+    assertFalse(vm.authState.value.isSecretSingleUserMode)
+    assertFalse(vm.authState.value.isAuthenticated)
+    assertTrue(vm.authState.value.errorMessage.orEmpty().contains("لم يتم إعداد الدخول الخاص"))
+  }}
