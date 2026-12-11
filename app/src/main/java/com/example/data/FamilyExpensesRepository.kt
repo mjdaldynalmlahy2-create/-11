@@ -48,6 +48,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
@@ -311,7 +312,7 @@ class FamilyExpensesRepository(
      * destroying an existing user's records during upgrade.
      */
     suspend fun ensureLocalWorkspaceScope(scopeId: String): Boolean = withContext(Dispatchers.IO) {
-        require(scopeId.isNotBlank() && scopeId.length <= 256) { "معرّف مساحة العمل غير صالح" }
+        require(scopeId.isNotBlank() && scopeId.length <= 384) { "معرّف مساحة العمل غير صالح" }
         val previousScope = prefs.localDataScopeFlow.first()
         if (previousScope == scopeId) return@withContext false
 
@@ -330,6 +331,24 @@ class FamilyExpensesRepository(
             // Export the financial records and preserve attachment bytes before
             // any destructive database operation. If archiving fails, abort.
             File(archiveDir, "backup.json").writeText(exportFullJsonBackup(password = null))
+            val pendingOperations = JSONArray().apply {
+                syncDao.getAllPendingOpsSync().forEach { op ->
+                    put(
+                        JSONObject().apply {
+                            put("id", op.id)
+                            put("entityType", op.entityType)
+                            put("entityId", op.entityId)
+                            put("operation", op.op.name)
+                            put("payloadJson", op.payloadJson)
+                            put("createdAt", op.createdAt)
+                            put("attempts", op.attempts)
+                            put("nextRetryAt", op.nextRetryAt)
+                            put("lastError", op.lastError)
+                        }
+                    )
+                }
+            }
+            File(archiveDir, "pending_sync_operations.json").writeText(pendingOperations.toString(2))
             val attachmentsDir = File(context.filesDir, "attachments")
             if (attachmentsDir.exists()) {
                 attachmentsDir.copyRecursively(
