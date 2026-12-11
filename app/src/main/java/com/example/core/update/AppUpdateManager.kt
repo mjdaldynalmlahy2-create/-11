@@ -138,7 +138,7 @@ object AppUpdateManager {
                 }
             }
 
-            val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+            val actualSha256 = digest.digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
             require(actualSha256.equals(update.sha256, ignoreCase = true)) {
                 "فشل التحقق من سلامة ملف التحديث"
             }
