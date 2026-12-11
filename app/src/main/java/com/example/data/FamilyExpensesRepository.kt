@@ -332,6 +332,18 @@ class FamilyExpensesRepository(
         val mustArchiveAndClear = previousScope.isNotBlank() || legacyIdentityMismatch
 
         if (mustArchiveAndClear) {
+            if (previousSettings.activeFamilyId.isNotBlank()) {
+                check(!syncEngine.isSyncRunning()) {
+                    "هناك مزامنة جارية. انتظر اكتمالها ثم بدّل مساحة العمل."
+                }
+                // Try to push queued edits before leaving the family. Any
+                // operations that remain are preserved in the archive below.
+                syncEngine.runSyncNow(isManual = true)
+                check(!syncEngine.isSyncRunning()) {
+                    "لم تنتهِ المزامنة؛ لم يتم تبديل مساحة العمل."
+                }
+            }
+
             val archiveRoot = File(context.filesDir, "workspace_archives")
             check(archiveRoot.exists() || archiveRoot.mkdirs()) {
                 "تعذر إنشاء مجلد أرشيف مساحة العمل"
