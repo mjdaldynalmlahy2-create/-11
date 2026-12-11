@@ -1102,6 +1102,18 @@ class MainViewModel(
 
     fun signOut(activity: Context) {
         viewModelScope.launch {
+            val uid = auth.currentUser?.uid
+            if (!uid.isNullOrBlank()) {
+                val archived = runCatching {
+                    repo.ensureLocalWorkspaceScope("firebase:${uid}:signed-out")
+                }
+                if (archived.isFailure) {
+                    _authState.value = _authState.value.copy(
+                        errorMessage = "لم يتم تسجيل الخروج حتى لا تبقى بيانات مساحة العمل مكشوفة أو غير محفوظة. ${archived.exceptionOrNull()?.localizedMessage.orEmpty()}"
+                    )
+                    return@launch
+                }
+            }
             withContext(NonCancellable) {
                 runCatching { CredentialManager.create(activity).clearCredentialState(ClearCredentialStateRequest()) }
                 auth.signOut()
