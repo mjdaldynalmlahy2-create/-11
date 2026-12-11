@@ -536,9 +536,9 @@ class MainViewModel(
                             repo.prefs.clearFamilySession()
                             startupError = "🚫 تم حظر وصولك لهذه العائلة من قبل المدير"
                         }
-                        family != null && (member?.status == "ACTIVE" || family.ownerUid == u.uid) -> {
+                        family != null && ((member?.status == "ACTIVE" && u.uid in family.memberUids) || family.ownerUid == u.uid) -> {
                             val role = when {
-                                member?.role?.isNotBlank() == true -> member.role
+                                member != null && member.role.isNotBlank() -> member.role
                                 family.ownerUid == u.uid -> "OWNER"
                                 profile.role == "EDITOR" || profile.role == "VIEWER" -> profile.role
                                 else -> "VIEWER"
@@ -810,7 +810,7 @@ class MainViewModel(
                     repo.prefs.clearFamilySession()
                     loginError = "🚫 تم حظر وصولك لهذه العائلة من قبل المدير"
                 }
-                family != null && (member?.status == "ACTIVE" || family.ownerUid == user.uid) -> {
+                family != null && ((member?.status == "ACTIVE" && user.uid in family.memberUids) || family.ownerUid == user.uid) -> {
                     val role = when {
                         member?.role?.isNotBlank() == true -> member.role
                         family.ownerUid == user.uid -> "OWNER"
