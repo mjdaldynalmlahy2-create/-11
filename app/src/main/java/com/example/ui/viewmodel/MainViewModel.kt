@@ -521,16 +521,54 @@ class MainViewModel(
     private fun observeAuthAndStartup() {
         viewModelScope.launch {
             val u = auth.currentUser
+            var startupError: String? = null
             if (u != null) {
+                // Verify the cloud profile before exposing any local workspace. This
+                // catches account/family changes made on another device as well.
+                val profile = repo.remote.loadOrCreateUserProfile().getOrNull()
+                ensureFirebaseWorkspaceScope(u.uid, profile?.familyId)
+                if (profile != null && profile.familyId.isNotBlank()) {
+                    val family = repo.remote.getFamily(profile.familyId).getOrNull()
+                    val member = repo.remote.getMember(profile.familyId, u.uid).getOrNull()
+                    when {
+                        member?.status == "BLOCKED" -> {
+                            repo.ensureLocalWorkspaceScope("firebase:${u.uid}:blocked")
+                            repo.prefs.clearFamilySession()
+                            startupError = "🚫 تم حظر وصولك لهذه العائلة من قبل المدير"
+                        }
+                        family != null && (member?.status == "ACTIVE" || family.ownerUid == u.uid) -> {
+                            val role = when {
+                                member?.role?.isNotBlank() == true -> member.role
+                                family.ownerUid == u.uid -> "OWNER"
+                                profile.role == "EDITOR" || profile.role == "VIEWER" -> profile.role
+                                else -> "VIEWER"
+                            }
+                            repo.prefs.setActiveFamilySession(
+                                familyId = profile.familyId,
+                                familyName = family.name.ifBlank { "العائلة" },
+                                role = role,
+                                ownerUid = family.ownerUid.ifBlank { u.uid }
+                            )
+                        }
+                        else -> {
+                            repo.prefs.clearFamilySession()
+                            startupError = "تعذر التحقق من عضويتك في العائلة. أعد المحاولة عند توفر اتصال الإنترنت."
+                        }
+                    }
+                } else {
+                    repo.prefs.clearFamilySession()
+                }
                 _authState.value = AuthSessionState(
                     initialized = true,
                     firebaseUid = u.uid,
                     email = u.email,
-                    displayName = u.displayName
+                    displayName = u.displayName,
+                    errorMessage = startupError
                 )
             } else {
                 _authState.value = AuthSessionState(initialized = true)
             }
+
             // Splash waits 1.4s minimum
             delay(1400L)
             _splashDone.value = true
@@ -632,6 +670,21 @@ class MainViewModel(
         }
     }
 
+    private suspend fun ensureFirebaseWorkspaceScope(uid: String, familyId: String?) {
+        if (familyId != null) {
+            val suffix = if (familyId.isBlank()) "unassigned" else "family:$familyId"
+            repo.ensureLocalWorkspaceScope("firebase:$uid:$suffix")
+            return
+        }
+
+        // If cloud verification failed, at least prevent a different Google
+        // account from inheriting the last account's local database.
+        val currentScope = repo.prefs.localDataScopeFlow.first()
+        if (currentScope.isBlank() || !currentScope.startsWith("firebase:$uid:")) {
+            repo.ensureLocalWorkspaceScope("firebase:$uid:unverified")
+        }
+    }
+
     // ---- Google Sign-In via CredentialManager (NO anonymous or password auth) ----
 
     private fun resolveGoogleServerClientId(activity: Activity): String? {
@@ -727,67 +780,88 @@ class MainViewModel(
     private suspend fun firebaseAuthWithIdToken(idToken: String, isInteractive: Boolean) {
         val cred = GoogleAuthProvider.getCredential(idToken, null)
         val res = auth.signInWithCredential(cred).await()
-        val u = res.user
-        if (isInteractive && u != null) {
-            soundManager?.play(SoundEvent.LOGIN_SUCCESS)
+        val user = res.user
+        if (user == null) {
+            _authState.value = AuthSessionState(
+                initialized = true,
+                isSigningIn = false,
+                errorMessage = "تعذر تأكيد حساب Google. حاول تسجيل الدخول مرة أخرى."
+            )
+            return
         }
+
+        val profile = repo.remote.loadOrCreateUserProfile().getOrNull()
+        ensureFirebaseWorkspaceScope(user.uid, profile?.familyId)
+        var loginError: String? = null
+
+        if (profile == null) {
+            // Do not display a previously active family when its membership
+            // could not be verified against the cloud.
+            repo.prefs.clearFamilySession()
+            loginError = "تعذر التحقق من ملف حسابك. تحقق من الإنترنت ثم أعد المحاولة."
+        } else if (profile.familyId.isBlank()) {
+            repo.prefs.clearFamilySession()
+        } else {
+            val family = repo.remote.getFamily(profile.familyId).getOrNull()
+            val member = repo.remote.getMember(profile.familyId, user.uid).getOrNull()
+            when {
+                member?.status == "BLOCKED" -> {
+                    repo.ensureLocalWorkspaceScope("firebase:${user.uid}:blocked")
+                    repo.prefs.clearFamilySession()
+                    loginError = "🚫 تم حظر وصولك لهذه العائلة من قبل المدير"
+                }
+                family != null && (member?.status == "ACTIVE" || family.ownerUid == user.uid) -> {
+                    val role = when {
+                        member?.role?.isNotBlank() == true -> member.role
+                        family.ownerUid == user.uid -> "OWNER"
+                        profile.role == "EDITOR" || profile.role == "VIEWER" -> profile.role
+                        else -> "VIEWER"
+                    }
+                    repo.prefs.setActiveFamilySession(
+                        familyId = profile.familyId,
+                        familyName = family.name.ifBlank { "العائلة" },
+                        role = role,
+                        ownerUid = family.ownerUid.ifBlank { user.uid }
+                    )
+                    val resolvedName = member?.displayName?.takeIf { it.isNotBlank() }
+                        ?: profile.displayName.takeIf { it.isNotBlank() }
+                        ?: user.displayName
+                    if (!resolvedName.isNullOrBlank()) {
+                        repo.prefs.setVisitorName(resolvedName)
+                    }
+                }
+                else -> {
+                    repo.ensureLocalWorkspaceScope("firebase:${user.uid}:unassigned")
+                    repo.prefs.clearFamilySession()
+                    loginError = "تعذر التحقق من عضويتك في العائلة. أعد المحاولة أو اطلب دعوة جديدة."
+                }
+            }
+        }
+
         _authState.value = AuthSessionState(
             initialized = true,
-            firebaseUid = u?.uid,
-            email = u?.email,
-            displayName = u?.displayName,
+            firebaseUid = user.uid,
+            email = user.email,
+            displayName = user.displayName,
             isSigningIn = false,
-            isOfflineLocalMode = false
+            isOfflineLocalMode = false,
+            errorMessage = loginError
         )
-        val profileRes = repo.remote.loadOrCreateUserProfile()
-        val profile = profileRes.getOrNull()
-        val s = repo.prefs.settingsFlow.first()
-        if (profile != null && profile.familyId.isNotBlank() && u != null) {
-            val fam = repo.remote.getFamily(profile.familyId).getOrNull()
-            val member = repo.remote.getMember(profile.familyId, u.uid).getOrNull()
-            if (member != null && member.status == "BLOCKED") {
-                repo.prefs.clearFamilySession()
-                _authState.value = _authState.value.copy(
-                    errorMessage = "🚫 تم حظر وصولك لهذه العائلة من قبل المدير"
-                )
-                return
-            }
-            if (fam != null) {
-                val resolvedRole = when {
-                    member != null && member.role.isNotBlank() -> member.role
-                    fam.ownerUid == u.uid -> "OWNER"
-                    profile.role == "EDITOR" || profile.role == "VIEWER" -> profile.role
-                    else -> "VIEWER"
-                }
-                repo.prefs.setActiveFamilySession(
-                    familyId = profile.familyId,
-                    familyName = fam.name.ifBlank { "العائلة" },
-                    role = resolvedRole,
-                    ownerUid = fam.ownerUid.ifBlank { u.uid }
-                )
-                val resolvedName = member?.displayName?.takeIf { it.isNotBlank() }
-                    ?: profile.displayName.takeIf { it.isNotBlank() }
-                    ?: u.displayName
-                if (!resolvedName.isNullOrBlank()) {
-                    repo.prefs.setVisitorName(resolvedName)
-                }
-                repo.syncEngine.runSyncNow(isManual = false)
-                if (!s.securityPopupDisabled) {
-                    _showSecurityDialog.value = true
-                }
-            } else {
-                // Family missing/deleted — return user to explicit Create / Join / Local selection
-                repo.prefs.clearFamilySession()
-            }
-        } else {
-            // New or unaffiliated user: clear any stale local session and let the user
-            // explicitly choose Create Family (OWNER), Join by Invite Code, or Work Locally.
-            if (s.activeFamilyId.isNotBlank()) {
-                repo.prefs.clearFamilySession()
+        if (loginError != null) return
+
+        if (isInteractive) {
+            soundManager?.play(SoundEvent.LOGIN_SUCCESS)
+        }
+        repo.securityManager.resetLockout()
+
+        val currentSettings = repo.prefs.settingsFlow.first()
+        if (currentSettings.activeFamilyId.isNotBlank()) {
+            repo.syncEngine.runSyncNow(isManual = false)
+            if (!currentSettings.securityPopupDisabled) {
+                _showSecurityDialog.value = true
             }
         }
     }
-
     fun continueOfflineLocalMode(ownerName: String) {
         viewModelScope.launch {
             val u = auth.currentUser
