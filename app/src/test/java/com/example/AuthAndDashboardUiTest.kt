@@ -210,4 +210,5 @@ class AuthAndDashboardUiTest {
     assertFalse(vm.authState.value.isSecretSingleUserMode)
     assertFalse(vm.authState.value.isAuthenticated)
     assertTrue(vm.authState.value.errorMessage.orEmpty().contains("لم يتم إعداد الدخول الخاص"))
-  }}
+  }
+}
