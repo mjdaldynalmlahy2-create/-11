@@ -46,7 +46,7 @@ object NotificationChannels {
 
     fun createAll(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         listOf("reminders", "budget", "notes").forEach { legacyId ->
             runCatching { nm.deleteNotificationChannel(legacyId) }
         }
@@ -73,7 +73,7 @@ object NotificationChannels {
             },
             NotificationChannel(ACTIVITY, "زوار العائلة", NotificationManager.IMPORTANCE_DEFAULT)
         )
-        nm.createNotificationChannels(channels)
+        runCatching { nm.createNotificationChannels(channels) }
     }
 
     fun postNotification(context: Context, channelId: String, notificationId: Int, title: String, body: String) {

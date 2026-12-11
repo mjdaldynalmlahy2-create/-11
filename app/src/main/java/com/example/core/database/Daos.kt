@@ -74,6 +74,9 @@ interface ExpenseDao {
     @Query("DELETE FROM expenses")
     suspend fun deleteAllHard()
 
+    @Query("DELETE FROM expenses WHERE id LIKE 'DEMO_%'")
+    suspend fun deleteDemoExpenses(): Int
+
     @Query("SELECT DISTINCT itemName FROM expenses WHERE deletedAt IS NULL ORDER BY itemName ASC")
     fun observeDistinctItemNames(): Flow<List<String>>
 
@@ -166,6 +169,12 @@ interface ReceivableDao {
 
     @Query("UPDATE receivables SET deletedAt = :deletedAt, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: String, deletedAt: Long, now: Long)
+
+    @Query("DELETE FROM receivables WHERE id LIKE 'DEMO_%'")
+    suspend fun deleteDemoReceivables(): Int
+
+    @Query("DELETE FROM payments WHERE id LIKE 'DEMO_%'")
+    suspend fun deleteDemoPayments(): Int
 }
 
 @Dao
@@ -190,6 +199,9 @@ interface NoteDao {
 
     @Query("UPDATE notes SET deletedAt = :now WHERE deletedAt IS NULL")
     suspend fun softDeleteAll(now: Long)
+
+    @Query("DELETE FROM notes WHERE id LIKE 'DEMO_%'")
+    suspend fun deleteDemoNotes(): Int
 }
 
 @Dao
@@ -236,6 +248,12 @@ interface SyncAndDiagnosticsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun enqueueOp(op: SyncOpEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun enqueueOps(ops: List<SyncOpEntity>)
+
+    @Query("DELETE FROM sync_ops WHERE entityId LIKE 'DEMO_%'")
+    suspend fun deleteDemoSyncOps(): Int
+
     @Query("DELETE FROM sync_ops WHERE id = :id")
     suspend fun deleteOp(id: String)
 
@@ -265,6 +283,9 @@ interface SyncAndDiagnosticsDao {
 
     @Query("DELETE FROM recurring_templates WHERE id = :id")
     suspend fun deleteRecurring(id: String)
+
+    @Query("DELETE FROM recurring_templates WHERE id LIKE 'DEMO_%'")
+    suspend fun deleteDemoRecurring(): Int
 
     @Query("SELECT * FROM currency_rates ORDER BY code ASC")
     fun observeCurrencyRates(): Flow<List<CurrencyRateEntity>>

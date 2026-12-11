@@ -51,6 +51,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +67,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -132,7 +134,7 @@ fun MainAppRoot(
             activeFamilyId = settings.activeFamilyId,
             onGoogleSignIn = vm::onGoogleSignInClicked,
             onCreateFamily = vm::createNewFamily,
-            onJoinByInvite = vm::joinFamilyByCode,
+            onViewerLogin = vm::enterAsViewer,
             onContinueOffline = vm::continueOfflineLocalMode,
             onSecretSingleUserLogin = vm::unlockSecretSingleUserMode,
             onSignOut = vm::signOut
@@ -202,6 +204,9 @@ internal fun AuthenticatedMainContent(
     val periodFilter by vm.periodFilter.collectAsStateWithLifecycle()
     val sortOption by vm.sortOption.collectAsStateWithLifecycle()
     val selectedCategoryKeys by vm.selectedCategoryKeys.collectAsStateWithLifecycle()
+    val selectedBeneficiary by vm.selectedBeneficiary.collectAsStateWithLifecycle()
+    val amountFilter by vm.amountFilter.collectAsStateWithLifecycle()
+    val availableBeneficiaries by vm.availableBeneficiaries.collectAsStateWithLifecycle()
     val showHidden by vm.showHiddenCategories.collectAsStateWithLifecycle()
     val chartKind by vm.selectedChartKind.collectAsStateWithLifecycle()
     val diagnostics by vm.diagnosticsResults.collectAsStateWithLifecycle()
@@ -384,6 +389,8 @@ internal fun AuthenticatedMainContent(
             MoreSubRoute.TRASH -> TrashScreen(
                 deletedExpenses = deletedExpenses,
                 useArabicDigits = settings.useArabicDigits,
+                displayMode = settings.expenseDisplayMode,
+                onDisplayModeChange = vm::setExpenseDisplayMode,
                 onBack = { moreSubRoute = MoreSubRoute.MENU },
                 onRestore = vm::restoreExpense,
                 onPurge = vm::purgeExpenseForever,
@@ -452,6 +459,7 @@ internal fun AuthenticatedMainContent(
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useRail = maxWidth >= 600.dp
+            val gridColumns = if (useRail) 3 else 2
 
             Scaffold(
                 contentWindowInsets = WindowInsets.safeDrawing,
@@ -633,7 +641,9 @@ internal fun AuthenticatedMainContent(
                                             pendingSyncCount = pendingSyncCount,
                                             canUseAi = canEdit,
                                             highlightedExpenseId = latestExpenseId,
+                                            gridColumns = gridColumns,
                                             onScrollDirectionChanged = { isFabCollapsed = it },
+                                            onDisplayModeChange = vm::setExpenseDisplayMode,
                                             onToggleMonth = vm::toggleMonthSelection,
                                             onClearMonths = vm::clearMonthSelection,
                                             onSyncNow = vm::syncNow,
@@ -654,7 +664,8 @@ internal fun AuthenticatedMainContent(
                                                     showAddSheet = true
                                                 }
                                             },
-                                            onRemoveQuickButton = vm::removeCustomQuickButton
+                                            onRemoveQuickButton = vm::removeCustomQuickButton,
+                                            onLoadDemoYear = vm::loadFullYearDemoData
                                         )
                                         MainTab.EXPENSES -> ExpensesListScreen(
                                             settings = settings,
@@ -664,14 +675,21 @@ internal fun AuthenticatedMainContent(
                                             periodFilter = periodFilter,
                                             sortOption = sortOption,
                                             selectedCategoryKeys = selectedCategoryKeys,
+                                            selectedBeneficiary = selectedBeneficiary,
+                                            availableBeneficiaries = availableBeneficiaries,
+                                            amountFilter = amountFilter,
                                             currentUserUid = authState.firebaseUid,
                                             highlightedExpenseId = latestExpenseId,
                                             onScrollDirectionChanged = { isFabCollapsed = it },
+                                            onDisplayModeChange = vm::setExpenseDisplayMode,
                                             onSearchChange = vm::setSearchQuery,
                                             onPeriodChange = vm::setPeriodFilter,
                                             onSortChange = vm::setSortOption,
                                             onToggleCategory = vm::toggleCategoryFilter,
                                             onClearCategories = vm::clearCategoryFilters,
+                                            onBeneficiaryChange = vm::setBeneficiaryFilter,
+                                            onAmountFilterChange = vm::setAmountFilter,
+                                            onResetFilters = vm::resetAllExpenseFilters,
                                             onOpenDetail = { detailExpenseId = it },
                                             onEditExpense = {
                                                 editingExpense = it
@@ -802,6 +820,9 @@ internal fun AuthenticatedMainContent(
                     budget = budgets.firstOrNull { it.itemKey == key },
                     canEdit = isOwnerOrLocal,
                     useArabicDigits = settings.useArabicDigits,
+                    displayMode = settings.expenseDisplayMode,
+                    showHijri = settings.showHijriDate,
+                    onDisplayModeChange = vm::setExpenseDisplayMode,
                     onBack = { detailCategoryKey = null },
                     onSaveBudget = { k, d, m -> vm.saveItemBudget(k, d, m) },
                     onOpenExpenseDetail = { detailExpenseId = it },

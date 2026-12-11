@@ -26,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,14 +51,17 @@ import androidx.compose.ui.unit.sp
 import com.example.core.common.AppUserSettings
 import com.example.core.common.CategoryIconMapper
 import com.example.core.common.DateTimeUtils
+import com.example.core.common.ExpenseDisplayMode
 import com.example.core.common.MoneyUtils
 import com.example.core.database.ExpenseEntity
 import com.example.core.database.ItemBudgetEntity
 import com.example.core.database.NoteType
 import com.example.domain.BudgetCalculator
 import com.example.domain.ReportsEngine
+import com.example.ui.components.ExpenseDisplayModeBar
 import com.example.ui.components.LiquidBudgetCell
 import com.example.ui.components.MonthlyBarsComparisonView
+import com.example.ui.components.renderExpensesByDisplayMode
 import com.example.ui.theme.AppThemes
 import com.example.ui.viewmodel.CategoryAggregation
 
@@ -251,17 +255,24 @@ fun CategoryDetailScreen(
     budget: ItemBudgetEntity?,
     canEdit: Boolean,
     useArabicDigits: Boolean,
+    displayMode: ExpenseDisplayMode = ExpenseDisplayMode.DETAILED_LIST,
+    showHijri: Boolean = false,
+    gridColumns: Int = 2,
+    onDisplayModeChange: (ExpenseDisplayMode) -> Unit = {},
     onBack: () -> Unit,
     onSaveBudget: (String, String, Long) -> Unit,
     onOpenExpenseDetail: (String) -> Unit,
     onAddCategoryNote: (String, NoteType, String?, String?) -> Unit,
     onMessage: (String) -> Unit = {}
 ) {
-    val matching = remember(allExpenses, itemKey) {
-        allExpenses.filter { it.itemKey == itemKey }.sortedByDescending { it.spentAt }
+    var sortHighest by remember { mutableStateOf(false) }
+    val matching = remember(allExpenses, itemKey, sortHighest) {
+        val base = allExpenses.filter { it.itemKey == itemKey }
+        if (sortHighest) base.sortedByDescending { it.amountMinor } else base.sortedByDescending { it.spentAt }
     }
     val displayName = matching.firstOrNull()?.itemName ?: itemKey
     val totalMinor = remember(matching) { matching.sumOf { it.amountMinor } }
+    val avgMinor = if (matching.isNotEmpty()) totalMinor / matching.size else 0L
     val monthlyBreakdown = remember(matching) { ReportsEngine.computeMonthlyComparison(matching)?.months ?: emptyList() }
     var noteInput by remember { mutableStateOf("") }
     var budgetText by remember(budget) { mutableStateOf(budget?.let { (it.monthlyBudgetMinor / 100L).toString() } ?: "") }
@@ -289,9 +300,10 @@ fun CategoryDetailScreen(
                 Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("إجمالي الصرف: ${MoneyUtils.formatAmount(totalMinor, useArabicDigits)}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("عدد العمليات: ${MoneyUtils.formatCount(matching.size, useArabicDigits)}")
+                        Text("عدد العمليات: ${MoneyUtils.formatCount(matching.size, useArabicDigits)} • المتوسط: ${MoneyUtils.formatAmount(avgMinor, useArabicDigits)}")
                         if (matching.isNotEmpty()) {
-                            Text("آخر شراء: ${DateTimeUtils.formatOfficialArabicDate(matching.first().spentAt, useArabicDigits)}")
+                            val latest = matching.maxByOrNull { it.spentAt } ?: matching.first()
+                            Text("آخر شراء: ${DateTimeUtils.formatOfficialArabicDate(latest.spentAt, useArabicDigits)}")
                         }
                     }
                 }
@@ -351,14 +363,48 @@ fun CategoryDetailScreen(
                 }
             }
 
-            items(matching, key = { it.id }) { exp ->
-                ExpenseSummaryRowCard(
-                    expense = exp,
-                    useArabicDigits = useArabicDigits,
-                    showHijri = false,
-                    onClick = { onOpenExpenseDetail(exp.id) }
-                )
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "تفاصيل عمليات الصنف (${MoneyUtils.formatCount(matching.size, useArabicDigits)})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = !sortHighest,
+                                onClick = { sortHighest = false },
+                                label = { Text("الأحدث") }
+                            )
+                            FilterChip(
+                                selected = sortHighest,
+                                onClick = { sortHighest = true },
+                                label = { Text("الأعلى مبلغاً") }
+                            )
+                        }
+                    }
+                    ExpenseDisplayModeBar(
+                        currentMode = displayMode,
+                        onModeChange = onDisplayModeChange,
+                        compact = true
+                    )
+                }
             }
+
+            renderExpensesByDisplayMode(
+                expenses = matching,
+                displayMode = displayMode,
+                useArabicDigits = useArabicDigits,
+                showHijri = showHijri,
+                revealScopeKey = "cat_$itemKey",
+                onOpenDetail = onOpenExpenseDetail,
+                gridColumns = gridColumns
+            )
         }
     }
 }

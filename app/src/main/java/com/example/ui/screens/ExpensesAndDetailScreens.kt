@@ -1,12 +1,13 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,22 +19,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,16 +40,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,30 +57,27 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.rememberAsyncImagePainter
-import com.example.ui.components.staggeredReveal
-import com.example.ui.theme.LocalReduceMotion
-import com.example.ui.theme.MotionTokens
 import com.example.core.common.AppUserSettings
 import com.example.core.common.CategoryIconMapper
 import com.example.core.common.DateTimeUtils
+import com.example.core.common.ExpenseDisplayMode
 import com.example.core.common.MoneyUtils
 import com.example.core.database.AttachmentEntity
 import com.example.core.database.ExpenseEntity
 import com.example.core.database.NoteType
 import com.example.domain.ConsumptionTracker
+import com.example.ui.components.ExpenseDisplayModeBar
 import com.example.ui.components.ImageZoomAndCropDialog
+import com.example.ui.components.renderExpensesByDisplayMode
 import com.example.ui.theme.AppThemes
 import com.example.ui.viewmodel.CategoryAggregation
+import com.example.ui.viewmodel.ExpenseAmountFilter
 import com.example.ui.viewmodel.PeriodFilter
 import com.example.ui.viewmodel.SortOption
 import java.io.File
@@ -100,14 +92,21 @@ fun ExpensesListScreen(
     periodFilter: PeriodFilter,
     sortOption: SortOption,
     selectedCategoryKeys: Set<String>,
+    selectedBeneficiary: String? = null,
+    availableBeneficiaries: List<String> = emptyList(),
+    amountFilter: ExpenseAmountFilter = ExpenseAmountFilter.ALL,
     currentUserUid: String? = null,
     highlightedExpenseId: String? = null,
     onScrollDirectionChanged: (Boolean) -> Unit = {},
+    onDisplayModeChange: (ExpenseDisplayMode) -> Unit = {},
     onSearchChange: (String) -> Unit,
     onPeriodChange: (PeriodFilter) -> Unit,
     onSortChange: (SortOption) -> Unit,
     onToggleCategory: (String) -> Unit,
     onClearCategories: () -> Unit,
+    onBeneficiaryChange: (String?) -> Unit = {},
+    onAmountFilterChange: (ExpenseAmountFilter) -> Unit = {},
+    onResetFilters: () -> Unit = {},
     onOpenDetail: (String) -> Unit,
     onEditExpense: (ExpenseEntity) -> Unit,
     onDeleteExpense: (String) -> Unit,
@@ -119,11 +118,16 @@ fun ExpensesListScreen(
     fun canDelete(exp: ExpenseEntity): Boolean = isOwnerOrLocal
     val useArabic = settings.useArabicDigits
     var showSortMenu by remember { mutableStateOf(false) }
+    var showAdvancedFilters by remember { mutableStateOf(false) }
     var multiSelectMode by remember { mutableStateOf(false) }
     val selectedIds = remember { mutableStateListOf<String>() }
-    val haptics = LocalHapticFeedback.current
-    val reduceMotion = LocalReduceMotion.current
     val listState = rememberLazyListState()
+
+    val hasActiveFilter = searchQuery.isNotBlank() ||
+        periodFilter != PeriodFilter.ALL ||
+        selectedCategoryKeys.isNotEmpty() ||
+        !selectedBeneficiary.isNullOrBlank() ||
+        amountFilter != ExpenseAmountFilter.ALL
 
     LaunchedEffect(listState) {
         var prevIndex = listState.firstVisibleItemIndex
@@ -140,24 +144,25 @@ fun ExpensesListScreen(
     }
 
     val filteredTotalMinor = remember(expenses) { expenses.sumOf { it.amountMinor } }
+    val filteredAvgMinor = if (expenses.isNotEmpty()) filteredTotalMinor / expenses.size else 0L
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .testTag("expenses_list_screen")
     ) {
-        // Search + Sort row
+        // Search + Extra Filters + Sort row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchChange,
-                placeholder = { Text("بحث سريع في البنود، الملاحظات، المبلغ...") },
+                placeholder = { Text("بحث في البنود، المستفيد، الملاحظات...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -169,9 +174,21 @@ fun ExpensesListScreen(
                 singleLine = true,
                 modifier = Modifier.weight(1f).testTag("expenses_search_field")
             )
+            IconButton(
+                onClick = { showAdvancedFilters = !showAdvancedFilters },
+                modifier = Modifier.testTag("advanced_filters_toggle")
+            ) {
+                Icon(
+                    Icons.Default.FilterList,
+                    contentDescription = "فلاتر إضافية",
+                    tint = if (showAdvancedFilters || !selectedBeneficiary.isNullOrBlank() || amountFilter != ExpenseAmountFilter.ALL)
+                        MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Box {
                 IconButton(onClick = { showSortMenu = true }, modifier = Modifier.testTag("sort_button")) {
-                    Icon(Icons.Default.Sort, contentDescription = "ترتيب")
+                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "ترتيب")
                 }
                 DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                     SortOption.entries.forEach { opt ->
@@ -187,12 +204,19 @@ fun ExpensesListScreen(
             }
         }
 
+        // Display Mode Switcher (Grid / Medium Grid / Detailed List)
+        ExpenseDisplayModeBar(
+            currentMode = settings.expenseDisplayMode,
+            onModeChange = onDisplayModeChange,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+        )
+
         // Period Filter Chips
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             PeriodFilter.entries.forEach { p ->
@@ -202,6 +226,61 @@ fun ExpensesListScreen(
                     label = { Text(p.arabicLabel) }
                 )
             }
+            if (hasActiveFilter) {
+                FilterChip(
+                    selected = false,
+                    onClick = onResetFilters,
+                    label = { Text("مسح الكل") }
+                )
+            }
+        }
+
+        // Advanced Filters (Beneficiary + Amount/Notes threshold)
+        AnimatedVisibility(visible = showAdvancedFilters) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (availableBeneficiaries.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedBeneficiary.isNullOrBlank(),
+                            onClick = { onBeneficiaryChange(null) },
+                            label = { Text("كل المستفيدين") }
+                        )
+                        availableBeneficiaries.forEach { ben ->
+                            FilterChip(
+                                selected = selectedBeneficiary == ben,
+                                onClick = {
+                                    onBeneficiaryChange(if (selectedBeneficiary == ben) null else ben)
+                                },
+                                label = { Text("👤 $ben") }
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ExpenseAmountFilter.entries.forEach { af ->
+                        FilterChip(
+                            selected = amountFilter == af,
+                            onClick = { onAmountFilterChange(af) },
+                            label = { Text(af.arabicLabel) }
+                        )
+                    }
+                }
+            }
         }
 
         // Multi-category filter strip
@@ -210,7 +289,7 @@ fun ExpensesListScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (selectedCategoryKeys.isNotEmpty()) {
@@ -230,7 +309,7 @@ fun ExpensesListScreen(
             }
         }
 
-        // Filter summary bar + Batch Delete bar
+        // Filter summary bar + Average + Batch Delete bar
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
             modifier = Modifier.fillMaxWidth()
@@ -242,11 +321,20 @@ fun ExpensesListScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "النتائج: ${MoneyUtils.formatCount(expenses.size, useArabic)} | الإجمالي: ${MoneyUtils.formatAmount(filteredTotalMinor, useArabic)}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "النتائج: ${MoneyUtils.formatCount(expenses.size, useArabic)} | الإجمالي: ${MoneyUtils.formatAmount(filteredTotalMinor, useArabic)}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (expenses.isNotEmpty()) {
+                        Text(
+                            text = "متوسط المصروف: ${MoneyUtils.formatAmount(filteredAvgMinor, useArabic)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 if (isOwnerOrLocal && expenses.isNotEmpty()) {
                     if (multiSelectMode) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -279,121 +367,54 @@ fun ExpensesListScreen(
 
         if (expenses.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("لا توجد مصاريف مطابقة للبحث أو الفلتر", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                itemsIndexed(expenses, key = { _, it -> it.id }) { idx, exp ->
-                    val itemEditable = canEditAny && canModify(exp)
-                    val itemDeletable = canDelete(exp)
-                    val rowModifier = Modifier
-                        .let { if (reduceMotion) it else it.animateItem() }
-                        .staggeredReveal(idx, "expenses_list")
-                    if ((itemEditable || itemDeletable) && !multiSelectMode) {
-                        val dismissState = rememberSwipeToDismissBoxState(
-                            confirmValueChange = { valDir ->
-                                when (valDir) {
-                                    SwipeToDismissBoxValue.EndToStart -> {
-                                        if (itemDeletable) {
-                                            onDeleteExpense(exp.id)
-                                            true
-                                        } else false
-                                    }
-                                    SwipeToDismissBoxValue.StartToEnd -> {
-                                        if (itemEditable) {
-                                            onEditExpense(exp)
-                                        }
-                                        false
-                                    }
-                                    else -> false
-                                }
-                            }
-                        )
-                        LaunchedEffect(dismissState.targetValue) {
-                            if (dismissState.targetValue != SwipeToDismissBoxValue.Settled) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            }
-                        }
-                        val iconScale by animateFloatAsState(
-                            targetValue = if (dismissState.targetValue != SwipeToDismissBoxValue.Settled) 1.28f else 0.9f,
-                            animationSpec = MotionTokens.playfulSpring(),
-                            label = "swipeIconScale"
-                        )
-                        SwipeToDismissBox(
-                            state = dismissState,
-                            modifier = rowModifier,
-                            enableDismissFromEndToStart = itemDeletable,
-                            enableDismissFromStartToEnd = itemEditable,
-                            backgroundContent = {
-                                val bg = when (dismissState.targetValue) {
-                                    SwipeToDismissBoxValue.EndToStart -> AppThemes.DangerRed
-                                    SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primary
-                                    else -> Color.Transparent
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(bg)
-                                        .padding(horizontal = 20.dp),
-                                    contentAlignment = if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) Alignment.CenterEnd else Alignment.CenterStart
-                                ) {
-                                    Icon(
-                                        imageVector = if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) Icons.Default.Delete else Icons.Default.Edit,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.graphicsLayer {
-                                            scaleX = iconScale
-                                            scaleY = iconScale
-                                        }
-                                    )
-                                }
-                            }
-                        ) {
-                            ExpenseSummaryRowCard(
-                                expense = exp,
-                                useArabicDigits = useArabic,
-                                showHijri = settings.showHijriDate,
-                                isHighlighted = exp.id == highlightedExpenseId,
-                                onClick = { onOpenDetail(exp.id) }
-                            )
-                        }
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = rowModifier
-                        ) {
-                            if (multiSelectMode) {
-                                Checkbox(
-                                    checked = exp.id in selectedIds,
-                                    onCheckedChange = { checked ->
-                                        if (checked) selectedIds.add(exp.id) else selectedIds.remove(exp.id)
-                                    }
-                                )
-                            }
-                            ExpenseSummaryRowCard(
-                                expense = exp,
-                                useArabicDigits = useArabic,
-                                showHijri = settings.showHijriDate,
-                                isHighlighted = exp.id == highlightedExpenseId,
-                                onClick = {
-                                    if (multiSelectMode) {
-                                        if (exp.id in selectedIds) selectedIds.remove(exp.id) else selectedIds.add(exp.id)
-                                    } else {
-                                        onOpenDetail(exp.id)
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("لا توجد مصاريف مطابقة للبحث أو الفلتر", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (hasActiveFilter) {
+                        TextButton(onClick = onResetFilters) {
+                            Text("إعادة ضبط الفلاتر")
                         }
                     }
                 }
-                item { Spacer(Modifier.height(72.dp)) }
+            }
+        } else {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val gridColumns = if (maxWidth >= 600.dp) 3 else 2
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("expenses_lazy_list"),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    renderExpensesByDisplayMode(
+                        expenses = expenses,
+                        displayMode = settings.expenseDisplayMode,
+                        useArabicDigits = useArabic,
+                        showHijri = settings.showHijriDate,
+                        revealScopeKey = "expenses_list",
+                        highlightedExpenseId = highlightedExpenseId,
+                        multiSelectMode = multiSelectMode,
+                        selectedIds = selectedIds,
+                        canEditPredicate = { canEditAny && canModify(it) },
+                        canDeletePredicate = { canDelete(it) },
+                        onToggleSelect = { id, checked ->
+                            if (checked) {
+                                if (id !in selectedIds) selectedIds.add(id)
+                            } else {
+                                selectedIds.remove(id)
+                            }
+                        },
+                        onOpenDetail = onOpenDetail,
+                        onEditExpense = onEditExpense,
+                        onDeleteExpense = onDeleteExpense,
+                        gridColumns = gridColumns
+                    )
+                    item { Spacer(Modifier.height(72.dp)) }
+                }
             }
         }
     }

@@ -60,17 +60,21 @@ import com.example.core.common.AppUserSettings
 import com.example.core.common.CategoryIconMapper
 import com.example.core.common.CustomQuickButton
 import com.example.core.common.DateTimeUtils
+import com.example.core.common.ExpenseDisplayMode
 import com.example.core.common.MoneyUtils
 import com.example.core.database.ExpenseEntity
 import com.example.domain.BudgetCalculator
 import com.example.domain.BudgetHealthStatus
 import com.example.domain.CategoryRankItem
 import com.example.ui.components.CircularBudgetRing
+import com.example.ui.components.ExpenseDetailedListCard
+import com.example.ui.components.ExpenseDisplayModeBar
 import com.example.ui.components.LivingMeshGradientBox
 import com.example.ui.components.MiniDonutChart
 import com.example.ui.components.OdometerAmountText
 import com.example.ui.components.luxuryShineSweep
 import com.example.ui.components.pressScale
+import com.example.ui.components.renderExpensesByDisplayMode
 import com.example.ui.components.staggeredReveal
 import com.example.ui.theme.AppThemes
 import com.example.ui.theme.LocalFamilyColors
@@ -89,7 +93,9 @@ fun DashboardScreen(
     pendingSyncCount: Int,
     canUseAi: Boolean = false,
     highlightedExpenseId: String? = null,
+    gridColumns: Int = 2,
     onScrollDirectionChanged: (Boolean) -> Unit = {},
+    onDisplayModeChange: (ExpenseDisplayMode) -> Unit = {},
     onToggleMonth: (String) -> Unit,
     onClearMonths: () -> Unit,
     onSyncNow: () -> Unit,
@@ -98,7 +104,8 @@ fun DashboardScreen(
     onOpenTop10Report: () -> Unit,
     onOpenAiAssistant: (String?) -> Unit = {},
     onTriggerQuickButton: (CustomQuickButton) -> Unit = {},
-    onRemoveQuickButton: (String) -> Unit = {}
+    onRemoveQuickButton: (String) -> Unit = {},
+    onLoadDemoYear: () -> Unit = {}
 ) {
     val useArabic = settings.useArabicDigits
     val hiddenSections = settings.hiddenDashboardSectionsSet
@@ -569,18 +576,25 @@ fun DashboardScreen(
             }
         }
 
-        // Latest 5 Expenses Header
+        // Latest 5 Expenses Header + Display Mode Switcher
         if ("latest_expenses" !in hiddenSections) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("أحدث 5 عمليات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    TextButton(onClick = onOpenAllExpenses) {
-                        Text("عرض الكل")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("أحدث 5 عمليات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = onOpenAllExpenses) {
+                            Text("عرض الكل")
+                        }
                     }
+                    ExpenseDisplayModeBar(
+                        currentMode = settings.expenseDisplayMode,
+                        onModeChange = onDisplayModeChange,
+                        compact = true
+                    )
                 }
             }
 
@@ -597,20 +611,29 @@ fun DashboardScreen(
                             Text("🧾", fontSize = 36.sp)
                             Text("لا توجد مصاريف مسجلة في هذا النطاق", fontWeight = FontWeight.Bold)
                             Text("اضغط على زر + بالأسفل لإضافة أول مصروف بسرعة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (canUseAi && allActiveExpenses.isEmpty()) {
+                                Spacer(Modifier.height(6.dp))
+                                Button(
+                                    onClick = onLoadDemoYear,
+                                    modifier = Modifier.testTag("dashboard_load_demo_year_button")
+                                ) {
+                                    Text("📊 تحميل بيانات تجريبية لسنة كاملة")
+                                }
+                            }
                         }
                     }
                 }
             } else {
-                itemsIndexed(scopedExpenses.take(5), key = { _, it -> it.id }) { idx, exp ->
-                    ExpenseSummaryRowCard(
-                        expense = exp,
-                        useArabicDigits = useArabic,
-                        showHijri = settings.showHijriDate,
-                        isHighlighted = exp.id == highlightedExpenseId,
-                        onClick = { onOpenExpenseDetail(exp.id) },
-                        modifier = Modifier.staggeredReveal(4 + idx, "dashboard")
-                    )
-                }
+                renderExpensesByDisplayMode(
+                    expenses = scopedExpenses.take(5),
+                    displayMode = settings.expenseDisplayMode,
+                    useArabicDigits = useArabic,
+                    showHijri = settings.showHijriDate,
+                    revealScopeKey = "dashboard_latest",
+                    highlightedExpenseId = highlightedExpenseId,
+                    onOpenDetail = onOpenExpenseDetail,
+                    gridColumns = gridColumns
+                )
             }
         }
         item { Spacer(Modifier.height(104.dp)) }
@@ -645,74 +668,12 @@ fun ExpenseSummaryRowCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val reduceMotion = LocalReduceMotion.current
-    val highlightAlpha = remember(expense.id) { Animatable(0f) }
-    LaunchedEffect(isHighlighted) {
-        if (isHighlighted && !reduceMotion) {
-            highlightAlpha.snapTo(0.15f)
-            highlightAlpha.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = 1200, easing = MotionTokens.LuxuryEasing)
-            )
-        }
-    }
-    val interactionSource = remember { MutableInteractionSource() }
-    val surfaceColor by animateColorAsState(
-        targetValue = MaterialTheme.colorScheme.surface,
-        animationSpec = tween(MotionTokens.FastMs),
-        label = "rowSurface"
-    )
-
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = surfaceColor),
+    ExpenseDetailedListCard(
+        expense = expense,
+        useArabicDigits = useArabicDigits,
+        showHijri = showHijri,
+        isHighlighted = isHighlighted,
+        onClick = onClick,
         modifier = modifier
-            .fillMaxWidth()
-            .pressScale(interactionSource)
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = highlightAlpha.value))
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Text(CategoryIconMapper.iconFor(expense.itemName), fontSize = 26.sp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(expense.itemName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            text = "${expense.beneficiary} • ${DateTimeUtils.formatOfficialArabicDate(expense.spentAt, useArabicDigits)}" +
-                                if (showHijri) " (${DateTimeUtils.formatHijriDate(expense.spentAt)})" else "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (expense.daysSinceLast != null && expense.daysSinceLast >= 1) {
-                            Text(
-                                text = "⚡ منذ ${MoneyUtils.formatCount(expense.daysSinceLast, useArabicDigits)} يوم",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = MoneyUtils.formatAmount(expense.amountMinor, useArabicDigits),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-    }
+    )
 }

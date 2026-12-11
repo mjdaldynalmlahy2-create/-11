@@ -40,6 +40,7 @@ import com.example.core.sync.NotificationChannels
 import com.example.core.sync.SyncEngine
 import com.example.domain.BudgetCalculator
 import com.example.domain.ConsumptionTracker
+import com.example.domain.DemoDataGenerator
 import com.example.domain.DuplicateDetector
 import com.example.domain.ImportExportManager
 import com.example.domain.ImportPreviewResult
@@ -829,6 +830,181 @@ class FamilyExpensesRepository(
         if (updated.isNotEmpty()) {
             expenseDao.updateAll(updated)
         }
+    }
+
+    suspend fun seedFullYearDemoDataIfEligible(): Int = withContext(Dispatchers.IO) {
+        val settings = prefs.settingsFlow.first()
+        if (settings.demoYearSeeded || settings.activeRole == "VIEWER") {
+            return@withContext 0
+        }
+        val existing = expenseDao.getAllIncludingDeletedSync()
+        if (existing.isNotEmpty()) {
+            prefs.setDemoYearSeeded(true)
+            return@withContext 0
+        }
+        loadFullYearDemoData()
+    }
+
+    suspend fun loadFullYearDemoData(): Int = withContext(Dispatchers.IO) {
+        val settings = prefs.settingsFlow.first()
+        val uid = remote.currentUserId() ?: "local_owner"
+        val actorName = settings.visitorName.ifBlank { "مدير النظام" }
+        val now = System.currentTimeMillis()
+        val bundle = DemoDataGenerator.generateFullYear(
+            nowMillis = now,
+            actorUid = uid,
+            actorName = actorName,
+            hiddenItems = settings.hiddenItemsSet
+        )
+
+        expenseDao.upsertAll(bundle.expenses)
+
+        val existingBudgets = budgetDao.getAllSync().associateBy { it.itemKey }
+        val newBudgets = bundle.budgets.filter { it.itemKey !in existingBudgets }
+        if (newBudgets.isNotEmpty()) {
+            budgetDao.upsertAll(newBudgets)
+        }
+
+        if (settings.monthlyBudgetMinor <= 0L) {
+            prefs.setMonthlyBudgetMinor(bundle.suggestedMonthlyBudgetMinor)
+        }
+
+        receivableDao.upsertReceivables(bundle.receivables)
+        receivableDao.insertPayments(bundle.payments)
+        noteDao.upsertAll(bundle.notes)
+        bundle.recurringTemplates.forEach { syncDao.upsertRecurring(it) }
+
+        recalculateAllConsumption()
+        prefs.setDemoYearSeeded(true)
+
+        if (settings.activeFamilyId.isNotBlank() && remote.currentUserId() != null) {
+            val ops = buildList {
+                bundle.expenses.forEachIndexed { idx, exp ->
+                    add(
+                        SyncOpEntity(
+                            id = "EXPENSE:${exp.id}",
+                            entityType = "EXPENSE",
+                            entityId = exp.id,
+                            op = SyncOpType.UPSERT,
+                            payloadJson = "{}",
+                            createdAt = now + idx
+                        )
+                    )
+                }
+                newBudgets.forEachIndexed { idx, b ->
+                    add(
+                        SyncOpEntity(
+                            id = "BUDGET:${b.itemKey}",
+                            entityType = "BUDGET",
+                            entityId = b.itemKey,
+                            op = SyncOpType.UPSERT,
+                            payloadJson = "{}",
+                            createdAt = now + 2000L + idx
+                        )
+                    )
+                }
+                bundle.receivables.forEachIndexed { idx, rec ->
+                    add(
+                        SyncOpEntity(
+                            id = "RECEIVABLE:${rec.id}",
+                            entityType = "RECEIVABLE",
+                            entityId = rec.id,
+                            op = SyncOpType.UPSERT,
+                            payloadJson = "{}",
+                            createdAt = now + 3000L + idx
+                        )
+                    )
+                }
+                bundle.payments.forEachIndexed { idx, pay ->
+                    add(
+                        SyncOpEntity(
+                            id = "PAYMENT:${pay.id}",
+                            entityType = "PAYMENT",
+                            entityId = pay.id,
+                            op = SyncOpType.UPSERT,
+                            payloadJson = "{}",
+                            createdAt = now + 4000L + idx
+                        )
+                    )
+                }
+                bundle.notes.forEachIndexed { idx, n ->
+                    add(
+                        SyncOpEntity(
+                            id = "NOTE:${n.id}",
+                            entityType = "NOTE",
+                            entityId = n.id,
+                            op = SyncOpType.UPSERT,
+                            payloadJson = "{}",
+                            createdAt = now + 5000L + idx
+                        )
+                    )
+                }
+            }
+            if (ops.isNotEmpty()) {
+                syncDao.enqueueOps(ops)
+            }
+            maybeTriggerAutoSync()
+        }
+
+        bundle.expenses.size
+    }
+
+    suspend fun clearDemoDataOnly(): Int = withContext(Dispatchers.IO) {
+        val settings = prefs.settingsFlow.first()
+        val now = System.currentTimeMillis()
+        val syncedDemoExpenseIds = expenseDao.getAllIncludingDeletedSync()
+            .filter { it.id.startsWith(DemoDataGenerator.DEMO_ID_PREFIX) && it.syncState == SyncState.SYNCED }
+            .map { it.id }
+        val syncedDemoRecIds = receivableDao.getAllActiveSync()
+            .filter { it.id.startsWith(DemoDataGenerator.DEMO_ID_PREFIX) && it.syncState == SyncState.SYNCED }
+            .map { it.id }
+
+        syncDao.deleteDemoSyncOps()
+        val deletedExpenses = expenseDao.deleteDemoExpenses()
+        val deletedPayments = receivableDao.deleteDemoPayments()
+        val deletedReceivables = receivableDao.deleteDemoReceivables()
+        val deletedNotes = noteDao.deleteDemoNotes()
+        val deletedRecurring = syncDao.deleteDemoRecurring()
+
+        if (settings.activeFamilyId.isNotBlank() &&
+            remote.currentUserId() != null &&
+            settings.activeRole == "OWNER"
+        ) {
+            val purgeOps = buildList {
+                syncedDemoExpenseIds.forEachIndexed { idx, id ->
+                    add(
+                        SyncOpEntity(
+                            id = "EXPENSE:$id",
+                            entityType = "EXPENSE",
+                            entityId = id,
+                            op = SyncOpType.PURGE,
+                            payloadJson = "{}",
+                            createdAt = now + idx
+                        )
+                    )
+                }
+                syncedDemoRecIds.forEachIndexed { idx, id ->
+                    add(
+                        SyncOpEntity(
+                            id = "RECEIVABLE:$id",
+                            entityType = "RECEIVABLE",
+                            entityId = id,
+                            op = SyncOpType.PURGE,
+                            payloadJson = "{}",
+                            createdAt = now + 1000L + idx
+                        )
+                    )
+                }
+            }
+            if (purgeOps.isNotEmpty()) {
+                syncDao.enqueueOps(purgeOps)
+                maybeTriggerAutoSync()
+            }
+        }
+
+        recalculateAllConsumption()
+        prefs.setDemoYearSeeded(true)
+        deletedExpenses + deletedReceivables + deletedPayments + deletedNotes + deletedRecurring
     }
 
     private suspend fun checkAndAlertBudgetThreshold(itemKey: String, displayName: String) {

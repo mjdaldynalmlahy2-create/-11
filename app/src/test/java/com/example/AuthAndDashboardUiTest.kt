@@ -1,20 +1,39 @@
 package com.example
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.audio.LocalSoundManager
+import com.example.core.common.AppPreferences
+import com.example.core.common.AppUserSettings
+import com.example.core.common.ExpenseDisplayMode
+import com.example.core.database.ExpenseEntity
 import com.example.core.security.LockoutState
+import com.example.core.security.SecurityManager
+import com.example.ui.screens.AddEditExpenseSheet
 import com.example.ui.screens.AuthAndJoinScreen
 import com.example.ui.screens.AuthenticatedMainContent
+import com.example.ui.screens.ExpensesListScreen
 import com.example.ui.theme.FamilyExpensesTheme
 import com.example.ui.viewmodel.AuthSessionState
+import com.example.ui.viewmodel.ExpenseAmountFilter
 import com.example.ui.viewmodel.MainViewModel
+import com.example.ui.viewmodel.PeriodFilter
+import com.example.ui.viewmodel.SortOption
 import android.os.Looper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -23,6 +42,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,6 +57,15 @@ class AuthAndDashboardUiTest {
   @get:Rule
   val composeRule = createComposeRule()
 
+  @Before
+  fun resetSessionAndLockout() {
+    val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
+    runBlocking(Dispatchers.IO) {
+      app.repository.prefs.clearFamilySession()
+      app.repository.securityManager.resetLockout()
+    }
+  }
+
   @Test
   fun `pre-login auth screen hides workspace choices and offline mode`() {
     composeRule.setContent {
@@ -46,24 +75,28 @@ class AuthAndDashboardUiTest {
           lockoutState = LockoutState(),
           activeFamilyId = "",
           onGoogleSignIn = {},
-          onCreateFamily = { _, _ -> },
-          onJoinByInvite = { _, _ -> },
-          onContinueOffline = {}
+          onCreateFamily = { _, _, _ -> },
+          onViewerLogin = { _, _ -> },
+          onContinueOffline = { _, _ -> }
         )
       }
     }
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("google_sign_in_button").performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithTag("create_family_button").assertDoesNotExist()
-    composeRule.onNodeWithTag("join_family_button").assertDoesNotExist()
+    composeRule.onNodeWithTag("viewer_login_button").assertDoesNotExist()
     composeRule.onNodeWithTag("offline_mode_button").assertDoesNotExist()
   }
 
   @Test
-  fun `post-login auth screen exposes create family, join by invite, and local mode choices`() {
-    var offlineClicked = false
-    var createClicked = false
-    var joinClicked = false
+  fun `post-login auth screen requires role selection and passwords without invite code`() {
+    var offlineOwner = ""
+    var offlinePass = ""
+    var createFamilyName = ""
+    var createDisplayName = ""
+    var createManagerPass = ""
+    var viewerName = ""
+    var viewerPass = ""
 
     composeRule.setContent {
       FamilyExpensesTheme {
@@ -77,36 +110,127 @@ class AuthAndDashboardUiTest {
           lockoutState = LockoutState(),
           activeFamilyId = "",
           onGoogleSignIn = {},
-          onCreateFamily = { _, _ -> createClicked = true },
-          onJoinByInvite = { _, _ -> joinClicked = true },
-          onContinueOffline = { offlineClicked = true }
+          onCreateFamily = { familyName, displayName, password ->
+            createFamilyName = familyName
+            createDisplayName = displayName
+            createManagerPass = password
+          },
+          onViewerLogin = { name, password ->
+            viewerName = name
+            viewerPass = password
+          },
+          onContinueOffline = { ownerName, password ->
+            offlineOwner = ownerName
+            offlinePass = password
+          }
         )
       }
     }
     composeRule.waitForIdle()
 
     composeRule.onNodeWithTag("google_sign_in_button").assertDoesNotExist()
+    composeRule.onNodeWithTag("invite_code_input").assertDoesNotExist()
     composeRule.onNodeWithTag("sign_out_button").performScrollTo().assertIsDisplayed()
+
+    composeRule.onNodeWithTag("manager_password_input").performScrollTo().performTextInput("1234@#")
     composeRule.onNodeWithTag("create_family_button").performScrollTo().assertIsDisplayed().performClick()
-    composeRule.onNodeWithTag("join_family_button").performScrollTo().assertIsDisplayed().performClick()
+
+    composeRule.onNodeWithTag("visitor_name_input").performScrollTo().performTextInput("زائر العائلة")
+    composeRule.onNodeWithTag("viewer_password_input").performScrollTo().performTextInput("123#@")
+    composeRule.onNodeWithTag("viewer_login_button").performScrollTo().assertIsDisplayed().performClick()
+
+    composeRule.onNodeWithTag("offline_manager_password_input").performScrollTo().performTextInput("1234@#")
     composeRule.onNodeWithTag("offline_mode_button").performScrollTo().assertIsDisplayed().performClick()
 
-    assertTrue(createClicked)
-    assertTrue(joinClicked)
-    assertTrue(offlineClicked)
+    assertEquals("عائلتي", createFamilyName)
+    assertEquals("مستخدم", createDisplayName)
+    assertEquals("1234@#", createManagerPass)
+    assertEquals("زائر العائلة", viewerName)
+    assertEquals("123#@", viewerPass)
+    assertEquals("مستخدم", offlineOwner)
+    assertEquals("1234@#", offlinePass)
   }
 
   @Test
-  fun `unauthenticated continueOfflineLocalMode is rejected in ViewModel`() {
+  fun `role passwords verify exact credentials and lock out for 10 minutes after 5 failed attempts`() {
+    val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
+    val security = SecurityManager(app)
+
+    assertTrue(security.verifyManagerRolePassword("1234@#"))
+    assertFalse(security.verifyManagerRolePassword("123#@"))
+    assertFalse(security.verifyManagerRolePassword(""))
+
+    assertTrue(security.verifyViewerRolePassword("123#@"))
+    assertFalse(security.verifyViewerRolePassword("1234@#"))
+    assertFalse(security.verifyViewerRolePassword(""))
+
+    runBlocking(Dispatchers.IO) {
+      val now = 1_700_000_000_000L
+      repeat(4) { attempt ->
+        val state = security.recordFailedAttempt(now + attempt * 1000L)
+        assertFalse(state.isLocked(now + attempt * 1000L))
+      }
+      val fifthState = security.recordFailedAttempt(now + 5000L)
+      assertTrue(fifthState.isLocked(now + 5000L))
+      assertEquals(10, fifthState.remainingMinutes(now + 5000L))
+    }
+  }
+
+  @Test
+  fun `lockout state shows banner and blocks role selection buttons`() {
+    val lockedState = LockoutState(
+      failedAttempts = 0,
+      lockedUntilMillis = System.currentTimeMillis() + 10L * 60_000L,
+      lockoutLevel = 1
+    )
+    var clicked = false
+
+    composeRule.setContent {
+      FamilyExpensesTheme {
+        AuthAndJoinScreen(
+          authState = AuthSessionState(
+            initialized = true,
+            firebaseUid = "uid-verified-123",
+            email = "member@example.com",
+            displayName = "مستخدم"
+          ),
+          lockoutState = lockedState,
+          activeFamilyId = "",
+          onGoogleSignIn = {},
+          onCreateFamily = { _, _, _ -> clicked = true },
+          onViewerLogin = { _, _ -> clicked = true },
+          onContinueOffline = { _, _ -> clicked = true }
+        )
+      }
+    }
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("lockout_banner").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithTag("create_family_button").performScrollTo().performClick()
+    composeRule.onNodeWithTag("viewer_login_button").performScrollTo().performClick()
+    assertFalse(clicked)
+  }
+
+  @Test
+  fun `unauthenticated continueOfflineLocalMode and enterAsViewer are rejected in ViewModel`() {
     val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
     val vm = MainViewModel(app, app.repository, app.soundManager)
 
-    vm.continueOfflineLocalMode("مستخدم غير مسجل")
-    composeRule.waitForIdle()
-
+    vm.continueOfflineLocalMode("مستخدم غير مسجل", "1234@#")
+    composeRule.waitUntil(timeoutMillis = 5000L) {
+      shadowOf(Looper.getMainLooper()).idle()
+      vm.authState.value.errorMessage != null
+    }
     assertFalse(vm.authState.value.isOfflineLocalMode)
     assertFalse(vm.authState.value.isAuthenticated)
     assertNotNull(vm.authState.value.errorMessage)
+
+    vm.enterAsViewer("زائر غير مسجل", "123#@")
+    composeRule.waitUntil(timeoutMillis = 5000L) {
+      shadowOf(Looper.getMainLooper()).idle()
+      vm.authState.value.errorMessage != null
+    }
+    assertFalse(vm.authState.value.isAuthenticated)
   }
 
   @Test
@@ -165,9 +289,9 @@ class AuthAndDashboardUiTest {
           lockoutState = LockoutState(),
           activeFamilyId = "",
           onGoogleSignIn = {},
-          onCreateFamily = { _, _ -> },
-          onJoinByInvite = { _, _ -> },
-          onContinueOffline = {},
+          onCreateFamily = { _, _, _ -> },
+          onViewerLogin = { _, _ -> },
+          onContinueOffline = { _, _ -> },
           onSecretSingleUserLogin = { name, pass ->
             capturedVisitor = name
             capturedPass = pass
@@ -219,5 +343,266 @@ class AuthAndDashboardUiTest {
 
     val logs = runBlocking(Dispatchers.IO) { app.repository.activityLogs.first() }
     assertTrue(logs.any { it.displayName == "مجد الدين" && it.role == "دخول خاص" })
+  }
+
+  @Test
+  fun `session persistence preferences store and clear family session`() {
+    val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
+    val prefs = AppPreferences(app)
+
+    runBlocking(Dispatchers.IO) {
+      prefs.setActiveFamilySession("FAM-1", "عائلة المجد", "OWNER", "uid-owner")
+      prefs.setLocalSessionFlags(offlineLocal = true, secretSingleUser = true)
+      prefs.saveGoogleIdentity("uid-owner", "owner@example.com", "المالك")
+
+      val stored = prefs.settingsFlow.first()
+      assertEquals("FAM-1", stored.activeFamilyId)
+      assertTrue(stored.isOfflineLocalMode)
+      assertTrue(stored.isSecretSingleUserMode)
+      assertEquals("uid-owner", stored.savedFirebaseUid)
+      assertEquals("owner@example.com", stored.savedUserEmail)
+      assertEquals("المالك", stored.savedUserDisplayName)
+
+      prefs.clearFamilySession()
+      val cleared = prefs.settingsFlow.first()
+      assertEquals("", cleared.activeFamilyId)
+      assertFalse(cleared.isOfflineLocalMode)
+      assertFalse(cleared.isSecretSingleUserMode)
+      assertEquals("", cleared.savedFirebaseUid)
+      assertEquals("", cleared.savedUserEmail)
+      assertEquals("", cleared.savedUserDisplayName)
+    }
+  }
+
+  @Test
+  fun `add expense sheet validates inputs and saves on submit button click`() {
+    val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
+    var savedItem = ""
+    var savedAmountMinor = 0L
+    var savedBeneficiary = ""
+    var savedNotes = ""
+
+    composeRule.setContent {
+      CompositionLocalProvider(LocalSoundManager provides app.soundManager) {
+        FamilyExpensesTheme {
+          AddEditExpenseSheet(
+            editingExpense = null,
+            existingExpenses = emptyList(),
+            useArabicDigits = false,
+            onSave = { _, itemName, beneficiary, amountMinor, _, _, notes, _, _ ->
+              savedItem = itemName
+              savedBeneficiary = beneficiary
+              savedAmountMinor = amountMinor
+              savedNotes = notes
+            },
+            onDismiss = {},
+            onMessage = {}
+          )
+        }
+      }
+    }
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("expense_item_input").performScrollTo().performTextInput("غاز منزلي")
+    composeRule.onNodeWithTag("expense_amount_input").performScrollTo().performTextInput("3500")
+    composeRule.onNodeWithTag("expense_notes_input").performScrollTo().performTextInput("دفع فوري")
+    composeRule.onNodeWithTag("save_expense_submit_button").performClick()
+    composeRule.waitForIdle()
+
+    assertEquals("غاز منزلي", savedItem)
+    assertEquals("المنزل", savedBeneficiary)
+    assertEquals(350_000L, savedAmountMinor)
+    assertEquals("دفع فوري", savedNotes)
+  }
+
+  @Test
+  fun `add expense sheet moves focus on ime next, displays amount in words, and saves directly on last field`() {
+    val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
+    val today = System.currentTimeMillis()
+    val duplicateToday = ExpenseEntity(
+      id = "existing-1",
+      itemName = "غاز منزلي",
+      itemKey = "غاز منزلي",
+      beneficiary = "المنزل",
+      amountMinor = 300_000L,
+      spentAt = today,
+      createdAt = today,
+      createdBy = "uid-1",
+      createdByName = "المدير",
+      updatedAt = today,
+      updatedBy = "uid-1",
+      contentSig = "sig-existing-1"
+    )
+    var savedCount = 0
+    var savedItem = ""
+    var savedAmountMinor = 0L
+    var savedNotes = ""
+
+    composeRule.setContent {
+      CompositionLocalProvider(LocalSoundManager provides app.soundManager) {
+        FamilyExpensesTheme {
+          AddEditExpenseSheet(
+            editingExpense = null,
+            existingExpenses = listOf(duplicateToday),
+            useArabicDigits = false,
+            onSave = { _, itemName, _, amountMinor, _, _, notes, _, _ ->
+              savedCount++
+              savedItem = itemName
+              savedAmountMinor = amountMinor
+              savedNotes = notes
+            },
+            onDismiss = {},
+            onMessage = {}
+          )
+        }
+      }
+    }
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("amount_in_words_preview").assertDoesNotExist()
+
+    composeRule.onNodeWithTag("expense_item_input").performScrollTo().performClick()
+    composeRule.onNodeWithTag("expense_item_input").performTextInput("غاز منزلي")
+    composeRule.onNodeWithTag("expense_item_input").performImeAction()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("expense_amount_input").assertIsFocused()
+
+    composeRule.onNodeWithTag("expense_amount_input").performTextInput("3000")
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("amount_in_words_preview")
+      .performScrollTo()
+      .assertIsDisplayed()
+    composeRule.onNodeWithText("ثلاثة آلاف ريال يمني فقط")
+      .performScrollTo()
+      .assertIsDisplayed()
+
+    composeRule.onNodeWithTag("expense_amount_input").performImeAction()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("expense_beneficiary_input").assertIsFocused()
+
+    composeRule.onNodeWithTag("expense_beneficiary_input").performImeAction()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("expense_date_input").assertIsFocused()
+
+    composeRule.onNodeWithTag("expense_date_input").performImeAction()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("expense_notes_input").assertIsFocused()
+
+    composeRule.onNodeWithTag("expense_notes_input").performTextInput("حفظ مباشر")
+    composeRule.onNodeWithTag("expense_notes_input").performImeAction()
+    composeRule.waitForIdle()
+
+    assertEquals(1, savedCount)
+    assertEquals("غاز منزلي", savedItem)
+    assertEquals(300_000L, savedAmountMinor)
+    assertEquals("حفظ مباشر", savedNotes)
+  }
+
+  @Test
+  fun `expenses list switches display modes between grid, medium grid, and detailed list`() {
+    val now = System.currentTimeMillis()
+    val sampleExpenses = listOf(
+      ExpenseEntity(
+        id = "exp1",
+        itemName = "غاز منزلي",
+        itemKey = "غاز منزلي",
+        beneficiary = "المنزل",
+        amountMinor = 2_500_000L,
+        notes = "توصيل سريع",
+        spentAt = now,
+        createdAt = now,
+        createdBy = "uid-1",
+        createdByName = "المدير",
+        updatedAt = now,
+        updatedBy = "uid-1",
+        contentSig = "sig-exp1"
+      ),
+      ExpenseEntity(
+        id = "exp2",
+        itemName = "خبز",
+        itemKey = "خبز",
+        beneficiary = "العمل",
+        amountMinor = 200_000L,
+        notes = "",
+        spentAt = now - 60_000L,
+        createdAt = now - 60_000L,
+        createdBy = "uid-1",
+        createdByName = "المدير",
+        updatedAt = now - 60_000L,
+        updatedBy = "uid-1",
+        contentSig = "sig-exp2"
+      )
+    )
+
+    composeRule.setContent {
+      FamilyExpensesTheme {
+        var mode by remember { mutableStateOf(ExpenseDisplayMode.DETAILED_LIST) }
+        var benFilter by remember { mutableStateOf<String?>(null) }
+        var amtFilter by remember { mutableStateOf(ExpenseAmountFilter.ALL) }
+        val filtered = remember(benFilter, amtFilter) {
+          sampleExpenses.filter { exp ->
+            (benFilter == null || exp.beneficiary == benFilter) &&
+              when (amtFilter) {
+                ExpenseAmountFilter.ALL -> true
+                ExpenseAmountFilter.HAS_NOTES -> exp.notes.isNotBlank()
+                ExpenseAmountFilter.AT_LEAST_5K -> exp.amountMinor >= 500_000L
+                ExpenseAmountFilter.AT_LEAST_20K -> exp.amountMinor >= 2_000_000L
+              }
+          }
+        }
+        ExpensesListScreen(
+          settings = AppUserSettings(expenseDisplayMode = mode, activeRole = "OWNER"),
+          expenses = filtered,
+          categories = emptyList(),
+          searchQuery = "",
+          periodFilter = PeriodFilter.ALL,
+          sortOption = SortOption.NEWEST,
+          selectedCategoryKeys = emptySet(),
+          selectedBeneficiary = benFilter,
+          availableBeneficiaries = listOf("المنزل", "العمل"),
+          amountFilter = amtFilter,
+          onDisplayModeChange = { mode = it },
+          onSearchChange = {},
+          onPeriodChange = {},
+          onSortChange = {},
+          onToggleCategory = {},
+          onClearCategories = {},
+          onBeneficiaryChange = { benFilter = it },
+          onAmountFilterChange = { amtFilter = it },
+          onResetFilters = {
+            benFilter = null
+            amtFilter = ExpenseAmountFilter.ALL
+          },
+          onOpenDetail = {},
+          onEditExpense = {},
+          onDeleteExpense = {},
+          onDeleteBatch = {}
+        )
+      }
+    }
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("expense_detailed_card_exp1").assertIsDisplayed()
+    composeRule.onNodeWithTag("expenses_lazy_list").performScrollToNode(hasTestTag("expense_detailed_card_exp2"))
+    composeRule.onNodeWithTag("expense_detailed_card_exp2").assertIsDisplayed()
+    composeRule.onNodeWithTag("amount_in_words_preview").assertDoesNotExist()
+
+    composeRule.onNodeWithTag("view_mode_grid").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("expense_grid_card_exp1").assertIsDisplayed()
+    composeRule.onNodeWithTag("expense_grid_card_exp2").assertIsDisplayed()
+
+    composeRule.onNodeWithTag("view_mode_medium_grid").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("expense_medium_grid_card_exp1").assertIsDisplayed()
+    composeRule.onNodeWithTag("expense_medium_grid_card_exp2").assertIsDisplayed()
+
+    composeRule.onNodeWithTag("advanced_filters_toggle").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithText(ExpenseAmountFilter.AT_LEAST_20K.arabicLabel).performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("expenses_lazy_list").performScrollToNode(hasTestTag("expense_medium_grid_card_exp1"))
+    composeRule.onNodeWithTag("expense_medium_grid_card_exp1").assertIsDisplayed()
+    composeRule.onNodeWithTag("expense_medium_grid_card_exp2").assertDoesNotExist()
   }
 }

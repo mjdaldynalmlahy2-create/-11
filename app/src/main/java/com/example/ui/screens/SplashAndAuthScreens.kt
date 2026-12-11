@@ -234,19 +234,24 @@ fun AuthAndJoinScreen(
     lockoutState: LockoutState,
     activeFamilyId: String,
     onGoogleSignIn: (Activity) -> Unit,
-    onCreateFamily: (familyName: String, displayName: String) -> Unit,
-    onJoinByInvite: (code: String, visitorName: String) -> Unit,
-    onContinueOffline: (ownerName: String) -> Unit,
+    onCreateFamily: (familyName: String, displayName: String, managerPassword: String) -> Unit,
+    onViewerLogin: (visitorName: String, viewerPassword: String) -> Unit,
+    onContinueOffline: (ownerName: String, managerPassword: String) -> Unit,
     onSecretSingleUserLogin: (visitorName: String, password: String) -> Unit = { _, _ -> },
     onSignOut: (android.content.Context) -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
-    var inviteCode by remember { mutableStateOf("") }
     var visitorName by remember { mutableStateOf("") }
+    var viewerPassword by remember { mutableStateOf("") }
+    var viewerPasswordVisible by remember { mutableStateOf(false) }
     var newFamilyName by remember { mutableStateOf("عائلتي") }
-    var ownerDisplayName by remember(authState.firebaseUid, authState.displayName) { mutableStateOf(authState.displayName ?: "مدير النظام") }
-    var offlineName by remember(authState.firebaseUid, authState.displayName) { mutableStateOf(authState.displayName ?: "المالك") }
+    var ownerDisplayName by remember(authState.firebaseUid, authState.displayName) { mutableStateOf(authState.displayName ?: "") }
+    var managerPassword by remember { mutableStateOf("") }
+    var managerPasswordVisible by remember { mutableStateOf(false) }
+    var offlineName by remember(authState.firebaseUid, authState.displayName) { mutableStateOf(authState.displayName ?: "") }
+    var offlinePassword by remember { mutableStateOf("") }
+    var offlinePasswordVisible by remember { mutableStateOf(false) }
     var secretTapCount by remember { mutableIntStateOf(0) }
     var lastSecretTapMs by remember { mutableLongStateOf(0L) }
     var showSecretDialog by remember { mutableStateOf(false) }
@@ -341,10 +346,12 @@ fun AuthAndJoinScreen(
                 Surface(
                     color = AppThemes.DangerRed.copy(alpha = 0.14f),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("lockout_banner")
                 ) {
                     Text(
-                        text = "🔒 تم قفل الدخول مؤقتاً لمدة ${lockoutState.remainingMinutes()} دقيقة بسبب تكرار المحاولات الخاطئة",
+                        text = "🔒 تم قفل التطبيق مؤقتاً لمدة ${lockoutState.remainingMinutes()} دقيقة بسبب إدخال كلمة المرور 5 مرات بشكل خاطئ",
                         color = AppThemes.DangerRed,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(14.dp)
@@ -381,7 +388,7 @@ fun AuthAndJoinScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "سجّل دخولك أولاً بحساب Google الآمن. بعد تسجيل الدخول يمكنك اختيار: إنشاء عائلة جديدة (مدير)، أو الانضمام إلى عائلة برمز دعوة (محرر/مشاهد)، أو العمل محلياً على جهازك.",
+                            "سجّل دخولك أولاً بحساب Google الآمن. بعد التسجيل ستظهر لك نافذة الدخول والصلاحيات لاختيار دورك وإدخال كلمة المرور.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -426,7 +433,7 @@ fun AuthAndJoinScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "ملاحظة حول البريد الإلكتروني ورقم الهاتف: مزوّد الدخول المفعّل حالياً هو حساب Google فقط. لتفعيل التسجيل بالبريد أو برقم الهاتف (SMS)، يجب تفعيلهما يدوياً من لوحة Firebase Console (Authentication ← Sign-in method).",
+                                    text = "بعد تسجيل الدخول بحساب Google، لن يفتح التطبيق إلا بعد اختيار صلاحيتك: «مدير العائلة» (الاسم + كلمة المرور) أو «مشاهد / زائر» (كلمة المرور).",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -473,7 +480,15 @@ fun AuthAndJoinScreen(
                     }
                 }
 
-                // Option 1: Create new family as Manager (OWNER)
+                Text(
+                    text = "نافذة الدخول والصلاحيات — اختر دورك للمتابعة",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Option 1: Manager (OWNER) -> Name + Manager Password
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -485,12 +500,12 @@ fun AuthAndJoinScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            "1) إنشاء عائلة جديدة (مدير العائلة)",
+                            "1) مدير العائلة (صلاحية كاملة)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "ابدأ مساحة عائلية سحابية بصفتك المدير لتتمكن من دعوة الأعضاء وإدارة الصلاحيات.",
+                            "أدخل اسمك المعروض في السجل وكلمة مرور المدير للدخول أو إنشاء مساحة العائلة.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -499,20 +514,45 @@ fun AuthAndJoinScreen(
                             onValueChange = { newFamilyName = it },
                             label = { Text("اسم العائلة") },
                             singleLine = true,
-                            enabled = !authState.isSigningIn,
-                            modifier = Modifier.fillMaxWidth()
+                            enabled = !authState.isSigningIn && !lockoutState.isLocked(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("family_name_input")
                         )
                         OutlinedTextField(
                             value = ownerDisplayName,
                             onValueChange = { ownerDisplayName = it },
-                            label = { Text("اسمك المعروض") },
+                            label = { Text("الاسم المعروض في السجل *") },
+                            placeholder = { Text("مثال: أبو محمد") },
                             singleLine = true,
-                            enabled = !authState.isSigningIn,
-                            modifier = Modifier.fillMaxWidth()
+                            enabled = !authState.isSigningIn && !lockoutState.isLocked(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("owner_display_name_input")
+                        )
+                        OutlinedTextField(
+                            value = managerPassword,
+                            onValueChange = { managerPassword = it },
+                            label = { Text("كلمة مرور المدير *") },
+                            singleLine = true,
+                            enabled = !authState.isSigningIn && !lockoutState.isLocked(),
+                            visualTransformation = if (managerPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            trailingIcon = {
+                                IconButton(onClick = { managerPasswordVisible = !managerPasswordVisible }) {
+                                    Icon(
+                                        imageVector = if (managerPasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (managerPasswordVisible) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("manager_password_input")
                         )
                         Button(
-                            onClick = { onCreateFamily(newFamilyName, ownerDisplayName) },
-                            enabled = !authState.isSigningIn,
+                            onClick = { onCreateFamily(newFamilyName, ownerDisplayName, managerPassword) },
+                            enabled = !authState.isSigningIn && !lockoutState.isLocked(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
@@ -525,17 +565,17 @@ fun AuthAndJoinScreen(
                                     strokeWidth = 2.dp
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                Text("جاري الإنشاء...")
+                                Text("جاري التحقق والدخول...")
                             } else {
                                 Icon(Icons.Default.AddBusiness, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("إنشاء العائلة وبدء العمل", fontWeight = FontWeight.Bold)
+                                Text("دخول كمدير العائلة", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
 
-                // Option 2: Join existing family via invite code (Editor / Viewer)
+                // Option 2: Viewer / Visitor -> Password gated (No invite code)
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -547,44 +587,62 @@ fun AuthAndJoinScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            "2) الانضمام إلى عائلة برمز دعوة (محرر / مشاهد)",
+                            "2) مشاهد / زائر (للعرض والمتابعة)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "أدخل كلمة مرور المشاهد للدخول واستعراض المصاريف والتقارير.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         OutlinedTextField(
                             value = visitorName,
                             onValueChange = { visitorName = it },
-                            label = { Text("اسمك للظهور في سجل العائلة") },
+                            label = { Text("الاسم المعروض في السجل (اختياري)") },
+                            placeholder = { Text("مثال: أحمد") },
                             singleLine = true,
-                            enabled = !authState.isSigningIn,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        OutlinedTextField(
-                            value = inviteCode,
-                            onValueChange = { inviteCode = it.uppercase() },
-                            label = { Text("رمز الدعوة (8 أحرف)") },
-                            singleLine = true,
-                            enabled = !authState.isSigningIn,
+                            enabled = !authState.isSigningIn && !lockoutState.isLocked(),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("invite_code_input")
+                                .testTag("visitor_name_input")
+                        )
+                        OutlinedTextField(
+                            value = viewerPassword,
+                            onValueChange = { viewerPassword = it },
+                            label = { Text("كلمة مرور المشاهد *") },
+                            singleLine = true,
+                            enabled = !authState.isSigningIn && !lockoutState.isLocked(),
+                            visualTransformation = if (viewerPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            trailingIcon = {
+                                IconButton(onClick = { viewerPasswordVisible = !viewerPasswordVisible }) {
+                                    Icon(
+                                        imageVector = if (viewerPasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (viewerPasswordVisible) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("viewer_password_input")
                         )
                         OutlinedButton(
-                            onClick = { onJoinByInvite(inviteCode, visitorName) },
+                            onClick = { onViewerLogin(visitorName, viewerPassword) },
                             enabled = !authState.isSigningIn && !lockoutState.isLocked(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
-                                .testTag("join_family_button")
+                                .testTag("viewer_login_button")
                         ) {
                             Icon(Icons.Default.GroupAdd, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text("انضمام عبر الرمز")
+                            Text("دخول كمشاهد / زائر", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
 
-                // Option 3: Work locally offline (only available AFTER legitimate sign-in)
+                // Option 3: Work locally offline (gated by Manager Name + Password)
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -600,21 +658,43 @@ fun AuthAndJoinScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "متاح الآن بعد تسجيل دخولك لحفظ مصاريفك محلياً بدون مزامنة سحابية.",
+                            "أدخل اسمك في السجل المحلي وكلمة مرور المدير للعمل دون اتصال بالإنترنت.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         OutlinedTextField(
                             value = offlineName,
                             onValueChange = { offlineName = it },
-                            label = { Text("اسمك في السجل المحلي") },
+                            label = { Text("الاسم المعروض في السجل المحلي *") },
                             singleLine = true,
-                            enabled = !authState.isSigningIn,
-                            modifier = Modifier.fillMaxWidth()
+                            enabled = !authState.isSigningIn && !lockoutState.isLocked(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("offline_name_input")
+                        )
+                        OutlinedTextField(
+                            value = offlinePassword,
+                            onValueChange = { offlinePassword = it },
+                            label = { Text("كلمة مرور المدير *") },
+                            singleLine = true,
+                            enabled = !authState.isSigningIn && !lockoutState.isLocked(),
+                            visualTransformation = if (offlinePasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            trailingIcon = {
+                                IconButton(onClick = { offlinePasswordVisible = !offlinePasswordVisible }) {
+                                    Icon(
+                                        imageVector = if (offlinePasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = if (offlinePasswordVisible) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("offline_manager_password_input")
                         )
                         OutlinedButton(
-                            onClick = { onContinueOffline(offlineName) },
-                            enabled = !authState.isSigningIn,
+                            onClick = { onContinueOffline(offlineName, offlinePassword) },
+                            enabled = !authState.isSigningIn && !lockoutState.isLocked(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)

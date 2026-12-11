@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -78,6 +81,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
@@ -86,7 +90,9 @@ import com.example.R
 import com.example.core.audio.LocalSoundManager
 import com.example.core.audio.SoundEvent
 import com.example.core.common.AppUserSettings
+import com.example.core.common.CategoryIconMapper
 import com.example.core.common.DateTimeUtils
+import com.example.core.common.ExpenseDisplayMode
 import com.example.core.common.MoneyUtils
 import com.example.core.common.OrientationLock
 import com.example.core.common.SyncMode
@@ -102,6 +108,7 @@ import com.example.domain.DiagnosticStatus
 import com.example.domain.DuplicateGroup
 import com.example.domain.SmartCorrectionSuggestion
 import com.example.ui.components.DeleteAllCountdownDialog
+import com.example.ui.components.ExpenseDisplayModeBar
 import com.example.ui.theme.AppThemes
 import com.example.ui.viewmodel.CategoryAggregation
 import com.example.ui.viewmodel.MainViewModel
@@ -365,6 +372,12 @@ fun SettingsScreen(
                         SettingSwitchRow("وضع ملء الشاشة", settings.fullscreenMode) { vm.setFullscreenMode(it) }
                         SettingSwitchRow("إظهار الشريط السفلي المتحرك", settings.showTicker) { vm.setShowTicker(it) }
                         SettingSwitchRow("إظهار الختم العائم", settings.showFloatingStamp) { vm.setShowStamp(it) }
+                        Text("طريقة عرض تفاصيل المصاريف:", fontWeight = FontWeight.SemiBold)
+                        ExpenseDisplayModeBar(
+                            currentMode = settings.expenseDisplayMode,
+                            onModeChange = vm::setExpenseDisplayMode,
+                            compact = true
+                        )
                         Text("قفل اتجاه الشاشة:", fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(OrientationLock.AUTO to "تلقائي", OrientationLock.PORTRAIT to "عمودي", OrientationLock.LANDSCAPE to "أفقي").forEach { (lock, lbl) ->
@@ -415,7 +428,10 @@ fun SettingsScreen(
                         SettingSwitchRow("تفعيل البصمة للعمليات الحساسة", biometricEnabled) { vm.setBiometricEnabled(it) }
                         SettingSwitchRow("منع لقطات الشاشة (FLAG_SECURE)", flagSecureEnabled) { vm.setFlagSecureEnabled(it) }
                         if (settings.activeRole == "OWNER") {
-                            SettingSwitchRow("حظر وصول المشاهدين مؤقتاً", settings.blockViewers) { vm.setBlockViewers(it) }
+                            SettingSwitchRow(
+                                label = "حظر وصول المشاهدين مؤقتاً",
+                                checked = settings.blockViewers
+                            ) { vm.setBlockViewers(it) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
@@ -469,7 +485,7 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Default.Group, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
-                            Text("تبديل العائلة / الانضمام برمز دعوة")
+                            Text("تبديل الدور / العائلة")
                         }
                         OutlinedButton(onClick = { vm.signOut(context) }, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Default.Logout, contentDescription = null)
@@ -480,7 +496,39 @@ fun SettingsScreen(
                 }
             }
 
-            // 5. Danger Zone
+            // 5. Demo Data (12 months)
+            if (settings.activeRole != "VIEWER") {
+                item {
+                    Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("📊 البيانات التجريبية (سنة كاملة)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                "إضافة مصاريف وميزانيات وذمم وملاحظات واقعية تغطي 12 شهراً بالريال اليمني لتجربة التقارير والرسوم البيانية.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = { vm.loadFullYearDemoData() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("load_demo_year_button")
+                            ) {
+                                Text("تحميل / تحديث بيانات تجريبية لسنة كاملة (12 شهراً)")
+                            }
+                            OutlinedButton(
+                                onClick = { vm.clearDemoDataOnly() },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("clear_demo_data_button")
+                            ) {
+                                Text("حذف البيانات التجريبية فقط", color = AppThemes.DangerRed)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Danger Zone
             if (settings.activeRole == "OWNER") {
                 item {
                     Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
@@ -517,7 +565,12 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingSwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SettingSwitchRow(
+    label: String,
+    checked: Boolean,
+    switchTestTag: String? = null,
+    onChange: (Boolean) -> Unit
+) {
     val sound = LocalSoundManager.current
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -530,7 +583,8 @@ private fun SettingSwitchRow(label: String, checked: Boolean, onChange: (Boolean
             onCheckedChange = { next ->
                 sound?.play(if (next) SoundEvent.TOGGLE_ON else SoundEvent.TOGGLE_OFF)
                 onChange(next)
-            }
+            },
+            modifier = if (switchTestTag != null) Modifier.testTag(switchTestTag) else Modifier
         )
     }
 }
@@ -770,6 +824,9 @@ fun ImportExportBackupScreen(
 fun TrashScreen(
     deletedExpenses: List<ExpenseEntity>,
     useArabicDigits: Boolean,
+    displayMode: ExpenseDisplayMode = ExpenseDisplayMode.DETAILED_LIST,
+    gridColumns: Int = 2,
+    onDisplayModeChange: (ExpenseDisplayMode) -> Unit = {},
     onBack: () -> Unit,
     onRestore: (String) -> Unit,
     onPurge: (String) -> Unit,
@@ -793,17 +850,113 @@ fun TrashScreen(
             contentPadding = PaddingValues(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (deletedExpenses.isNotEmpty()) {
+                item {
+                    ExpenseDisplayModeBar(
+                        currentMode = displayMode,
+                        onModeChange = onDisplayModeChange,
+                        compact = true
+                    )
+                }
+            }
             if (deletedExpenses.isEmpty()) {
                 item { Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { Text("السلة فارغة") } }
             } else {
-                items(deletedExpenses, key = { it.id }) { exp ->
-                    Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("${exp.itemName} — ${MoneyUtils.formatAmount(exp.amountMinor, useArabicDigits)}", fontWeight = FontWeight.Bold)
-                            Text("حُذف في: ${DateTimeUtils.formatOfficialArabicDate(exp.deletedAt ?: exp.updatedAt, useArabicDigits)}", style = MaterialTheme.typography.bodySmall)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { onRestore(exp.id) }, modifier = Modifier.weight(1f)) { Text("استرجاع") }
-                                OutlinedButton(onClick = { onPurge(exp.id) }, modifier = Modifier.weight(1f)) { Text("حذف نهائي", color = AppThemes.DangerRed) }
+                when (displayMode) {
+                    ExpenseDisplayMode.GRID,
+                    ExpenseDisplayMode.MEDIUM_GRID -> {
+                        val cols = if (displayMode == ExpenseDisplayMode.GRID) gridColumns.coerceIn(2, 3) else 2
+                        val rows = deletedExpenses.chunked(cols)
+                        itemsIndexed(rows, key = { _, row -> "${displayMode.name}_trash_${row.first().id}" }) { _, rowItems ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Max),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                rowItems.forEach { exp ->
+                                    Card(
+                                        shape = RoundedCornerShape(16.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .testTag("trash_card_${exp.id}")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(CategoryIconMapper.iconFor(exp.itemName), fontSize = 20.sp)
+                                                Text(
+                                                    text = MoneyUtils.formatAmount(exp.amountMinor, useArabicDigits),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            Text(
+                                                exp.itemName,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (displayMode == ExpenseDisplayMode.MEDIUM_GRID) {
+                                                Text(
+                                                    "${exp.beneficiary} • ${DateTimeUtils.formatOfficialArabicDate(exp.deletedAt ?: exp.updatedAt, useArabicDigits)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Button(
+                                                    onClick = { onRestore(exp.id) },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                ) { Text("استرجاع", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                                                OutlinedButton(
+                                                    onClick = { onPurge(exp.id) },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                ) { Text("حذف", color = AppThemes.DangerRed, style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                                            }
+                                        }
+                                    }
+                                }
+                                repeat(cols - rowItems.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+
+                    ExpenseDisplayMode.DETAILED_LIST -> {
+                        items(deletedExpenses, key = { it.id }) { exp ->
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("trash_card_${exp.id}")
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("${CategoryIconMapper.iconFor(exp.itemName)} ${exp.itemName} — ${MoneyUtils.formatAmount(exp.amountMinor, useArabicDigits)}", fontWeight = FontWeight.Bold)
+                                    Text("المستفيد: ${exp.beneficiary} • حُذف في: ${DateTimeUtils.formatOfficialArabicDate(exp.deletedAt ?: exp.updatedAt, useArabicDigits)}", style = MaterialTheme.typography.bodySmall)
+                                    if (exp.notes.isNotBlank()) {
+                                        Text("📝 ${exp.notes}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(onClick = { onRestore(exp.id) }, modifier = Modifier.weight(1f)) { Text("استرجاع") }
+                                        OutlinedButton(onClick = { onPurge(exp.id) }, modifier = Modifier.weight(1f)) { Text("حذف نهائي", color = AppThemes.DangerRed) }
+                                    }
+                                }
                             }
                         }
                     }

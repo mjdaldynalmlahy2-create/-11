@@ -19,6 +19,12 @@ private val Context.appPrefsStore by preferencesDataStore(name = "family_app_pre
 enum class SyncMode { AUTO, MANUAL, OFFLINE_FROZEN }
 enum class OrientationLock { AUTO, PORTRAIT, LANDSCAPE }
 
+enum class ExpenseDisplayMode(val arabicLabel: String) {
+    GRID("عرض شبكي"),
+    MEDIUM_GRID("قائمة شبكية متوسطة"),
+    DETAILED_LIST("لائحة تفصيلية")
+}
+
 enum class SoundProfile(val arabicLabel: String) {
     QUIET("هادئ"),
     FULL("كامل"),
@@ -141,7 +147,14 @@ data class AppUserSettings(
     val nightStartHour: Int = 22,
     val nightEndHour: Int = 6,
     val alertedBudgetStatesCsv: String = "",
-    val lastGoalCelebratedMonth: String = ""
+    val lastGoalCelebratedMonth: String = "",
+    val isOfflineLocalMode: Boolean = false,
+    val isSecretSingleUserMode: Boolean = false,
+    val savedFirebaseUid: String = "",
+    val savedUserEmail: String = "",
+    val savedUserDisplayName: String = "",
+    val expenseDisplayMode: ExpenseDisplayMode = ExpenseDisplayMode.DETAILED_LIST,
+    val demoYearSeeded: Boolean = false
 ) {
     val hiddenItemsSet: Set<String>
         get() = hiddenItemsCsv.split("|").filter { it.isNotBlank() }.toSet()
@@ -211,6 +224,13 @@ class AppPreferences(private val context: Context) {
         val NIGHT_END_HOUR = intPreferencesKey("night_end_hour")
         val ALERTED_BUDGET_STATES = stringPreferencesKey("alerted_budget_states")
         val LAST_GOAL_CELEBRATED_MONTH = stringPreferencesKey("last_goal_celebrated_month")
+        val IS_OFFLINE_LOCAL_MODE = booleanPreferencesKey("is_offline_local_mode")
+        val IS_SECRET_SINGLE_USER_MODE = booleanPreferencesKey("is_secret_single_user_mode")
+        val SAVED_FIREBASE_UID = stringPreferencesKey("saved_firebase_uid")
+        val SAVED_USER_EMAIL = stringPreferencesKey("saved_user_email")
+        val SAVED_USER_DISPLAY_NAME = stringPreferencesKey("saved_user_display_name")
+        val EXPENSE_DISPLAY_MODE = stringPreferencesKey("expense_display_mode")
+        val DEMO_YEAR_SEEDED = booleanPreferencesKey("demo_year_seeded")
     }
 
     val settingsFlow: Flow<AppUserSettings> = context.appPrefsStore.data.map { p ->
@@ -267,7 +287,16 @@ class AppPreferences(private val context: Context) {
             nightStartHour = (p[K.NIGHT_START_HOUR] ?: 22).coerceIn(0, 23),
             nightEndHour = (p[K.NIGHT_END_HOUR] ?: 6).coerceIn(0, 23),
             alertedBudgetStatesCsv = p[K.ALERTED_BUDGET_STATES] ?: "",
-            lastGoalCelebratedMonth = p[K.LAST_GOAL_CELEBRATED_MONTH] ?: ""
+            lastGoalCelebratedMonth = p[K.LAST_GOAL_CELEBRATED_MONTH] ?: "",
+            isOfflineLocalMode = p[K.IS_OFFLINE_LOCAL_MODE] ?: false,
+            isSecretSingleUserMode = p[K.IS_SECRET_SINGLE_USER_MODE] ?: false,
+            savedFirebaseUid = p[K.SAVED_FIREBASE_UID] ?: "",
+            savedUserEmail = p[K.SAVED_USER_EMAIL] ?: "",
+            savedUserDisplayName = p[K.SAVED_USER_DISPLAY_NAME] ?: "",
+            expenseDisplayMode = enumValues<ExpenseDisplayMode>().firstOrNull {
+                it.name == p[K.EXPENSE_DISPLAY_MODE]
+            } ?: ExpenseDisplayMode.DETAILED_LIST,
+            demoYearSeeded = p[K.DEMO_YEAR_SEEDED] ?: false
         )
     }
 
@@ -287,6 +316,8 @@ class AppPreferences(private val context: Context) {
     suspend fun setShowHijriDate(show: Boolean) = context.appPrefsStore.edit { it[K.HIJRI_DATE] = show }
     suspend fun setFullscreenMode(full: Boolean) = context.appPrefsStore.edit { it[K.FULLSCREEN] = full }
     suspend fun setOrientationLock(lock: OrientationLock) = context.appPrefsStore.edit { it[K.ORIENTATION] = lock.name }
+    suspend fun setExpenseDisplayMode(mode: ExpenseDisplayMode) = context.appPrefsStore.edit { it[K.EXPENSE_DISPLAY_MODE] = mode.name }
+    suspend fun setDemoYearSeeded(seeded: Boolean) = context.appPrefsStore.edit { it[K.DEMO_YEAR_SEEDED] = seeded }
     suspend fun setShowTicker(show: Boolean) = context.appPrefsStore.edit { it[K.SHOW_TICKER] = show }
     suspend fun setShowFloatingStamp(show: Boolean) = context.appPrefsStore.edit { it[K.SHOW_STAMP] = show }
     suspend fun setSyncMode(mode: SyncMode) = context.appPrefsStore.edit { it[K.SYNC_MODE] = mode.name }
@@ -381,6 +412,21 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setLocalSessionFlags(offlineLocal: Boolean, secretSingleUser: Boolean) {
+        context.appPrefsStore.edit {
+            it[K.IS_OFFLINE_LOCAL_MODE] = offlineLocal
+            it[K.IS_SECRET_SINGLE_USER_MODE] = secretSingleUser
+        }
+    }
+
+    suspend fun saveGoogleIdentity(uid: String, email: String, displayName: String) {
+        context.appPrefsStore.edit {
+            it[K.SAVED_FIREBASE_UID] = uid
+            it[K.SAVED_USER_EMAIL] = email
+            it[K.SAVED_USER_DISPLAY_NAME] = displayName
+        }
+    }
+
     suspend fun clearFamilySession() {
         context.appPrefsStore.edit {
             it[K.FAMILY_ID] = ""
@@ -388,6 +434,11 @@ class AppPreferences(private val context: Context) {
             it[K.ROLE] = "OWNER"
             it[K.OWNER_UID] = ""
             it[K.LAST_PULLED] = 0L
+            it[K.IS_OFFLINE_LOCAL_MODE] = false
+            it[K.IS_SECRET_SINGLE_USER_MODE] = false
+            it[K.SAVED_FIREBASE_UID] = ""
+            it[K.SAVED_USER_EMAIL] = ""
+            it[K.SAVED_USER_DISPLAY_NAME] = ""
         }
     }
 

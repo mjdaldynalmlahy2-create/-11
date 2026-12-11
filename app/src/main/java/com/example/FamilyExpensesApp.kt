@@ -21,7 +21,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-class FamilyExpensesApp : Application(), Configuration.Provider {
+open class FamilyExpensesApp : Application(), Configuration.Provider {
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

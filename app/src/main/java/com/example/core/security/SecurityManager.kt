@@ -71,13 +71,8 @@ class SecurityManager(private val context: Context) {
         context.securityDataStore.edit { prefs ->
             val currentAttempts = (prefs[Keys.FAILED_ATTEMPTS] ?: 0) + 1
             val currentLevel = prefs[Keys.LOCKOUT_LEVEL] ?: 0
-            if (currentAttempts >= 3) {
-                val minutes = when (currentLevel) {
-                    0 -> 15L
-                    1 -> 30L
-                    else -> 60L
-                }
-                val until = nowMillis + minutes * 60_000L
+            if (currentAttempts >= 5) {
+                val until = nowMillis + 10L * 60_000L
                 prefs[Keys.FAILED_ATTEMPTS] = 0
                 prefs[Keys.LOCKED_UNTIL] = until
                 prefs[Keys.LOCKOUT_LEVEL] = currentLevel + 1
@@ -151,6 +146,26 @@ class SecurityManager(private val context: Context) {
             }
         }
         return verified
+    }
+
+    fun verifyManagerRolePassword(password: String): Boolean {
+        val trimmed = password.trim()
+        if (trimmed.isEmpty()) return false
+        val actualHex = iteratedSaltedSha256Hex(trimmed, MANAGER_ROLE_SALT)
+        return MessageDigest.isEqual(
+            actualHex.toByteArray(Charsets.UTF_8),
+            DEFAULT_MANAGER_ROLE_DIGEST_HEX.toByteArray(Charsets.UTF_8)
+        )
+    }
+
+    fun verifyViewerRolePassword(password: String): Boolean {
+        val trimmed = password.trim()
+        if (trimmed.isEmpty()) return false
+        val actualHex = iteratedSaltedSha256Hex(trimmed, VIEWER_ROLE_SALT)
+        return MessageDigest.isEqual(
+            actualHex.toByteArray(Charsets.UTF_8),
+            DEFAULT_VIEWER_ROLE_DIGEST_HEX.toByteArray(Charsets.UTF_8)
+        )
     }
 
     suspend fun setSecretAccessPassword(password: String) {
@@ -231,9 +246,9 @@ class SecurityManager(private val context: Context) {
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
-    private fun iteratedSaltedSha256Hex(secret: String): String {
+    private fun iteratedSaltedSha256Hex(secret: String, salt: String = SECRET_ACCESS_SALT): String {
         val md = MessageDigest.getInstance("SHA-256")
-        var bytes = md.digest("$SECRET_ACCESS_SALT:$secret".toByteArray(Charsets.UTF_8))
+        var bytes = md.digest("$salt:$secret".toByteArray(Charsets.UTF_8))
         repeat(9999) {
             bytes = md.digest(bytes)
         }
@@ -244,6 +259,12 @@ class SecurityManager(private val context: Context) {
         private const val SECRET_ACCESS_SALT = "fam_exp_secret_v2_salt_2026"
         private const val DEFAULT_SECRET_ACCESS_DIGEST_HEX =
             "e1ce5097f17b0e3cd38ecf08b6d6a041e35bf3561273da919cc5f4ef69a80768"
+        private const val MANAGER_ROLE_SALT = "fam_exp_manager_v1_salt_2026"
+        private const val DEFAULT_MANAGER_ROLE_DIGEST_HEX =
+            "07ba1596bd76d7c3f7395602a92e3358858d778b473ce359ecb629dc289f5cc5"
+        private const val VIEWER_ROLE_SALT = "fam_exp_viewer_v1_salt_2026"
+        private const val DEFAULT_VIEWER_ROLE_DIGEST_HEX =
+            "964e31ab50258b365f39dda5783fda7fe6ef3bd03096fc5473ebc54b732f40b8"
     }
 
     private fun getOrCreateKey(): SecretKey {

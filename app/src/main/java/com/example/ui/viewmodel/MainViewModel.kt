@@ -27,6 +27,7 @@ import com.example.core.common.ArabicTextUtils
 import com.example.core.common.AttachmentManager
 import com.example.core.common.CustomQuickButton
 import com.example.core.common.DateTimeUtils
+import com.example.core.common.ExpenseDisplayMode
 import com.example.core.common.MoneyUtils
 import com.example.core.common.OrientationLock
 import com.example.core.common.SoundProfile
@@ -71,6 +72,7 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
@@ -112,6 +114,13 @@ enum class SortOption(val arabicLabel: String) {
     OLDEST("الأقدم"),
     HIGHEST("الأعلى مبلغاً"),
     LOWEST("الأقل مبلغاً")
+}
+
+enum class ExpenseAmountFilter(val arabicLabel: String) {
+    ALL("كل المبالغ"),
+    HAS_NOTES("بملاحظات"),
+    AT_LEAST_5K("٥٬٠٠٠+ ر.ي"),
+    AT_LEAST_20K("٢٠٬٠٠٠+ ر.ي")
 }
 
 enum class ChartKind(val arabicLabel: String) {
@@ -175,7 +184,12 @@ class MainViewModel(
     val soundManager: SoundManager? = null
 ) : ViewModel() {
 
-    private val auth: FirebaseAuth = Firebase.auth
+    private val authOrNull: FirebaseAuth?
+        get() = if (FirebaseApp.getApps(appContext).isNotEmpty()) {
+            runCatching { Firebase.auth }.getOrNull()
+        } else {
+            null
+        }
 
     private val _events = Channel<UiEvent>(Channel.BUFFERED)
     val events = _events.receiveAsFlow()
@@ -216,6 +230,12 @@ class MainViewModel(
     private val _selectedCategoryKeys = MutableStateFlow<Set<String>>(emptySet())
     val selectedCategoryKeys: StateFlow<Set<String>> = _selectedCategoryKeys.asStateFlow()
 
+    private val _selectedBeneficiary = MutableStateFlow<String?>(null)
+    val selectedBeneficiary: StateFlow<String?> = _selectedBeneficiary.asStateFlow()
+
+    private val _amountFilter = MutableStateFlow(ExpenseAmountFilter.ALL)
+    val amountFilter: StateFlow<ExpenseAmountFilter> = _amountFilter.asStateFlow()
+
     private val _showHiddenCategories = MutableStateFlow(false)
     val showHiddenCategories: StateFlow<Boolean> = _showHiddenCategories.asStateFlow()
 
@@ -252,7 +272,7 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppUserSettings())
 
     val lockoutState: StateFlow<LockoutState> = repo.securityManager.lockoutFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LockoutState())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, LockoutState())
 
     val biometricEnabled: StateFlow<Boolean> = repo.securityManager.biometricEnabledFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
@@ -307,8 +327,6 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val recurringTemplates: StateFlow<List<RecurringTemplateEntity>> = repo.recurringTemplates
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val ignoredCorrections = repo.ignoredCorrections
@@ -406,6 +424,16 @@ class MainViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val availableBeneficiaries: StateFlow<List<String>> = scopedExpenses
+        .flatMapLatest { list ->
+            flowOf(
+                list.map { it.beneficiary.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+            )
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     // Filtered + searched + sorted list for Expenses screen & Exports
     val filteredExpenses: StateFlow<List<ExpenseEntity>> = combine(
         scopedExpenses,
@@ -443,6 +471,16 @@ class MainViewModel(
                     exp.amountText.contains(trimmed)
             }
             periodOk && catOk && searchOk
+        }
+    }.combine(_selectedBeneficiary) { list, ben ->
+        val cleanBen = ben?.trim().orEmpty()
+        if (cleanBen.isEmpty()) list else list.filter { it.beneficiary.trim() == cleanBen }
+    }.combine(_amountFilter) { list, amtFilter ->
+        when (amtFilter) {
+            ExpenseAmountFilter.ALL -> list
+            ExpenseAmountFilter.HAS_NOTES -> list.filter { it.notes.isNotBlank() }
+            ExpenseAmountFilter.AT_LEAST_5K -> list.filter { it.amountMinor >= 5_000L * 100L }
+            ExpenseAmountFilter.AT_LEAST_20K -> list.filter { it.amountMinor >= 20_000L * 100L }
         }
     }.combine(_sortOption) { list, sort ->
         when (sort) {
@@ -520,52 +558,73 @@ class MainViewModel(
 
     private fun observeAuthAndStartup() {
         viewModelScope.launch {
-            val u = auth.currentUser
-            if (u != null) {
-                _authState.value = AuthSessionState(
+            try {
+                val u = authOrNull?.currentUser
+                val s = repo.prefs.settingsFlow.first()
+                val current = _authState.value
+                if (u != null) {
+                    _authState.value = current.copy(
+                        initialized = true,
+                        firebaseUid = u.uid,
+                        email = u.email,
+                        displayName = current.displayName ?: u.displayName,
+                        isOfflineLocalMode = s.isOfflineLocalMode,
+                        isSecretSingleUserMode = s.isSecretSingleUserMode
+                    )
+                } else {
+                    _authState.value = current.copy(
+                        initialized = true,
+                        isOfflineLocalMode = s.isOfflineLocalMode,
+                        isSecretSingleUserMode = s.isSecretSingleUserMode,
+                        displayName = current.displayName ?: s.visitorName.takeIf { it.isNotBlank() }
+                    )
+                }
+                // Splash waits 1.4s minimum
+                delay(1400L)
+                _splashDone.value = true
+
+                if ((u != null && (s.activeFamilyId.isNotBlank() || s.isOfflineLocalMode)) || s.isSecretSingleUserMode) {
+                    if (s.activeRole != "VIEWER") {
+                        runCatching { repo.seedFullYearDemoDataIfEligible() }
+                    }
+                    if (!s.securityPopupDisabled) {
+                        _showSecurityDialog.value = true
+                    }
+                    if (s.activeRole == "VIEWER") {
+                        repo.prefs.incrementViewerVisits()
+                        val updated = repo.prefs.settingsFlow.first()
+                        if (updated.viewerVisitCount >= 3 && !updated.viewerHasRated) {
+                            _showViewerRatingDialog.value = true
+                        }
+                    } else if (s.lastPulledAtMillis == 0L && s.activeFamilyId.isNotBlank()) {
+                        _showSyncReminderDialog.value = true
+                    }
+                }
+
+                // Monthly goal celebration: first open after a completed month where monthly budget was respected
+                if (s.monthlyBudgetMinor > 0L) {
+                    val cal = java.util.Calendar.getInstance().apply {
+                        add(java.util.Calendar.MONTH, -1)
+                    }
+                    val prevYm = DateTimeUtils.yearMonthKey(cal.timeInMillis)
+                    if (s.lastGoalCelebratedMonth != prevYm) {
+                        val active = repo.activeExpenses.first()
+                        val prevExpenses = active.filter { DateTimeUtils.yearMonthKey(it.spentAt) == prevYm }
+                        if (prevExpenses.isNotEmpty() && prevExpenses.sumOf { it.amountMinor } <= s.monthlyBudgetMinor) {
+                            repo.prefs.setLastGoalCelebratedMonth(prevYm)
+                            soundManager?.play(SoundEvent.GOAL_CELEBRATE)
+                            emitSnackbar("🎉 تهانينا! لم تتجاوز العائلة الميزانية في ${DateTimeUtils.formatYearMonthLabel(prevYm)}")
+                        }
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _authState.value = _authState.value.copy(
                     initialized = true,
-                    firebaseUid = u.uid,
-                    email = u.email,
-                    displayName = u.displayName
+                    errorMessage = _authState.value.errorMessage ?: e.localizedMessage
                 )
-            } else {
-                _authState.value = AuthSessionState(initialized = true)
-            }
-            // Splash waits 1.4s minimum
-            delay(1400L)
-            _splashDone.value = true
-
-            val s = repo.prefs.settingsFlow.first()
-            if (u != null && s.activeFamilyId.isNotBlank()) {
-                if (!s.securityPopupDisabled) {
-                    _showSecurityDialog.value = true
-                }
-                if (s.activeRole == "VIEWER") {
-                    repo.prefs.incrementViewerVisits()
-                    val updated = repo.prefs.settingsFlow.first()
-                    if (updated.viewerVisitCount >= 3 && !updated.viewerHasRated) {
-                        _showViewerRatingDialog.value = true
-                    }
-                } else if (s.lastPulledAtMillis == 0L) {
-                    _showSyncReminderDialog.value = true
-                }
-            }
-
-            // Monthly goal celebration: first open after a completed month where monthly budget was respected
-            if (s.monthlyBudgetMinor > 0L) {
-                val cal = java.util.Calendar.getInstance().apply {
-                    add(java.util.Calendar.MONTH, -1)
-                }
-                val prevYm = DateTimeUtils.yearMonthKey(cal.timeInMillis)
-                if (s.lastGoalCelebratedMonth != prevYm) {
-                    val active = repo.activeExpenses.first()
-                    val prevExpenses = active.filter { DateTimeUtils.yearMonthKey(it.spentAt) == prevYm }
-                    if (prevExpenses.isNotEmpty() && prevExpenses.sumOf { it.amountMinor } <= s.monthlyBudgetMinor) {
-                        repo.prefs.setLastGoalCelebratedMonth(prevYm)
-                        soundManager?.play(SoundEvent.GOAL_CELEBRATE)
-                        emitSnackbar("🎉 تهانينا! لم تتجاوز العائلة الميزانية في ${DateTimeUtils.formatYearMonthLabel(prevYm)}")
-                    }
-                }
+                _splashDone.value = true
             }
         }
     }
@@ -580,7 +639,7 @@ class MainViewModel(
                     initialized = true
                     return@collect
                 }
-                val currentUid = auth.currentUser?.uid
+                val currentUid = authOrNull?.currentUser?.uid
                 val myName = settings.value.visitorName
                 val hasNewIncomingNote = list.any { n ->
                     n.id !in knownNoteReplies &&
@@ -648,7 +707,7 @@ class MainViewModel(
     }
 
     suspend fun attemptAutoSignIn(activity: Activity) {
-        if (auth.currentUser != null) return
+        if (authOrNull?.currentUser != null) return
         val serverClientId = resolveGoogleServerClientId(activity) ?: return
         val cm = CredentialManager.create(activity)
         val googleIdOption = GetGoogleIdOption.Builder()
@@ -674,7 +733,7 @@ class MainViewModel(
 
     fun onGoogleSignInClicked(activity: Activity) {
         viewModelScope.launch {
-            val lock = lockoutState.value
+            val lock = repo.securityManager.lockoutFlow.first()
             if (lock.isLocked()) {
                 soundManager?.play(SoundEvent.LOGIN_FAIL)
                 _authState.value = _authState.value.copy(
@@ -716,7 +775,7 @@ class MainViewModel(
                 _authState.value = _authState.value.copy(
                     isSigningIn = false,
                     errorMessage = if (nextLock.isLocked())
-                        "🔒 تم قفل الدخول لمدة ${nextLock.remainingMinutes()} دقيقة بعد 3 محاولات"
+                        "🔒 تم قفل التطبيق لمدة ${nextLock.remainingMinutes()} دقيقة بعد 5 محاولات خاطئة"
                     else
                         "تعذر تسجيل الدخول عبر Google: ${e.localizedMessage ?: "حاول مرة أخرى"}"
                 )
@@ -725,72 +784,40 @@ class MainViewModel(
     }
 
     private suspend fun firebaseAuthWithIdToken(idToken: String, isInteractive: Boolean) {
+        val firebaseAuth = authOrNull
+            ?: throw IllegalStateException("ملف إعدادات Firebase غير متوفر حالياً")
         val cred = GoogleAuthProvider.getCredential(idToken, null)
-        val res = auth.signInWithCredential(cred).await()
+        val res = firebaseAuth.signInWithCredential(cred).await()
         val u = res.user
         if (isInteractive && u != null) {
             soundManager?.play(SoundEvent.LOGIN_SUCCESS)
         }
+        // Always hold at the Role & Permissions screen after Google sign-in until the user
+        // explicitly picks Manager or Viewer and enters the role password.
+        repo.prefs.clearFamilySession()
         _authState.value = AuthSessionState(
             initialized = true,
             firebaseUid = u?.uid,
             email = u?.email,
             displayName = u?.displayName,
             isSigningIn = false,
-            isOfflineLocalMode = false
+            isOfflineLocalMode = false,
+            isSecretSingleUserMode = false
         )
-        val profileRes = repo.remote.loadOrCreateUserProfile()
-        val profile = profileRes.getOrNull()
-        val s = repo.prefs.settingsFlow.first()
-        if (profile != null && profile.familyId.isNotBlank() && u != null) {
-            val fam = repo.remote.getFamily(profile.familyId).getOrNull()
-            val member = repo.remote.getMember(profile.familyId, u.uid).getOrNull()
-            if (member != null && member.status == "BLOCKED") {
-                repo.prefs.clearFamilySession()
-                _authState.value = _authState.value.copy(
-                    errorMessage = "🚫 تم حظر وصولك لهذه العائلة من قبل المدير"
-                )
-                return
-            }
-            if (fam != null) {
-                val resolvedRole = when {
-                    member != null && member.role.isNotBlank() -> member.role
-                    fam.ownerUid == u.uid -> "OWNER"
-                    profile.role == "EDITOR" || profile.role == "VIEWER" -> profile.role
-                    else -> "VIEWER"
-                }
-                repo.prefs.setActiveFamilySession(
-                    familyId = profile.familyId,
-                    familyName = fam.name.ifBlank { "العائلة" },
-                    role = resolvedRole,
-                    ownerUid = fam.ownerUid.ifBlank { u.uid }
-                )
-                val resolvedName = member?.displayName?.takeIf { it.isNotBlank() }
-                    ?: profile.displayName.takeIf { it.isNotBlank() }
-                    ?: u.displayName
-                if (!resolvedName.isNullOrBlank()) {
-                    repo.prefs.setVisitorName(resolvedName)
-                }
-                repo.syncEngine.runSyncNow(isManual = false)
-                if (!s.securityPopupDisabled) {
-                    _showSecurityDialog.value = true
-                }
-            } else {
-                // Family missing/deleted — return user to explicit Create / Join / Local selection
-                repo.prefs.clearFamilySession()
-            }
-        } else {
-            // New or unaffiliated user: clear any stale local session and let the user
-            // explicitly choose Create Family (OWNER), Join by Invite Code, or Work Locally.
-            if (s.activeFamilyId.isNotBlank()) {
-                repo.prefs.clearFamilySession()
-            }
-        }
+        repo.remote.loadOrCreateUserProfile()
     }
 
-    fun continueOfflineLocalMode(ownerName: String) {
+    fun continueOfflineLocalMode(ownerName: String, managerPassword: String) {
         viewModelScope.launch {
-            val u = auth.currentUser
+            val lock = repo.securityManager.lockoutFlow.first()
+            if (lock.isLocked()) {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                _authState.value = _authState.value.copy(
+                    errorMessage = "🔒 تم قفل التطبيق مؤقتاً لمدة ${lock.remainingMinutes()} دقيقة"
+                )
+                return@launch
+            }
+            val u = authOrNull?.currentUser
             val uid = u?.uid ?: _authState.value.firebaseUid
             if (uid.isNullOrBlank()) {
                 soundManager?.play(SoundEvent.LOGIN_FAIL)
@@ -799,29 +826,124 @@ class MainViewModel(
                 )
                 return@launch
             }
-            val name = ownerName.trim().ifBlank { u?.displayName ?: "المالك (محلي)" }
-            repo.prefs.setVisitorName(name)
+            val cleanName = ownerName.trim().take(60)
+            if (cleanName.isBlank()) {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                _authState.value = _authState.value.copy(
+                    errorMessage = "⚠️ يرجى إدخال الاسم المعروض في السجل"
+                )
+                return@launch
+            }
+            if (!repo.securityManager.verifyManagerRolePassword(managerPassword)) {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                val nextLock = repo.securityManager.recordFailedAttempt()
+                _authState.value = _authState.value.copy(
+                    errorMessage = if (nextLock.isLocked())
+                        "🔒 تم قفل التطبيق لمدة ${nextLock.remainingMinutes()} دقيقة بعد 5 محاولات خاطئة"
+                    else
+                        "❌ كلمة مرور المدير غير صحيحة"
+                )
+                return@launch
+            }
+            repo.securityManager.resetLockout()
+            soundManager?.play(SoundEvent.LOGIN_SUCCESS)
+            repo.prefs.setVisitorName(cleanName)
             repo.prefs.setActiveFamilySession("", "سجل محلي", "OWNER", uid)
+            repo.prefs.setLocalSessionFlags(offlineLocal = true, secretSingleUser = false)
             _authState.value = _authState.value.copy(
                 isOfflineLocalMode = true,
-                displayName = name,
+                displayName = cleanName,
                 errorMessage = null
             )
+            runCatching {
+                val added = repo.seedFullYearDemoDataIfEligible()
+                if (added > 0) emitSnackbar("✨ تم تجهيز بيانات تجريبية لسنة كاملة ($added مصروفاً)")
+            }
             if (!settings.value.securityPopupDisabled) {
                 _showSecurityDialog.value = true
             }
         }
     }
 
-    fun createNewFamily(familyName: String, displayName: String) {
+    fun createNewFamily(familyName: String, displayName: String, managerPassword: String) {
         viewModelScope.launch {
+            val lock = repo.securityManager.lockoutFlow.first()
+            if (lock.isLocked()) {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                _authState.value = _authState.value.copy(
+                    errorMessage = "🔒 تم قفل التطبيق مؤقتاً لمدة ${lock.remainingMinutes()} دقيقة"
+                )
+                return@launch
+            }
+            val u = authOrNull?.currentUser
+            val uid = u?.uid ?: _authState.value.firebaseUid
+            if (uid.isNullOrBlank()) {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                _authState.value = _authState.value.copy(
+                    errorMessage = "🔒 يجب تسجيل الدخول بحساب Google أولاً"
+                )
+                return@launch
+            }
+            val cleanName = displayName.trim().take(60)
+            if (cleanName.isBlank()) {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                _authState.value = _authState.value.copy(
+                    errorMessage = "⚠️ يرجى إدخال الاسم المعروض في السجل"
+                )
+                return@launch
+            }
+            if (!repo.securityManager.verifyManagerRolePassword(managerPassword)) {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                val nextLock = repo.securityManager.recordFailedAttempt()
+                _authState.value = _authState.value.copy(
+                    errorMessage = if (nextLock.isLocked())
+                        "🔒 تم قفل التطبيق لمدة ${nextLock.remainingMinutes()} دقيقة بعد 5 محاولات خاطئة"
+                    else
+                        "❌ كلمة مرور المدير غير صحيحة"
+                )
+                return@launch
+            }
+            repo.securityManager.resetLockout()
             _authState.value = _authState.value.copy(isSigningIn = true, errorMessage = null)
-            val res = repo.remote.createFamily(familyName, displayName)
+
+            val profile = repo.remote.loadOrCreateUserProfile().getOrNull()
+            val existingFam = profile?.familyId?.takeIf { it.isNotBlank() }?.let { fid ->
+                repo.remote.getFamily(fid).getOrNull()?.takeIf { it.ownerUid == uid }
+            }
+            if (existingFam != null) {
+                repo.prefs.setActiveFamilySession(existingFam.id, existingFam.name.ifBlank { familyName.ifBlank { "العائلة" } }, "OWNER", existingFam.ownerUid)
+                repo.prefs.setVisitorName(cleanName)
+                repo.prefs.setLocalSessionFlags(offlineLocal = false, secretSingleUser = false)
+                repo.recordVisitorActivityLocal(uid, cleanName, "OWNER")
+                _authState.value = _authState.value.copy(
+                    isSigningIn = false,
+                    isOfflineLocalMode = false,
+                    displayName = cleanName,
+                    errorMessage = null
+                )
+                soundManager?.play(SoundEvent.LOGIN_SUCCESS)
+                runCatching { repo.seedFullYearDemoDataIfEligible() }
+                repo.syncEngine.runSyncNow(isManual = true)
+                if (!settings.value.securityPopupDisabled) {
+                    _showSecurityDialog.value = true
+                }
+                emitSnackbar("✅ مرحباً بعودتك يا $cleanName")
+                return@launch
+            }
+
+            val res = repo.remote.createFamily(familyName, cleanName)
             res.onSuccess { fam ->
                 repo.prefs.setActiveFamilySession(fam.id, fam.name, "OWNER", fam.ownerUid)
-                repo.prefs.setVisitorName(displayName.ifBlank { fam.name })
-                _authState.value = _authState.value.copy(isSigningIn = false, isOfflineLocalMode = false, errorMessage = null)
+                repo.prefs.setVisitorName(cleanName)
+                repo.prefs.setLocalSessionFlags(offlineLocal = false, secretSingleUser = false)
+                _authState.value = _authState.value.copy(
+                    isSigningIn = false,
+                    isOfflineLocalMode = false,
+                    displayName = cleanName,
+                    errorMessage = null
+                )
                 soundManager?.play(SoundEvent.LOGIN_SUCCESS)
+                runCatching { repo.seedFullYearDemoDataIfEligible() }
                 if (!settings.value.securityPopupDisabled) {
                     _showSecurityDialog.value = true
                 }
@@ -836,52 +958,95 @@ class MainViewModel(
         }
     }
 
-    fun joinFamilyByCode(code: String, visitorName: String) {
+    fun enterAsViewer(visitorName: String, viewerPassword: String) {
         viewModelScope.launch {
-            val lock = lockoutState.value
+            val lock = repo.securityManager.lockoutFlow.first()
             if (lock.isLocked()) {
                 soundManager?.play(SoundEvent.LOGIN_FAIL)
                 _authState.value = _authState.value.copy(
-                    errorMessage = "🔒 تم القفل مؤقتاً لمدة ${lock.remainingMinutes()} دقيقة"
+                    errorMessage = "🔒 تم قفل التطبيق مؤقتاً لمدة ${lock.remainingMinutes()} دقيقة"
                 )
                 return@launch
             }
-            val cleanCode = code.trim().uppercase()
-            if (cleanCode.length < 4) {
+            val u = authOrNull?.currentUser
+            val uid = u?.uid ?: _authState.value.firebaseUid
+            if (uid.isNullOrBlank()) {
                 soundManager?.play(SoundEvent.LOGIN_FAIL)
-                _authState.value = _authState.value.copy(errorMessage = "⚠️ أدخل رمز دعوة صحيح")
+                _authState.value = _authState.value.copy(
+                    errorMessage = "🔒 يجب تسجيل الدخول بحساب Google أولاً"
+                )
                 return@launch
             }
-            _authState.value = _authState.value.copy(isSigningIn = true, errorMessage = null)
-            val res = repo.remote.joinByInviteCode(cleanCode, visitorName)
-            res.onSuccess { member ->
-                repo.securityManager.resetLockout()
-                val fam = repo.remote.getFamily(member.familyId).getOrNull()
-                repo.prefs.setActiveFamilySession(
-                    familyId = member.familyId,
-                    familyName = fam?.name ?: "العائلة",
-                    role = member.role,
-                    ownerUid = member.ownerUid
+            if (!repo.securityManager.verifyViewerRolePassword(viewerPassword)) {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                val nextLock = repo.securityManager.recordFailedAttempt()
+                _authState.value = _authState.value.copy(
+                    errorMessage = if (nextLock.isLocked())
+                        "🔒 تم قفل التطبيق لمدة ${nextLock.remainingMinutes()} دقيقة بعد 5 محاولات خاطئة"
+                    else
+                        "❌ كلمة مرور المشاهد غير صحيحة"
                 )
-                repo.prefs.setVisitorName(member.displayName)
-                repo.recordVisitorActivityLocal(member.uid, member.displayName, member.role)
-                _authState.value = _authState.value.copy(isSigningIn = false, isOfflineLocalMode = false, errorMessage = null)
+                return@launch
+            }
+            repo.securityManager.resetLockout()
+            _authState.value = _authState.value.copy(isSigningIn = true, errorMessage = null)
+
+            val cleanVisitor = visitorName.trim()
+                .ifBlank { u?.displayName?.takeIf { it.isNotBlank() } ?: "مشاهد" }
+                .take(60)
+            val profile = repo.remote.loadOrCreateUserProfile().getOrNull()
+            val fam = profile?.familyId?.takeIf { it.isNotBlank() }?.let { fid ->
+                repo.remote.getFamily(fid).getOrNull()
+            }
+            val member = fam?.let { repo.remote.getMember(it.id, uid).getOrNull() }
+            if (member != null && member.status == "BLOCKED") {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                repo.prefs.clearFamilySession()
+                _authState.value = _authState.value.copy(
+                    isSigningIn = false,
+                    errorMessage = "🚫 تم حظر وصولك لهذه العائلة من قبل المدير"
+                )
+                return@launch
+            }
+
+            if (fam != null) {
+                repo.prefs.setActiveFamilySession(
+                    familyId = fam.id,
+                    familyName = fam.name.ifBlank { "العائلة" },
+                    role = "VIEWER",
+                    ownerUid = fam.ownerUid.ifBlank { uid }
+                )
+                repo.prefs.setVisitorName(cleanVisitor)
+                repo.prefs.setLocalSessionFlags(offlineLocal = false, secretSingleUser = false)
+                repo.recordVisitorActivityLocal(uid, cleanVisitor, "VIEWER")
+                _authState.value = _authState.value.copy(
+                    isSigningIn = false,
+                    isOfflineLocalMode = false,
+                    displayName = cleanVisitor,
+                    errorMessage = null
+                )
+                soundManager?.play(SoundEvent.LOGIN_SUCCESS)
+                repo.syncEngine.runSyncNow(isManual = true)
+                if (!settings.value.securityPopupDisabled) {
+                    _showSecurityDialog.value = true
+                }
+                emitSnackbar("👁️ تم الدخول بصفة مشاهد / زائر")
+            } else {
+                repo.prefs.setVisitorName(cleanVisitor)
+                repo.prefs.setActiveFamilySession("", "واجهة المشاهد", "VIEWER", uid)
+                repo.prefs.setLocalSessionFlags(offlineLocal = true, secretSingleUser = false)
+                repo.recordVisitorActivityLocal(uid, cleanVisitor, "VIEWER")
+                _authState.value = _authState.value.copy(
+                    isSigningIn = false,
+                    isOfflineLocalMode = true,
+                    displayName = cleanVisitor,
+                    errorMessage = null
+                )
                 soundManager?.play(SoundEvent.LOGIN_SUCCESS)
                 if (!settings.value.securityPopupDisabled) {
                     _showSecurityDialog.value = true
                 }
-                repo.syncEngine.runSyncNow(isManual = true)
-                emitSnackbar("🎉 تم الانضمام إلى ${fam?.name ?: "العائلة"} بصفة ${if (member.role == "EDITOR") "محرر" else "مشاهد"}")
-            }.onFailure { err ->
-                soundManager?.play(SoundEvent.LOGIN_FAIL)
-                val nextLock = repo.securityManager.recordFailedAttempt()
-                _authState.value = _authState.value.copy(
-                    isSigningIn = false,
-                    errorMessage = if (nextLock.isLocked())
-                        "🔒 رمز خطأ 3 مرات — القفل لمدة ${nextLock.remainingMinutes()} دقيقة"
-                    else
-                        "❌ ${err.localizedMessage ?: "رمز غير صحيح أو منتهي"}"
-                )
+                emitSnackbar("👁️ تم الدخول بصفة مشاهد / زائر")
             }
         }
     }
@@ -899,11 +1064,11 @@ class MainViewModel(
 
     fun unlockSecretSingleUserMode(visitorName: String, password: String) {
         viewModelScope.launch {
-            val lock = lockoutState.value
+            val lock = repo.securityManager.lockoutFlow.first()
             if (lock.isLocked()) {
                 soundManager?.play(SoundEvent.LOGIN_FAIL)
                 _authState.value = _authState.value.copy(
-                    errorMessage = "🔒 تم قفل الدخول مؤقتاً لمدة ${lock.remainingMinutes()} دقيقة"
+                    errorMessage = "🔒 تم قفل التطبيق مؤقتاً لمدة ${lock.remainingMinutes()} دقيقة"
                 )
                 return@launch
             }
@@ -920,7 +1085,7 @@ class MainViewModel(
                 val nextLock = repo.securityManager.recordFailedAttempt()
                 _authState.value = _authState.value.copy(
                     errorMessage = if (nextLock.isLocked())
-                        "🔒 كلمة مرور خاطئة 3 مرات — القفل لمدة ${nextLock.remainingMinutes()} دقيقة"
+                        "🔒 تم قفل التطبيق لمدة ${nextLock.remainingMinutes()} دقيقة بعد 5 محاولات خاطئة"
                     else
                         "❌ كلمة المرور غير صحيحة"
                 )
@@ -937,6 +1102,10 @@ class MainViewModel(
                 displayName = cleanName,
                 errorMessage = null
             )
+            runCatching {
+                val added = repo.seedFullYearDemoDataIfEligible()
+                if (added > 0) emitSnackbar("✨ تم تجهيز بيانات تجريبية لسنة كاملة ($added مصروفاً)")
+            }
             if (!settings.value.securityPopupDisabled) {
                 _showSecurityDialog.value = true
             }
@@ -963,7 +1132,7 @@ class MainViewModel(
         viewModelScope.launch {
             withContext(NonCancellable) {
                 runCatching { CredentialManager.create(activity).clearCredentialState(ClearCredentialStateRequest()) }
-                auth.signOut()
+                authOrNull?.signOut()
                 repo.prefs.clearFamilySession()
             }
             _authState.value = AuthSessionState(initialized = true)
@@ -1003,7 +1172,7 @@ class MainViewModel(
 
     fun unlockWithPin(pin: String) {
         viewModelScope.launch {
-            val lock = lockoutState.value
+            val lock = repo.securityManager.lockoutFlow.first()
             if (lock.isLocked()) {
                 soundManager?.play(SoundEvent.LOGIN_FAIL)
                 emitSnackbar("🔒 مقفل لمدة ${lock.remainingMinutes()} دقيقة")
@@ -1141,6 +1310,32 @@ class MainViewModel(
         }
     }
 
+    fun loadFullYearDemoData() {
+        viewModelScope.launch {
+            val count = runCatching { repo.loadFullYearDemoData() }.getOrElse { err ->
+                emitSnackbar("⚠️ تعذر تحميل البيانات التجريبية: ${err.localizedMessage ?: "حاول مرة أخرى"}")
+                return@launch
+            }
+            soundManager?.play(SoundEvent.EXPENSE_ADDED)
+            emitSnackbar("✅ تم تحميل بيانات تجريبية لسنة كاملة ($count مصروفاً عبر 12 شهراً)")
+        }
+    }
+
+    fun clearDemoDataOnly() {
+        viewModelScope.launch {
+            val count = runCatching { repo.clearDemoDataOnly() }.getOrElse { err ->
+                emitSnackbar("⚠️ تعذر حذف البيانات التجريبية: ${err.localizedMessage ?: "حاول مرة أخرى"}")
+                return@launch
+            }
+            if (count > 0) {
+                soundManager?.play(SoundEvent.EXPENSE_DELETED)
+                emitSnackbar("🧹 تم حذف البيانات التجريبية فقط ($count سجل) مع بقاء مصاريفك الحقيقية")
+            } else {
+                emitSnackbar("لا توجد بيانات تجريبية محفوظة حالياً")
+            }
+        }
+    }
+
     fun cropAttachment(att: AttachmentEntity, l: Float, t: Float, r: Float, b: Float) {
         viewModelScope.launch {
             val updated = withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1169,6 +1364,18 @@ class MainViewModel(
     fun setSearchQuery(q: String) { _searchQuery.value = q }
     fun setPeriodFilter(p: PeriodFilter) { _periodFilter.value = p }
     fun setSortOption(s: SortOption) { _sortOption.value = s }
+    fun setBeneficiaryFilter(beneficiary: String?) { _selectedBeneficiary.value = beneficiary }
+    fun setAmountFilter(filter: ExpenseAmountFilter) { _amountFilter.value = filter }
+    fun resetAllExpenseFilters() {
+        _searchQuery.value = ""
+        _periodFilter.value = PeriodFilter.ALL
+        _selectedCategoryKeys.value = emptySet()
+        _selectedBeneficiary.value = null
+        _amountFilter.value = ExpenseAmountFilter.ALL
+    }
+    fun setExpenseDisplayMode(mode: ExpenseDisplayMode) {
+        viewModelScope.launch { repo.prefs.setExpenseDisplayMode(mode) }
+    }
     fun setChartKind(k: ChartKind) { _selectedChartKind.value = k }
     fun toggleShowHidden() { _showHiddenCategories.value = !_showHiddenCategories.value }
 

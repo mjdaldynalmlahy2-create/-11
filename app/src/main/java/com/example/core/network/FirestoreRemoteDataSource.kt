@@ -6,12 +6,14 @@ import java.security.SecureRandom
 import com.example.R
 import com.example.core.common.UuidGenerator
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -22,17 +24,35 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 
-class FirestoreRemoteDataSource(
-    val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+class FirestoreRemoteDataSource private constructor(
+    private val appContext: Context?,
+    private val overrideDb: FirebaseFirestore?,
+    private val overrideAuth: FirebaseAuth?
 ) {
-    constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
-    )
+    constructor(context: Context) : this(context.applicationContext, null, null)
 
-    fun currentUserId(): String? = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+    constructor(db: FirebaseFirestore, auth: FirebaseAuth) : this(null, db, auth)
+
+    val isAvailable: Boolean
+        get() = overrideDb != null || (appContext != null && FirebaseApp.getApps(appContext).isNotEmpty())
+
+    val db: FirebaseFirestore
+        get() = overrideDb ?: run {
+            val ctx = appContext ?: throw IllegalStateException("تهيئة السحابة غير متوفرة")
+            if (FirebaseApp.getApps(ctx).isEmpty()) {
+                throw IllegalStateException("خدمة السحابة غير مهيأة حالياً")
+            }
+            FirebaseFirestore.getInstance(ctx.getString(R.string.firestore_database_id))
+        }
+
+    private val authOrNull: FirebaseAuth?
+        get() = overrideAuth ?: if (appContext != null && FirebaseApp.getApps(appContext).isNotEmpty()) {
+            runCatching { Firebase.auth }.getOrNull()
+        } else {
+            null
+        }
+
+    fun currentUserId(): String? = authOrNull?.currentUser?.uid?.takeIf { it.isNotBlank() }
 
     private fun requireUserId(): String =
         currentUserId() ?: throw IllegalStateException("يجب تسجيل الدخول بحساب Google أولاً")
@@ -44,11 +64,11 @@ class FirestoreRemoteDataSource(
             val snap = db.collection("users").document(uid).get().await()
             if (snap.exists()) {
                 val doc = snap.toObject(UserProfileDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?: UserProfileDoc(id = uid, userId = uid, displayName = auth.currentUser?.displayName ?: "مستخدم")
+                    ?: UserProfileDoc(id = uid, userId = uid, displayName = authOrNull?.currentUser?.displayName ?: "مستخدم")
                 Result.success(doc)
             } else {
-                val displayName = (auth.currentUser?.displayName ?: auth.currentUser?.email?.substringBefore("@") ?: "مستخدم").take(80)
-                val email = (auth.currentUser?.email ?: "").take(120)
+                val displayName = (authOrNull?.currentUser?.displayName ?: authOrNull?.currentUser?.email?.substringBefore("@") ?: "مستخدم").take(80)
+                val email = (authOrNull?.currentUser?.email ?: "").take(120)
                 val payload = mapOf(
                     "userId" to uid,
                     "displayName" to displayName,
@@ -101,7 +121,7 @@ class FirestoreRemoteDataSource(
                     "readableByUids" to listOf(uid),
                     "uid" to uid,
                     "displayName" to cleanName,
-                    "email" to (auth.currentUser?.email ?: "").take(120),
+                    "email" to (authOrNull?.currentUser?.email ?: "").take(120),
                     "role" to "OWNER",
                     "status" to "ACTIVE",
                     "joinedAtMillis" to now,
@@ -146,7 +166,7 @@ class FirestoreRemoteDataSource(
                     mapOf(
                         "userId" to uid,
                         "displayName" to cleanName,
-                        "email" to (auth.currentUser?.email ?: "").take(120),
+                        "email" to (authOrNull?.currentUser?.email ?: "").take(120),
                         "familyId" to fid,
                         "role" to "OWNER",
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -241,7 +261,7 @@ class FirestoreRemoteDataSource(
                     "readableByUids" to listOf(invite.ownerUid, uid).distinct(),
                     "uid" to uid,
                     "displayName" to cleanVisitor,
-                    "email" to (auth.currentUser?.email ?: "").take(120),
+                    "email" to (authOrNull?.currentUser?.email ?: "").take(120),
                     "role" to invite.role,
                     "status" to "ACTIVE",
                     "inviteCode" to code,
@@ -281,7 +301,7 @@ class FirestoreRemoteDataSource(
                     mapOf(
                         "userId" to uid,
                         "displayName" to cleanVisitor,
-                        "email" to (auth.currentUser?.email ?: "").take(120),
+                        "email" to (authOrNull?.currentUser?.email ?: "").take(120),
                         "familyId" to fid,
                         "role" to invite.role,
                         "createdAt" to FieldValue.serverTimestamp(),
@@ -316,10 +336,21 @@ class FirestoreRemoteDataSource(
         }
     }
 
-    suspend fun getFamily(familyId: String): Result<FamilyDoc?> {
+    suspend fun getFamily(familyId: String, forceServer: Boolean = false): Result<FamilyDoc?> {
         if (currentUserId() == null || familyId.isBlank()) return Result.success(null)
         return try {
-            val snap = withTimeout(15_000L) { db.collection("families").document(familyId).get().await() }
+            val docRef = db.collection("families").document(familyId)
+            val snap = withTimeout(15_000L) {
+                if (forceServer) {
+                    try {
+                        docRef.get(Source.SERVER).await()
+                    } catch (_: Exception) {
+                        docRef.get().await()
+                    }
+                } else {
+                    docRef.get().await()
+                }
+            }
             Result.success(snap.toObject(FamilyDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE))
         } catch (e: CancellationException) {
             throw e
@@ -369,18 +400,19 @@ class FirestoreRemoteDataSource(
         }
     }
 
-    fun observeExpenses(familyId: String): Flow<List<ExpenseDoc>> = flow {
+    fun observeExpenses(familyId: String, isOwner: Boolean = true): Flow<List<ExpenseDoc>> = flow {
         val uid = requireUserId()
         val path = "families/$familyId/expenses"
+        val base = db.collection("families").document(familyId).collection("expenses")
+        val query = if (isOwner) base else base.whereEqualTo("hidden", false)
         emitAll(
-            db.collection("families").document(familyId).collection("expenses")
-                .whereArrayContains("readableByUids", uid)
+            query
                 .snapshots()
                 .map { it.toObjects(ExpenseDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .catch { error ->
                     val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
                     if (fe == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
+                    if (authOrNull?.currentUser?.uid == uid) {
                         FirestoreErrorHandler.handleFirestoreError(fe ?: error, OperationType.LIST, path)
                     }
                     throw error
@@ -393,13 +425,12 @@ class FirestoreRemoteDataSource(
         val path = "families/$familyId/notes"
         emitAll(
             db.collection("families").document(familyId).collection("notes")
-                .whereArrayContains("readableByUids", uid)
                 .snapshots()
                 .map { it.toObjects(NoteDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .catch { error ->
                     val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
                     if (fe == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
+                    if (authOrNull?.currentUser?.uid == uid) {
                         FirestoreErrorHandler.handleFirestoreError(fe ?: error, OperationType.LIST, path)
                     }
                     throw error
@@ -409,17 +440,34 @@ class FirestoreRemoteDataSource(
 
     fun observeSettings(familyId: String): Flow<FamilySettingsDoc?> = flow {
         val uid = requireUserId()
-        val path = "families/$familyId/settings"
+        val path = "families/$familyId/settings/main"
         emitAll(
-            db.collection("families").document(familyId).collection("settings")
-                .whereArrayContains("readableByUids", uid)
+            db.collection("families").document(familyId).collection("settings").document("main")
                 .snapshots()
-                .map { snap -> snap.toObjects(FamilySettingsDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).firstOrNull() }
+                .map { snap -> snap.toObject(FamilySettingsDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .catch { error ->
                     val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
                     if (fe == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
-                        FirestoreErrorHandler.handleFirestoreError(fe ?: error, OperationType.LIST, path)
+                    if (authOrNull?.currentUser?.uid == uid) {
+                        FirestoreErrorHandler.handleFirestoreError(fe ?: error, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeMember(familyId: String, uid: String): Flow<MemberDoc?> = flow {
+        val currentUid = requireUserId()
+        val path = "families/$familyId/members/$uid"
+        emitAll(
+            db.collection("families").document(familyId).collection("members").document(uid)
+                .snapshots()
+                .map { snap -> snap.toObject(MemberDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                    if (fe == null && error is CancellationException) throw error
+                    if (authOrNull?.currentUser?.uid == currentUid) {
+                        FirestoreErrorHandler.handleFirestoreError(fe ?: error, OperationType.GET, path)
                     }
                     throw error
                 }
@@ -437,7 +485,7 @@ class FirestoreRemoteDataSource(
                 .catch { error ->
                     val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
                     if (fe == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
+                    if (authOrNull?.currentUser?.uid == uid) {
                         FirestoreErrorHandler.handleFirestoreError(fe ?: error, OperationType.LIST, path)
                     }
                     throw error
@@ -455,7 +503,7 @@ class FirestoreRemoteDataSource(
                 .catch { error ->
                     val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
                     if (fe == null && error is CancellationException) throw error
-                    if (auth.currentUser?.uid == uid) {
+                    if (authOrNull?.currentUser?.uid == uid) {
                         FirestoreErrorHandler.handleFirestoreError(fe ?: error, OperationType.LIST, "family_invites")
                     }
                     throw error
