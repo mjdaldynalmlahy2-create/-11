@@ -874,6 +874,15 @@ class MainViewModel(
                 return@launch
             }
             val name = ownerName.trim().ifBlank { u?.displayName ?: "المالك (محلي)" }
+            val workspaceChange = runCatching {
+                repo.ensureLocalWorkspaceScope("firebase:${uid}:offline")
+            }
+            if (workspaceChange.isFailure) {
+                _authState.value = _authState.value.copy(
+                    errorMessage = "تعذر تجهيز مساحة العمل المحلية بأمان. ${workspaceChange.exceptionOrNull()?.localizedMessage.orEmpty()}"
+                )
+                return@launch
+            }
             repo.prefs.setVisitorName(name)
             repo.prefs.setActiveFamilySession("", "سجل محلي", "OWNER", uid)
             _authState.value = _authState.value.copy(
@@ -892,6 +901,24 @@ class MainViewModel(
             _authState.value = _authState.value.copy(isSigningIn = true, errorMessage = null)
             val res = repo.remote.createFamily(familyName, displayName)
             res.onSuccess { fam ->
+                val uid = auth.currentUser?.uid
+                if (uid.isNullOrBlank()) {
+                    _authState.value = _authState.value.copy(
+                        isSigningIn = false,
+                        errorMessage = "تعذر التحقق من الحساب الحالي."
+                    )
+                    return@onSuccess
+                }
+                val workspaceChange = runCatching {
+                    repo.ensureLocalWorkspaceScope("firebase:${uid}:family:${fam.id}")
+                }
+                if (workspaceChange.isFailure) {
+                    _authState.value = _authState.value.copy(
+                        isSigningIn = false,
+                        errorMessage = "لم يتم تبديل مساحة العمل لأن أرشفة البيانات السابقة لم تكتمل: ${workspaceChange.exceptionOrNull()?.localizedMessage.orEmpty()}"
+                    )
+                    return@onSuccess
+                }
                 repo.prefs.setActiveFamilySession(fam.id, fam.name, "OWNER", fam.ownerUid)
                 repo.prefs.setVisitorName(displayName.ifBlank { fam.name })
                 _authState.value = _authState.value.copy(isSigningIn = false, isOfflineLocalMode = false, errorMessage = null)
@@ -929,6 +956,16 @@ class MainViewModel(
             _authState.value = _authState.value.copy(isSigningIn = true, errorMessage = null)
             val res = repo.remote.joinByInviteCode(cleanCode, visitorName)
             res.onSuccess { member ->
+                val workspaceChange = runCatching {
+                    repo.ensureLocalWorkspaceScope("firebase:${member.uid}:family:${member.familyId}")
+                }
+                if (workspaceChange.isFailure) {
+                    _authState.value = _authState.value.copy(
+                        isSigningIn = false,
+                        errorMessage = "تم التحقق من الدعوة، لكن تعذر تبديل مساحة البيانات بأمان. ${workspaceChange.exceptionOrNull()?.localizedMessage.orEmpty()}"
+                    )
+                    return@onSuccess
+                }
                 repo.securityManager.resetLockout()
                 val fam = repo.remote.getFamily(member.familyId).getOrNull()
                 repo.prefs.setActiveFamilySession(
@@ -962,6 +999,20 @@ class MainViewModel(
 
     fun switchFamilyWorkspace() {
         viewModelScope.launch {
+            val uid = auth.currentUser?.uid
+            if (uid.isNullOrBlank()) {
+                _authState.value = _authState.value.copy(errorMessage = "يجب تسجيل الدخول قبل تبديل مساحة العمل.")
+                return@launch
+            }
+            val switched = runCatching {
+                repo.ensureLocalWorkspaceScope("firebase:${uid}:workspace-selection")
+            }
+            if (switched.isFailure) {
+                _authState.value = _authState.value.copy(
+                    errorMessage = "تعذر أرشفة بيانات مساحة العمل الحالية؛ لم يتم التبديل. ${switched.exceptionOrNull()?.localizedMessage.orEmpty()}"
+                )
+                return@launch
+            }
             repo.prefs.clearFamilySession()
             _authState.value = _authState.value.copy(
                 isOfflineLocalMode = false,
@@ -1008,6 +1059,15 @@ class MainViewModel(
                 return@launch
             }
             repo.securityManager.resetLockout()
+            val workspaceChange = runCatching {
+                repo.ensureLocalWorkspaceScope("device:secret-local")
+            }
+            if (workspaceChange.isFailure) {
+                _authState.value = _authState.value.copy(
+                    errorMessage = "تعذر تجهيز مساحة الدخول الخاص بأمان. ${workspaceChange.exceptionOrNull()?.localizedMessage.orEmpty()}"
+                )
+                return@launch
+            }
             soundManager?.play(SoundEvent.LOGIN_SUCCESS)
             repo.prefs.setVisitorName(cleanName)
             repo.prefs.setActiveFamilySession("", "سجل محلي (دخول خاص)", "OWNER", "local_secret_owner")
