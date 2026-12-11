@@ -15,6 +15,7 @@ import com.example.core.common.UuidGenerator
 import com.example.core.database.ActivityLogEntity
 import com.example.core.database.AppDatabase
 import com.example.core.database.AttachmentEntity
+import com.example.core.database.AttachmentUploadState
 import com.example.core.database.AuditAction
 import com.example.core.database.AuditLogEntity
 import com.example.core.database.BudgetChangeSource
@@ -376,6 +377,27 @@ class FamilyExpensesRepository(
                 }
             }
             File(archiveDir, "pending_sync_operations.json").writeText(pendingOperations.toString(2))
+            val attachmentMetadata = JSONArray().apply {
+                attachmentDao.observeAll().first().forEach { attachment ->
+                    put(
+                        JSONObject().apply {
+                            put("id", attachment.id)
+                            put("expenseId", attachment.expenseId)
+                            put("ownerType", attachment.ownerType)
+                            put("ownerId", attachment.ownerId)
+                            put("localPath", attachment.localPath)
+                            put("thumbPath", attachment.thumbPath)
+                            put("remotePath", attachment.remotePath)
+                            put("sizeBytes", attachment.sizeBytes)
+                            put("width", attachment.width)
+                            put("height", attachment.height)
+                            put("uploadState", attachment.uploadState.name)
+                            put("createdAt", attachment.createdAt)
+                        }
+                    )
+                }
+            }
+            File(archiveDir, "attachments.json").writeText(attachmentMetadata.toString(2))
             val attachmentsDir = File(context.filesDir, "attachments")
             if (attachmentsDir.exists()) {
                 attachmentsDir.copyRecursively(
@@ -392,10 +414,110 @@ class FamilyExpensesRepository(
                 }
             }
             prefs.resetWorkspacePreferences()
+            prefs.clearFamilySession()
         }
 
+        restoreArchivedWorkspace(scopeId)
         prefs.setLocalDataScope(scopeId)
         true
+    }
+
+    /**
+     * Restore only an archive whose digest matches the exact account/workspace
+     * being activated. Financial rows are restored only when the old workspace
+     * still had queued operations; otherwise Firebase remains the source of
+     * truth and will download the current cloud state. Attachment files are
+     * restored in either case because this build stores them locally.
+     */
+    private suspend fun restoreArchivedWorkspace(scopeId: String) {
+        val archiveRoot = File(context.filesDir, "workspace_archives")
+        if (!archiveRoot.isDirectory) return
+        val scopeDigest = MessageDigest.getInstance("SHA-256")
+            .digest(scopeId.toByteArray(Charsets.UTF_8))
+            .take(10)
+            .joinToString("") { "%02x".format(it) }
+        val archiveDir = archiveRoot.listFiles()
+            ?.filter { it.isDirectory && it.name.startsWith("${scopeDigest}_") }
+            ?.maxByOrNull { it.name.substringAfterLast("_").toLongOrNull() ?: 0L }
+            ?: return
+
+        val pendingFile = File(archiveDir, "pending_sync_operations.json")
+        val pendingArray = if (pendingFile.isFile) {
+            runCatching { JSONArray(pendingFile.readText()) }.getOrNull()
+        } else null
+        if (pendingArray != null && pendingArray.length() > 0) {
+            val backupFile = File(archiveDir, "backup.json")
+            if (backupFile.isFile) {
+                restoreFromJsonOrLegacy(backupFile.readText(), password = null)
+            }
+            for (index in 0 until pendingArray.length()) {
+                val item = pendingArray.optJSONObject(index) ?: continue
+                val operation = runCatching {
+                    SyncOpType.valueOf(item.optString("operation"))
+                }.getOrNull() ?: continue
+                syncDao.enqueueOp(
+                    SyncOpEntity(
+                        id = item.optString("id"),
+                        entityType = item.optString("entityType"),
+                        entityId = item.optString("entityId"),
+                        op = operation,
+                        payloadJson = item.optString("payloadJson", "{}"),
+                        createdAt = item.optLong("createdAt", System.currentTimeMillis()),
+                        attempts = item.optInt("attempts", 0),
+                        nextRetryAt = item.optLong("nextRetryAt", 0L),
+                        lastError = item.optString("lastError").takeIf { it.isNotBlank() }
+                    )
+                )
+            }
+        }
+
+        val archivedAttachments = File(archiveDir, "attachments")
+        val liveAttachments = File(context.filesDir, "attachments")
+        if (archivedAttachments.isDirectory) {
+            check(liveAttachments.exists() || liveAttachments.mkdirs()) {
+                "تعذر تجهيز مجلد المرفقات لمساحة العمل"
+            }
+            archivedAttachments.copyRecursively(
+                target = liveAttachments,
+                overwrite = true,
+                onError = { _, exception -> throw exception }
+            )
+        }
+
+        val metadataFile = File(archiveDir, "attachments.json")
+        if (metadataFile.isFile) {
+            val array = runCatching { JSONArray(metadataFile.readText()) }.getOrNull()
+            if (array != null) {
+                val attachments = buildList {
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        val id = item.optString("id").takeIf { it.isNotBlank() } ?: continue
+                        val expenseId = item.optString("expenseId").takeIf { it.isNotBlank() } ?: continue
+                        val localPath = item.optString("localPath").takeIf { it.isNotBlank() } ?: continue
+                        val uploadState = runCatching {
+                            AttachmentUploadState.valueOf(item.optString("uploadState"))
+                        }.getOrDefault(AttachmentUploadState.PENDING)
+                        add(
+                            AttachmentEntity(
+                                id = id,
+                                expenseId = expenseId,
+                                ownerType = item.optString("ownerType", "EXPENSE"),
+                                ownerId = item.optString("ownerId", expenseId),
+                                localPath = localPath,
+                                thumbPath = item.optString("thumbPath"),
+                                remotePath = item.optString("remotePath").takeIf { it.isNotBlank() },
+                                sizeBytes = item.optLong("sizeBytes"),
+                                width = item.optInt("width"),
+                                height = item.optInt("height"),
+                                uploadState = uploadState,
+                                createdAt = item.optLong("createdAt")
+                            )
+                        )
+                    }
+                }
+                if (attachments.isNotEmpty()) attachmentDao.upsertAll(attachments)
+            }
+        }
     }
 
     suspend fun deleteAllDataSafely() = withContext(Dispatchers.IO) {
