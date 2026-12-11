@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], application = TestFirebaseApplication::class)
 class ExampleRobolectricTest {
 
   @get:Rule
