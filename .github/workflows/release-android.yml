@@ -166,3 +166,5 @@ jobs:
               --title "مصاريف العائلة $APP_VERSION_NAME" \
               --notes "إصدار جديد من تطبيق مصاريف العائلة."
           fi
+
+# Release execution commit: v2.0.1
