@@ -87,10 +87,34 @@ jobs:
           KEY_INFO="$(LC_ALL=C keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS")"
           grep -q "PrivateKeyEntry" <<<"$KEY_INFO"
           SIGNING_CERT_SHA256="$(awk -F': ' '/SHA256:/{print $2; exit}' <<<"$KEY_INFO" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          if [[ ! "$SIGNING_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "Could not read a valid SHA-256 signing certificate fingerprint." >&2
+          SIGNING_CERT_SHA1="$(awk -F': ' '/SHA1:/{print $2; exit}' <<<"$KEY_INFO" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "$SIGNING_CERT_SHA256" =~ ^[0-9a-f]{64}$ || ! "$SIGNING_CERT_SHA1" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Could not read valid SHA-1/SHA-256 signing certificate fingerprints." >&2
             exit 1
           fi
+
+          python3 - "$SIGNING_CERT_SHA1" <<'PY'
+          import json, sys
+          expected = sys.argv[1].lower()
+          with open("app/google-services.json", encoding="utf-8") as f:
+              config = json.load(f)
+          package = "com.aistudio.familyexpenses.mjkxqr"
+          clients = [
+              client for client in config.get("client", [])
+              if client.get("client_info", {}).get("android_client_info", {}).get("package_name") == package
+          ]
+          if len(clients) != 1:
+              raise SystemExit("Firebase config must contain exactly one Android client for the app package.")
+          hashes = {
+              str(oauth.get("android_info", {}).get("certificate_hash", "")).replace(":", "").lower()
+              for oauth in clients[0].get("oauth_client", [])
+              if oauth.get("client_type") == 1
+              and oauth.get("android_info", {}).get("package_name") == package
+          }
+          if expected not in hashes:
+              raise SystemExit("Firebase Android OAuth SHA-1 does not match the release signing certificate. Add the release certificate SHA-1 in Firebase and download google-services.json again.")
+          print("Firebase Android OAuth certificate matches the release signing certificate.")
+          PY
 
           CSR_PATH="$(mktemp)"
           trap 'rm -f "$CSR_PATH"' EXIT
