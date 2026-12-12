@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "1017697149253-lv3u9u3r79i840mh9pv4v9vglmpef3dn.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.familyexpenses.mjkxqr",
+            "certificate_hash": "55647eb066650381ffe6ccac88b0419418643429"
+          }
+        },
+        {
           "client_id": "1017697149253-ro8flsd7ph1ns56bjugtqsmmj67qc96r.apps.googleusercontent.com",
           "client_type": 3
         }
