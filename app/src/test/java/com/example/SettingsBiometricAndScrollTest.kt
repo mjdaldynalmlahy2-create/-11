@@ -34,7 +34,6 @@ import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -140,11 +139,22 @@ class SettingsBiometricAndScrollTest {
             composeRule.waitForIdle()
         }
 
+        fun waitForSettings(predicate: (AppUserSettings) -> Boolean) {
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (!predicate(vm.settings.value)) {
+                if (System.currentTimeMillis() > deadline) {
+                    throw AssertionError("Timed out waiting for settings state; current=${vm.settings.value}")
+                }
+                Thread.sleep(25)
+                shadowOf(Looper.getMainLooper()).idle()
+                composeRule.waitForIdle()
+            }
+        }
+
         // Lock font scale -> reset button and slider become disabled; value cannot be changed
         scrollToSettingsTag("font_scale_lock_button")
         composeRule.onNodeWithTag("font_scale_lock_button").performClick()
-        runBlocking(Dispatchers.IO) { withTimeout(3_000) { vm.settings.first { it.fontScaleLocked } } }
-        composeRule.waitForIdle()
+        waitForSettings { it.fontScaleLocked }
         scrollToSettingsTag("font_scale_slider")
         composeRule.onNodeWithTag("font_scale_slider").assertIsNotEnabled()
         scrollToSettingsTag("font_scale_reset_button")
@@ -152,6 +162,7 @@ class SettingsBiometricAndScrollTest {
 
         vm.setFontScale(0.9f)
         vm.resetFontScale()
+        shadowOf(Looper.getMainLooper()).idle()
         composeRule.waitForIdle()
         val lockedPrefs = runBlocking(Dispatchers.IO) { app.repository.prefs.settingsFlow.first() }
         assertTrue(lockedPrefs.fontScaleLocked)
@@ -160,14 +171,12 @@ class SettingsBiometricAndScrollTest {
         // Unlock font scale -> reset button works and restores 1.0f
         scrollToSettingsTag("font_scale_lock_button")
         composeRule.onNodeWithTag("font_scale_lock_button").performClick()
-        runBlocking(Dispatchers.IO) { withTimeout(3_000) { vm.settings.first { !it.fontScaleLocked } } }
-        composeRule.waitForIdle()
+        waitForSettings { !it.fontScaleLocked }
         scrollToSettingsTag("font_scale_slider")
         composeRule.onNodeWithTag("font_scale_slider").assertIsEnabled()
         scrollToSettingsTag("font_scale_reset_button")
         composeRule.onNodeWithTag("font_scale_reset_button").assertIsEnabled().performClick()
-        runBlocking(Dispatchers.IO) { withTimeout(3_000) { vm.settings.first { kotlin.math.abs(it.fontScale - 1.0f) < 0.01f } } }
-        composeRule.waitForIdle()
+        waitForSettings { kotlin.math.abs(it.fontScale - 1.0f) < 0.01f }
         val resetFontPrefs = runBlocking(Dispatchers.IO) { app.repository.prefs.settingsFlow.first() }
         assertFalse(resetFontPrefs.fontScaleLocked)
         assertEquals(1.0f, resetFontPrefs.fontScale, 0.01f)
@@ -175,14 +184,14 @@ class SettingsBiometricAndScrollTest {
         // Lock uiZoom -> blocked; unlock -> reset restores 1.0f
         scrollToSettingsTag("ui_zoom_lock_button")
         composeRule.onNodeWithTag("ui_zoom_lock_button").performClick()
-        runBlocking(Dispatchers.IO) { withTimeout(3_000) { vm.settings.first { it.uiZoomLocked } } }
-        composeRule.waitForIdle()
+        waitForSettings { it.uiZoomLocked }
         scrollToSettingsTag("ui_zoom_slider")
         composeRule.onNodeWithTag("ui_zoom_slider").assertIsNotEnabled()
         scrollToSettingsTag("ui_zoom_reset_button")
         composeRule.onNodeWithTag("ui_zoom_reset_button").assertIsNotEnabled()
         vm.setUiZoom(0.6f)
         vm.resetUiZoom()
+        shadowOf(Looper.getMainLooper()).idle()
         composeRule.waitForIdle()
         val lockedZoomPrefs = runBlocking(Dispatchers.IO) { app.repository.prefs.settingsFlow.first() }
         assertTrue(lockedZoomPrefs.uiZoomLocked)
@@ -190,12 +199,10 @@ class SettingsBiometricAndScrollTest {
 
         scrollToSettingsTag("ui_zoom_lock_button")
         composeRule.onNodeWithTag("ui_zoom_lock_button").performClick()
-        runBlocking(Dispatchers.IO) { withTimeout(3_000) { vm.settings.first { !it.uiZoomLocked } } }
-        composeRule.waitForIdle()
+        waitForSettings { !it.uiZoomLocked }
         scrollToSettingsTag("ui_zoom_reset_button")
         composeRule.onNodeWithTag("ui_zoom_reset_button").assertIsEnabled().performClick()
-        runBlocking(Dispatchers.IO) { withTimeout(3_000) { vm.settings.first { kotlin.math.abs(it.uiZoom - 1.0f) < 0.01f } } }
-        composeRule.waitForIdle()
+        waitForSettings { kotlin.math.abs(it.uiZoom - 1.0f) < 0.01f }
         val resetZoomPrefs = runBlocking(Dispatchers.IO) { app.repository.prefs.settingsFlow.first() }
         assertFalse(resetZoomPrefs.uiZoomLocked)
         assertEquals(1.0f, resetZoomPrefs.uiZoom, 0.01f)
