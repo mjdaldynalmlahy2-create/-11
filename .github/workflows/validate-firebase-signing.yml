@@ -52,6 +52,7 @@ jobs:
             echo "Could not read a valid SHA-1 release signing certificate fingerprint." >&2
             exit 1
           fi
+          echo "Release signing certificate SHA-1: $SIGNING_CERT_SHA1"
 
           CSR_PATH="$RUNNER_TEMP/release-key-check.csr"
           keytool -certreq -alias "$ANDROID_KEY_ALIAS" -keystore "$KEYSTORE_PATH" \
