@@ -282,6 +282,7 @@ class MainViewModel(
 
     private val appUpdateManager = AppUpdateManager(appContext)
     private var autoUpdateCheckedOnce = false
+    private var lastAutomaticUpdateCheckAtMillis = 0L
 
     private val _updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     val updateState: StateFlow<AppUpdateState> = _updateState.asStateFlow()
@@ -663,6 +664,7 @@ class MainViewModel(
 
                 if (!autoUpdateCheckedOnce) {
                     autoUpdateCheckedOnce = true
+                    lastAutomaticUpdateCheckAtMillis = System.currentTimeMillis()
                     checkForUpdates(isManual = false)
                 }
 
@@ -1351,6 +1353,22 @@ class MainViewModel(
     // ---- Security / App Lock ----
 
     fun onEnterForeground() {
+        // Recheck periodically when the user returns to an already-running app.
+        // The first check is performed after the splash screen during initialization.
+        if (_splashDone.value) {
+            val now = System.currentTimeMillis()
+            val checkIntervalMillis = 6 * 60 * 60 * 1000L
+            val updateCheckInProgress = _updateState.value is AppUpdateState.Checking ||
+                _updateState.value is AppUpdateState.Downloading ||
+                _updateState.value is AppUpdateState.Verifying
+            if (!updateCheckInProgress &&
+                now - lastAutomaticUpdateCheckAtMillis >= checkIntervalMillis
+            ) {
+                lastAutomaticUpdateCheckAtMillis = now
+                checkForUpdates(isManual = false)
+            }
+        }
+
         viewModelScope.launch {
             if (!isBiometricPromptActive && authState.value.isAuthenticated && repo.securityManager.shouldPromptAppLock()) {
                 _lockErrorMessage.value = null
