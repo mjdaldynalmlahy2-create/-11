@@ -17,7 +17,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      KEYSTORE_PATH: ${{ runner.temp }}/family-expenses-release.jks
       STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
       KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -81,6 +80,7 @@ jobs:
               exit 1
             fi
           done
+          KEYSTORE_PATH="$RUNNER_TEMP/family-expenses-release.jks"
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
           test -s "$KEYSTORE_PATH"
 
@@ -100,6 +100,7 @@ jobs:
           test -s "$CSR_PATH"
 
           {
+            echo "KEYSTORE_PATH=$KEYSTORE_PATH"
             echo "APP_VERSION_NAME=$VERSION_NAME"
             echo "APP_VERSION_CODE=$VERSION_CODE"
             echo "APP_RELEASE_TAG=$RELEASE_TAG"
