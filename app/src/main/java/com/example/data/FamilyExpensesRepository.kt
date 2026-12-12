@@ -15,12 +15,16 @@ import com.example.core.common.UuidGenerator
 import com.example.core.database.ActivityLogEntity
 import com.example.core.database.AppDatabase
 import com.example.core.database.AttachmentEntity
+import com.example.core.database.AttachmentUploadState
 import com.example.core.database.AuditAction
 import com.example.core.database.AuditLogEntity
 import com.example.core.database.BudgetChangeSource
 import com.example.core.database.BudgetHistoryEntity
 import com.example.core.database.CurrencyRateEntity
 import com.example.core.database.ExpenseEntity
+import com.example.core.database.ErrorLevel
+import com.example.core.database.ErrorLogEntity
+import com.example.core.database.FeedbackEntity
 import com.example.core.database.IgnoreCorrectionEntity
 import com.example.core.database.ItemBudgetEntity
 import com.example.core.database.NoteEntity
@@ -49,11 +53,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
+import java.security.MessageDigest
 import java.net.URL
 
 class FamilyExpensesRepository(
@@ -297,6 +303,491 @@ class FamilyExpensesRepository(
         val deleted = expenseDao.getAllIncludingDeletedSync().filter { it.deletedAt != null }
         deleted.forEach { purgeExpenseForever(it.id) }
         expenseDao.purgeAllTrash()
+    }
+
+    /**
+     * Binds the single local Room database to one account/workspace at a time.
+     * On a later identity change, archive the previous data and attachments
+     * inside app-private storage before clearing the live database. This is a
+     * compatibility guard until all Room entities and DAO queries are natively
+     * workspace-scoped.
+     *
+     * A blank stored scope is treated as a legacy installation: preserve its
+     * current data and bind it to the first verified account to avoid silently
+     * destroying an existing user's records during upgrade.
+     */
+    suspend fun ensureLocalWorkspaceScope(scopeId: String): Boolean = withContext(Dispatchers.IO) {
+        require(scopeId.isNotBlank() && scopeId.length <= 384) { "معرّف مساحة العمل غير صالح" }
+        val previousScope = prefs.localDataScopeFlow.first()
+        if (previousScope == scopeId) return@withContext false
+
+        val previousSettings = prefs.settingsFlow.first()
+        val targetUid = scopeId.takeIf { it.startsWith("firebase:") }
+            ?.removePrefix("firebase:")
+            ?.substringBefore(":")
+        val targetFamilyId = scopeId.substringAfter(":family:", "").takeIf { it.isNotBlank() }
+        val legacyIdentityMismatch = previousScope.isBlank() && (
+            (previousSettings.activeFamilyId.isNotBlank() &&
+                previousSettings.activeFamilyId != targetFamilyId) ||
+            (previousSettings.activeFamilyId.isBlank() &&
+                previousSettings.activeOwnerUid.isNotBlank() &&
+                targetUid != null &&
+                previousSettings.activeOwnerUid != targetUid)
+        )
+        val mustArchiveAndClear = previousScope.isNotBlank() || legacyIdentityMismatch
+        val previousScopeUid = previousScope.takeIf { it.startsWith("firebase:") }
+            ?.removePrefix("firebase:")
+            ?.substringBefore(":")
+        val previousScopeFamilyId = previousScope.takeIf { it.contains(":family:") }
+            ?.substringAfter(":family:")
+        val canSyncPreviousWorkspace =
+            previousScopeUid != null &&
+                previousScopeUid == remote.currentUserId() &&
+                previousScopeFamilyId != null &&
+                previousScopeFamilyId == previousSettings.activeFamilyId
+
+        if (mustArchiveAndClear) {
+            if (previousSettings.activeFamilyId.isNotBlank() && canSyncPreviousWorkspace) {
+                check(!syncEngine.isSyncRunning()) {
+                    "هناك مزامنة جارية. انتظر اكتمالها ثم بدّل مساحة العمل."
+                }
+                // Only sync when both the authenticated UID and family ID match
+                // the saved scope. A newly signed-in account must never upload
+                // the previous account's pending queue.
+                syncEngine.runSyncNow(isManual = true)
+                check(!syncEngine.isSyncRunning()) {
+                    "لم تنتهِ المزامنة؛ لم يتم تبديل مساحة العمل."
+                }
+            }
+
+            val archiveRoot = File(context.filesDir, "workspace_archives")
+            check(archiveRoot.exists() || archiveRoot.mkdirs()) {
+                "تعذر إنشاء مجلد أرشيف مساحة العمل"
+            }
+            val scopeDigest = MessageDigest.getInstance("SHA-256")
+                .digest(previousScope.toByteArray(Charsets.UTF_8))
+                .take(10)
+                .joinToString("") { "%02x".format(it) }
+            val archiveDir = File(archiveRoot, "${scopeDigest}_${System.currentTimeMillis()}")
+            check(archiveDir.mkdirs()) { "تعذر إنشاء أرشيف مساحة العمل السابقة" }
+
+            // Export the financial records and preserve attachment bytes before
+            // any destructive database operation. If archiving fails, abort.
+            File(archiveDir, "backup.json").writeText(exportFullJsonBackup(password = null))
+            val pendingOperations = JSONArray().apply {
+                syncDao.getAllPendingOpsSync().forEach { op ->
+                    put(
+                        JSONObject().apply {
+                            put("id", op.id)
+                            put("entityType", op.entityType)
+                            put("entityId", op.entityId)
+                            put("operation", op.op.name)
+                            put("payloadJson", op.payloadJson)
+                            put("createdAt", op.createdAt)
+                            put("attempts", op.attempts)
+                            put("nextRetryAt", op.nextRetryAt)
+                            put("lastError", op.lastError)
+                        }
+                    )
+                }
+            }
+            File(archiveDir, "pending_sync_operations.json").writeText(pendingOperations.toString(2))
+            val attachmentMetadata = JSONArray().apply {
+                attachmentDao.observeAll().first().forEach { attachment ->
+                    put(
+                        JSONObject().apply {
+                            put("id", attachment.id)
+                            put("expenseId", attachment.expenseId)
+                            put("ownerType", attachment.ownerType)
+                            put("ownerId", attachment.ownerId)
+                            put("localPath", attachment.localPath)
+                            put("thumbPath", attachment.thumbPath)
+                            put("remotePath", attachment.remotePath)
+                            put("sizeBytes", attachment.sizeBytes)
+                            put("width", attachment.width)
+                            put("height", attachment.height)
+                            put("uploadState", attachment.uploadState.name)
+                            put("createdAt", attachment.createdAt)
+                        }
+                    )
+                }
+            }
+            File(archiveDir, "attachments.json").writeText(attachmentMetadata.toString(2))
+            File(archiveDir, "auxiliary.json").writeText(exportWorkspaceAuxiliaryJson().toString(2))
+            val attachmentsDir = File(context.filesDir, "attachments")
+            if (attachmentsDir.exists()) {
+                attachmentsDir.copyRecursively(
+                    target = File(archiveDir, "attachments"),
+                    overwrite = true,
+                    onError = { _, exception -> throw exception }
+                )
+            }
+
+            db.clearAllTables()
+            if (attachmentsDir.exists()) {
+                check(attachmentsDir.deleteRecursively()) {
+                    "تعذر تنظيف مرفقات مساحة العمل السابقة"
+                }
+            }
+            prefs.resetWorkspacePreferences()
+            prefs.clearFamilySession()
+        }
+
+        restoreArchivedWorkspace(scopeId)
+        prefs.setLocalDataScope(scopeId)
+        true
+    }
+
+    /**
+     * Restore only an archive whose digest matches the exact account/workspace
+     * being activated. Financial rows are restored only when the old workspace
+     * still had queued operations; otherwise Firebase remains the source of
+     * truth and will download the current cloud state. Attachment files are
+     * restored in either case because this build stores them locally.
+     */
+    private suspend fun restoreArchivedWorkspace(scopeId: String) {
+        val archiveRoot = File(context.filesDir, "workspace_archives")
+        if (!archiveRoot.isDirectory) return
+        val scopeDigest = MessageDigest.getInstance("SHA-256")
+            .digest(scopeId.toByteArray(Charsets.UTF_8))
+            .take(10)
+            .joinToString("") { "%02x".format(it) }
+        val archiveDir = archiveRoot.listFiles()
+            ?.filter { it.isDirectory && it.name.startsWith("${scopeDigest}_") }
+            ?.maxByOrNull { it.name.substringAfterLast("_").toLongOrNull() ?: 0L }
+            ?: return
+
+        val pendingFile = File(archiveDir, "pending_sync_operations.json")
+        val pendingArray = if (pendingFile.isFile) {
+            runCatching { JSONArray(pendingFile.readText()) }.getOrNull()
+        } else null
+        if (pendingArray != null && pendingArray.length() > 0) {
+            val backupFile = File(archiveDir, "backup.json")
+            if (backupFile.isFile) {
+                restoreFromJsonOrLegacy(backupFile.readText(), password = null)
+            }
+            for (index in 0 until pendingArray.length()) {
+                val item = pendingArray.optJSONObject(index) ?: continue
+                val operation = runCatching {
+                    SyncOpType.valueOf(item.optString("operation"))
+                }.getOrNull() ?: continue
+                syncDao.enqueueOp(
+                    SyncOpEntity(
+                        id = item.optString("id"),
+                        entityType = item.optString("entityType"),
+                        entityId = item.optString("entityId"),
+                        op = operation,
+                        payloadJson = item.optString("payloadJson", "{}"),
+                        createdAt = item.optLong("createdAt", System.currentTimeMillis()),
+                        attempts = item.optInt("attempts", 0),
+                        nextRetryAt = item.optLong("nextRetryAt", 0L),
+                        lastError = item.optString("lastError").takeIf { it.isNotBlank() }
+                    )
+                )
+            }
+        }
+
+        val archivedAttachments = File(archiveDir, "attachments")
+        val liveAttachments = File(context.filesDir, "attachments")
+        if (archivedAttachments.isDirectory) {
+            check(liveAttachments.exists() || liveAttachments.mkdirs()) {
+                "تعذر تجهيز مجلد المرفقات لمساحة العمل"
+            }
+            archivedAttachments.copyRecursively(
+                target = liveAttachments,
+                overwrite = true,
+                onError = { _, exception -> throw exception }
+            )
+        }
+
+        restoreWorkspaceAuxiliaryJson(File(archiveDir, "auxiliary.json"))
+
+        val metadataFile = File(archiveDir, "attachments.json")
+        if (metadataFile.isFile) {
+            val array = runCatching { JSONArray(metadataFile.readText()) }.getOrNull()
+            if (array != null) {
+                val attachments = buildList {
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        val id = item.optString("id").takeIf { it.isNotBlank() } ?: continue
+                        val expenseId = item.optString("expenseId").takeIf { it.isNotBlank() } ?: continue
+                        val localPath = item.optString("localPath").takeIf { it.isNotBlank() } ?: continue
+                        val uploadState = runCatching {
+                            AttachmentUploadState.valueOf(item.optString("uploadState"))
+                        }.getOrDefault(AttachmentUploadState.PENDING)
+                        add(
+                            AttachmentEntity(
+                                id = id,
+                                expenseId = expenseId,
+                                ownerType = item.optString("ownerType", "EXPENSE"),
+                                ownerId = item.optString("ownerId", expenseId),
+                                localPath = localPath,
+                                thumbPath = item.optString("thumbPath"),
+                                remotePath = item.optString("remotePath").takeIf { it.isNotBlank() },
+                                sizeBytes = item.optLong("sizeBytes"),
+                                width = item.optInt("width"),
+                                height = item.optInt("height"),
+                                uploadState = uploadState,
+                                createdAt = item.optLong("createdAt")
+                            )
+                        )
+                    }
+                }
+                if (attachments.isNotEmpty()) attachmentDao.upsertAll(attachments)
+            }
+        }
+    }
+
+    private suspend fun exportWorkspaceAuxiliaryJson(): JSONObject {
+        val root = JSONObject()
+        root.put("auditLogs", JSONArray().apply {
+            auditDao.observeAuditLogs().first().forEach { row ->
+                put(JSONObject().apply {
+                    put("id", row.id)
+                    put("entityType", row.entityType)
+                    put("entityId", row.entityId)
+                    put("action", row.action.name)
+                    put("actorUid", row.actorUid)
+                    put("actorName", row.actorName)
+                    put("at", row.at)
+                    put("diffJson", row.diffJson)
+                })
+            }
+        })
+        root.put("activityLogs", JSONArray().apply {
+            auditDao.observeActivityLogs().first().forEach { row ->
+                put(JSONObject().apply {
+                    put("id", row.id)
+                    put("uid", row.uid)
+                    put("displayName", row.displayName)
+                    put("role", row.role)
+                    put("at", row.at)
+                    put("deviceLabel", row.deviceLabel)
+                })
+            }
+        })
+        root.put("feedback", JSONArray().apply {
+            feedbackList.first().forEach { row ->
+                put(JSONObject().apply {
+                    put("id", row.id)
+                    put("uid", row.uid)
+                    put("rating", row.rating)
+                    put("comment", row.comment)
+                    put("at", row.at)
+                    put("appVersion", row.appVersion)
+                    put("androidVersion", row.androidVersion)
+                    put("locale", row.locale)
+                })
+            }
+        })
+        root.put("errorLogs", JSONArray().apply {
+            errorLogs.first().forEach { row ->
+                put(JSONObject().apply {
+                    put("id", row.id)
+                    put("level", row.level.name)
+                    put("message", row.message)
+                    put("stack", row.stack)
+                    put("at", row.at)
+                })
+            }
+        })
+        root.put("recurringTemplates", JSONArray().apply {
+            recurringTemplates.first().forEach { row ->
+                put(JSONObject().apply {
+                    put("id", row.id)
+                    put("itemName", row.itemName)
+                    put("beneficiary", row.beneficiary)
+                    put("amountMinor", row.amountMinor)
+                    put("frequency", row.frequency.name)
+                    put("nextDueMillis", row.nextDueMillis)
+                    put("enabled", row.enabled)
+                    put("createdAt", row.createdAt)
+                })
+            }
+        })
+        root.put("currencyRates", JSONArray().apply {
+            syncDao.observeCurrencyRates().first().forEach { row ->
+                put(JSONObject().apply {
+                    put("code", row.code)
+                    put("symbol", row.symbol)
+                    put("rateToBase", row.rateToBase)
+                    put("updatedAt", row.updatedAt)
+                })
+            }
+        })
+        root.put("ignoredCorrections", JSONArray().apply {
+            ignoredCorrections.first().forEach { row ->
+                put(JSONObject().apply {
+                    put("pairKey", row.pairKey)
+                    put("nameA", row.nameA)
+                    put("nameB", row.nameB)
+                    put("createdAt", row.createdAt)
+                })
+            }
+        })
+        root.put("budgetHistory", JSONArray().apply {
+            budgetHistory.first().forEach { row ->
+                put(JSONObject().apply {
+                    put("id", row.id)
+                    put("itemKey", row.itemKey)
+                    put("displayName", row.displayName)
+                    put("oldValueMinor", row.oldValueMinor)
+                    put("newValueMinor", row.newValueMinor)
+                    put("source", row.source.name)
+                    put("note", row.note)
+                    put("at", row.at)
+                    put("actorName", row.actorName)
+                })
+            }
+        })
+        return root
+    }
+
+    private suspend fun restoreWorkspaceAuxiliaryJson(file: File) {
+        if (!file.isFile) return
+        val root = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return
+
+        root.optJSONArray("auditLogs")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val id = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val action = runCatching { AuditAction.valueOf(row.optString("action")) }.getOrNull() ?: continue
+                auditDao.insertAudit(
+                    AuditLogEntity(
+                        id = id,
+                        entityType = row.optString("entityType"),
+                        entityId = row.optString("entityId"),
+                        action = action,
+                        actorUid = row.optString("actorUid"),
+                        actorName = row.optString("actorName"),
+                        at = row.optLong("at"),
+                        diffJson = row.optString("diffJson")
+                    )
+                )
+            }
+        }
+        root.optJSONArray("activityLogs")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val id = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+                auditDao.insertActivity(
+                    ActivityLogEntity(
+                        id = id,
+                        uid = row.optString("uid"),
+                        displayName = row.optString("displayName"),
+                        role = row.optString("role"),
+                        at = row.optLong("at"),
+                        deviceLabel = row.optString("deviceLabel")
+                    )
+                )
+            }
+            auditDao.trimActivityLogs()
+        }
+        root.optJSONArray("feedback")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val id = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+                auditDao.insertFeedback(
+                    FeedbackEntity(
+                        id = id,
+                        uid = row.optString("uid"),
+                        rating = row.optInt("rating"),
+                        comment = row.optString("comment"),
+                        at = row.optLong("at"),
+                        appVersion = row.optString("appVersion"),
+                        androidVersion = row.optString("androidVersion"),
+                        locale = row.optString("locale")
+                    )
+                )
+            }
+        }
+        root.optJSONArray("errorLogs")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val id = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val level = runCatching { ErrorLevel.valueOf(row.optString("level")) }.getOrDefault(ErrorLevel.ERROR)
+                syncDao.insertErrorLog(
+                    ErrorLogEntity(
+                        id = id,
+                        level = level,
+                        message = row.optString("message"),
+                        stack = row.optString("stack"),
+                        at = row.optLong("at")
+                    )
+                )
+            }
+            syncDao.trimErrorLogs()
+        }
+        root.optJSONArray("recurringTemplates")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val id = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val frequency = runCatching { RecurrenceFreq.valueOf(row.optString("frequency")) }
+                    .getOrDefault(RecurrenceFreq.MONTHLY)
+                syncDao.upsertRecurring(
+                    RecurringTemplateEntity(
+                        id = id,
+                        itemName = row.optString("itemName"),
+                        beneficiary = row.optString("beneficiary"),
+                        amountMinor = row.optLong("amountMinor"),
+                        frequency = frequency,
+                        nextDueMillis = row.optLong("nextDueMillis"),
+                        enabled = row.optBoolean("enabled", true),
+                        createdAt = row.optLong("createdAt")
+                    )
+                )
+            }
+        }
+        root.optJSONArray("currencyRates")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val code = row.optString("code").takeIf { it.isNotBlank() } ?: continue
+                syncDao.upsertCurrencyRate(
+                    CurrencyRateEntity(
+                        code = code,
+                        symbol = row.optString("symbol"),
+                        rateToBase = row.optDouble("rateToBase", 1.0),
+                        updatedAt = row.optLong("updatedAt")
+                    )
+                )
+            }
+        }
+        root.optJSONArray("ignoredCorrections")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val pairKey = row.optString("pairKey").takeIf { it.isNotBlank() } ?: continue
+                syncDao.insertIgnoredCorrection(
+                    IgnoreCorrectionEntity(
+                        pairKey = pairKey,
+                        nameA = row.optString("nameA"),
+                        nameB = row.optString("nameB"),
+                        createdAt = row.optLong("createdAt")
+                    )
+                )
+            }
+        }
+        root.optJSONArray("budgetHistory")?.let { rows ->
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val id = row.optString("id").takeIf { it.isNotBlank() } ?: continue
+                val source = runCatching { BudgetChangeSource.valueOf(row.optString("source")) }
+                    .getOrDefault(BudgetChangeSource.MANUAL_EDIT)
+                budgetDao.insertHistory(
+                    BudgetHistoryEntity(
+                        id = id,
+                        itemKey = row.optString("itemKey"),
+                        displayName = row.optString("displayName"),
+                        oldValueMinor = row.optLong("oldValueMinor"),
+                        newValueMinor = row.optLong("newValueMinor"),
+                        source = source,
+                        note = row.optString("note"),
+                        at = row.optLong("at"),
+                        actorName = row.optString("actorName")
+                    )
+                )
+            }
+            budgetDao.trimHistory()
+        }
     }
 
     suspend fun deleteAllDataSafely() = withContext(Dispatchers.IO) {

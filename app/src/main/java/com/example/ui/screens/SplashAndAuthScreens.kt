@@ -352,7 +352,7 @@ fun AuthAndJoinScreen(
                         .testTag("lockout_banner")
                 ) {
                     Text(
-                        text = "🔒 تم قفل التطبيق مؤقتاً لمدة ${lockoutState.remainingMinutes()} دقيقة بسبب إدخال كلمة المرور 5 مرات بشكل خاطئ",
+                        text = "🔒 تم قفل الدخول مؤقتاً لمدة ${lockoutState.remainingMinutes()} دقيقة بسبب تكرار المحاولات الخاطئة (3 مرات)",
                         color = AppThemes.DangerRed,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(14.dp)

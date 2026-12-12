@@ -198,6 +198,7 @@ class AppPreferences(private val context: Context) {
         val FAMILY_NAME = stringPreferencesKey("family_name")
         val ROLE = stringPreferencesKey("role")
         val OWNER_UID = stringPreferencesKey("owner_uid")
+        val LOCAL_DATA_SCOPE = stringPreferencesKey("local_data_scope")
         val VISITOR_NAME = stringPreferencesKey("visitor_name")
         val VIEWER_VISITS = intPreferencesKey("viewer_visits")
         val VIEWER_RATED = booleanPreferencesKey("viewer_rated")
@@ -236,6 +237,9 @@ class AppPreferences(private val context: Context) {
         val EXPENSE_DISPLAY_MODE = stringPreferencesKey("expense_display_mode")
         val DEMO_YEAR_SEEDED = booleanPreferencesKey("demo_year_seeded")
     }
+
+    val localDataScopeFlow: Flow<String> =
+        context.appPrefsStore.data.map { it[K.LOCAL_DATA_SCOPE] ?: "" }
 
     val settingsFlow: Flow<AppUserSettings> = context.appPrefsStore.data.map { p ->
         AppUserSettings(
@@ -410,6 +414,26 @@ class AppPreferences(private val context: Context) {
             it[K.AI_CUSTOM_BANNER] = snapshot.aiCustomBannerText
             it[K.HIDDEN_DASHBOARD_SECTIONS] = snapshot.hiddenDashboardSectionsCsv
             it[K.CUSTOM_QUICK_BUTTONS] = CustomQuickButton.encodeList(snapshot.customQuickButtons.map { button -> button.copy(currency = "YER") })
+        }
+    }
+
+    suspend fun setLocalDataScope(scopeId: String) {
+        context.appPrefsStore.edit { it[K.LOCAL_DATA_SCOPE] = scopeId }
+    }
+
+    suspend fun resetWorkspacePreferences() {
+        context.appPrefsStore.edit {
+            it[K.BLOCK_VIEWERS] = false
+            it[K.MONTHLY_BUDGET] = 0L
+            it[K.CUSTOM_TICKER] = ""
+            it[K.HIDDEN_ITEMS] = ""
+            it[K.DEFAULT_CURRENCY] = "YER"
+            it[K.LAST_PULLED] = 0L
+            it[K.LAST_SYNCED] = 0L
+            it[K.LAST_DELETE_BATCH_ID] = ""
+            it[K.ALERTED_BUDGET_STATES] = ""
+            it[K.LAST_GOAL_CELEBRATED_MONTH] = ""
+            it[K.DEMO_YEAR_SEEDED] = false
         }
     }
 

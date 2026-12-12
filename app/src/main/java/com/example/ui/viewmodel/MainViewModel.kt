@@ -15,6 +15,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.FamilyExpensesApp
+import com.example.MainActivity
 import com.example.R
 import com.example.core.ai.AiCustomizationProposal
 import com.example.core.ai.AiResponseMode
@@ -52,10 +53,10 @@ import com.example.core.network.InviteDoc
 import com.example.core.network.MemberDoc
 import com.example.core.security.LockoutState
 import com.example.core.sync.SyncProgressState
-import com.example.core.update.AppReleaseMetadata
+import com.example.core.update.AppUpdateInfo
+import com.example.core.update.AppUpdateManager
+import com.example.core.update.AppUpdateSecurity
 import com.example.core.update.AppUpdateState
-import com.example.core.update.AppUpdater
-import com.example.core.update.AppUpdaterSecurity
 import com.example.core.update.UpdateCheckResult
 import com.example.data.FamilyExpensesRepository
 import com.example.domain.BudgetCalculator
@@ -279,7 +280,7 @@ class MainViewModel(
     private val _lastAiUndoSnapshot = MutableStateFlow<AppUserSettings?>(null)
     val lastAiUndoSnapshot: StateFlow<AppUserSettings?> = _lastAiUndoSnapshot.asStateFlow()
 
-    private val appUpdater = AppUpdater(appContext)
+    private val appUpdateManager = AppUpdateManager(appContext)
     private var autoUpdateCheckedOnce = false
 
     private val _updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
@@ -580,18 +581,75 @@ class MainViewModel(
         viewModelScope.launch {
             try {
                 val u = authOrNull?.currentUser
-                val s = repo.prefs.settingsFlow.first()
+                var s = repo.prefs.settingsFlow.first()
+                var startupError: String? = null
                 val current = _authState.value
                 if (u != null) {
-                    _authState.value = current.copy(
-                        initialized = true,
-                        firebaseUid = u.uid,
-                        email = u.email,
-                        displayName = current.displayName ?: u.displayName,
-                        isOfflineLocalMode = s.isOfflineLocalMode,
-                        isSecretSingleUserMode = s.isSecretSingleUserMode
-                    )
+                    if (s.isOfflineLocalMode) {
+                        repo.ensureLocalWorkspaceScope("firebase:${u.uid}:offline")
+                        _authState.value = current.copy(
+                            initialized = true,
+                            firebaseUid = u.uid,
+                            email = u.email,
+                            displayName = current.displayName ?: u.displayName,
+                            isOfflineLocalMode = true,
+                            isSecretSingleUserMode = false
+                        )
+                    } else {
+                        val profile = repo.remote.loadOrCreateUserProfile().getOrNull()
+                        ensureFirebaseWorkspaceScope(u.uid, profile?.familyId)
+                        if (profile == null) {
+                            repo.prefs.clearFamilySession()
+                            startupError = "تعذر التحقق من حسابك لدى Firebase. تم إخفاء مساحة العائلة حتى عودة الاتصال وإعادة التحقق."
+                        } else if (profile.familyId.isNotBlank()) {
+                            val family = repo.remote.getFamily(profile.familyId).getOrNull()
+                            val member = repo.remote.getMember(profile.familyId, u.uid).getOrNull()
+                            when {
+                                member?.status == "BLOCKED" -> {
+                                    repo.ensureLocalWorkspaceScope("firebase:${u.uid}:blocked")
+                                    repo.prefs.clearFamilySession()
+                                    startupError = "🚫 تم حظر وصولك لهذه العائلة من قبل المدير"
+                                }
+                                family != null && ((member?.status == "ACTIVE" && u.uid in family.memberUids) || family.ownerUid == u.uid) -> {
+                                    val role = when {
+                                        member != null && member.role.isNotBlank() -> member.role
+                                        family.ownerUid == u.uid -> "OWNER"
+                                        profile.role == "EDITOR" || profile.role == "VIEWER" -> profile.role
+                                        else -> "VIEWER"
+                                    }
+                                    repo.prefs.setActiveFamilySession(
+                                        familyId = profile.familyId,
+                                        familyName = family.name.ifBlank { "العائلة" },
+                                        role = role,
+                                        ownerUid = family.ownerUid.ifBlank { u.uid }
+                                    )
+                                }
+                                else -> {
+                                    repo.prefs.clearFamilySession()
+                                    startupError = "تعذر التحقق من عضويتك في العائلة. أعد المحاولة عند توفر اتصال الإنترنت."
+                                }
+                            }
+                        } else {
+                            repo.prefs.clearFamilySession()
+                        }
+                        s = repo.prefs.settingsFlow.first()
+                        _authState.value = current.copy(
+                            initialized = true,
+                            firebaseUid = u.uid,
+                            email = u.email,
+                            displayName = current.displayName ?: u.displayName,
+                            isOfflineLocalMode = s.isOfflineLocalMode,
+                            isSecretSingleUserMode = false,
+                            errorMessage = startupError
+                        )
+                    }
                 } else {
+                    if (s.isSecretSingleUserMode) {
+                        repo.ensureLocalWorkspaceScope("device:secret-local")
+                    } else if (s.activeFamilyId.isNotBlank() || s.isOfflineLocalMode) {
+                        repo.prefs.clearFamilySession()
+                        s = repo.prefs.settingsFlow.first()
+                    }
                     _authState.value = current.copy(
                         initialized = true,
                         isOfflineLocalMode = s.isOfflineLocalMode,
@@ -656,6 +714,16 @@ class MainViewModel(
                 _splashDone.value = true
             }
         }
+    }
+
+    private suspend fun ensureFirebaseWorkspaceScope(uid: String, familyId: String?) {
+        if (familyId != null) {
+            val suffix = if (familyId.isBlank()) "unassigned" else "family:$familyId"
+            repo.ensureLocalWorkspaceScope("firebase:$uid:$suffix")
+            return
+        }
+        repo.ensureLocalWorkspaceScope("firebase:$uid:unverified")
+        repo.prefs.clearFamilySession()
     }
 
     private fun observeNotesForSoundAlerts() {
@@ -818,7 +886,17 @@ class MainViewModel(
         val cred = GoogleAuthProvider.getCredential(idToken, null)
         val res = firebaseAuth.signInWithCredential(cred).await()
         val u = res.user
-        if (isInteractive && u != null) {
+        if (u == null) {
+            _authState.value = AuthSessionState(
+                initialized = true,
+                isSigningIn = false,
+                errorMessage = "تعذر تأكيد حساب Google. حاول تسجيل الدخول مرة أخرى."
+            )
+            return
+        }
+        val profile = repo.remote.loadOrCreateUserProfile().getOrNull()
+        ensureFirebaseWorkspaceScope(u.uid, profile?.familyId)
+        if (isInteractive) {
             soundManager?.play(SoundEvent.LOGIN_SUCCESS)
         }
         // Always hold at the Role & Permissions screen after Google sign-in until the user
@@ -826,14 +904,13 @@ class MainViewModel(
         repo.prefs.clearFamilySession()
         _authState.value = AuthSessionState(
             initialized = true,
-            firebaseUid = u?.uid,
-            email = u?.email,
-            displayName = u?.displayName,
+            firebaseUid = u.uid,
+            email = u.email,
+            displayName = u.displayName,
             isSigningIn = false,
             isOfflineLocalMode = false,
             isSecretSingleUserMode = false
         )
-        repo.remote.loadOrCreateUserProfile()
     }
 
     fun continueOfflineLocalMode(ownerName: String, managerPassword: String) {
@@ -868,9 +945,18 @@ class MainViewModel(
                 val nextLock = repo.securityManager.recordFailedAttempt()
                 _authState.value = _authState.value.copy(
                     errorMessage = if (nextLock.isLocked())
-                        "🔒 تم قفل التطبيق لمدة ${nextLock.remainingMinutes()} دقيقة بعد 5 محاولات خاطئة"
+                        "🔒 تم قفل التطبيق لمدة ${nextLock.remainingMinutes()} دقيقة بعد 3 محاولات خاطئة"
                     else
                         "❌ كلمة مرور المدير غير صحيحة"
+                )
+                return@launch
+            }
+            val workspaceChange = runCatching {
+                repo.ensureLocalWorkspaceScope("firebase:${uid}:offline")
+            }
+            if (workspaceChange.isFailure) {
+                _authState.value = _authState.value.copy(
+                    errorMessage = "تعذر تجهيز مساحة العمل المحلية بأمان. ${workspaceChange.exceptionOrNull()?.localizedMessage.orEmpty()}"
                 )
                 return@launch
             }
@@ -926,7 +1012,7 @@ class MainViewModel(
                 val nextLock = repo.securityManager.recordFailedAttempt()
                 _authState.value = _authState.value.copy(
                     errorMessage = if (nextLock.isLocked())
-                        "🔒 تم قفل التطبيق لمدة ${nextLock.remainingMinutes()} دقيقة بعد 5 محاولات خاطئة"
+                        "🔒 تم قفل التطبيق لمدة ${nextLock.remainingMinutes()} دقيقة بعد 3 محاولات خاطئة"
                     else
                         "❌ كلمة مرور المدير غير صحيحة"
                 )
@@ -940,6 +1026,16 @@ class MainViewModel(
                 repo.remote.getFamily(fid).getOrNull()?.takeIf { it.ownerUid == uid }
             }
             if (existingFam != null) {
+                val workspaceChange = runCatching {
+                    repo.ensureLocalWorkspaceScope("firebase:${uid}:family:${existingFam.id}")
+                }
+                if (workspaceChange.isFailure) {
+                    _authState.value = _authState.value.copy(
+                        isSigningIn = false,
+                        errorMessage = "لم يتم تبديل مساحة العمل لأن أرشفة البيانات السابقة لم تكتمل: ${workspaceChange.exceptionOrNull()?.localizedMessage.orEmpty()}"
+                    )
+                    return@launch
+                }
                 repo.prefs.setActiveFamilySession(existingFam.id, existingFam.name.ifBlank { familyName.ifBlank { "العائلة" } }, "OWNER", existingFam.ownerUid)
                 repo.prefs.setVisitorName(cleanName)
                 repo.prefs.setLocalSessionFlags(offlineLocal = false, secretSingleUser = false)
@@ -962,6 +1058,16 @@ class MainViewModel(
 
             val res = repo.remote.createFamily(familyName, cleanName)
             res.onSuccess { fam ->
+                val workspaceChange = runCatching {
+                    repo.ensureLocalWorkspaceScope("firebase:${uid}:family:${fam.id}")
+                }
+                if (workspaceChange.isFailure) {
+                    _authState.value = _authState.value.copy(
+                        isSigningIn = false,
+                        errorMessage = "لم يتم تبديل مساحة العمل لأن أرشفة البيانات السابقة لم تكتمل: ${workspaceChange.exceptionOrNull()?.localizedMessage.orEmpty()}"
+                    )
+                    return@onSuccess
+                }
                 repo.prefs.setActiveFamilySession(fam.id, fam.name, "OWNER", fam.ownerUid)
                 repo.prefs.setVisitorName(cleanName)
                 repo.prefs.setLocalSessionFlags(offlineLocal = false, secretSingleUser = false)
@@ -1011,7 +1117,7 @@ class MainViewModel(
                 val nextLock = repo.securityManager.recordFailedAttempt()
                 _authState.value = _authState.value.copy(
                     errorMessage = if (nextLock.isLocked())
-                        "🔒 تم قفل التطبيق لمدة ${nextLock.remainingMinutes()} دقيقة بعد 5 محاولات خاطئة"
+                        "🔒 تم قفل التطبيق لمدة ${nextLock.remainingMinutes()} دقيقة بعد 3 محاولات خاطئة"
                     else
                         "❌ كلمة مرور المشاهد غير صحيحة"
                 )
@@ -1030,6 +1136,7 @@ class MainViewModel(
             val member = fam?.let { repo.remote.getMember(it.id, uid).getOrNull() }
             if (member != null && member.status == "BLOCKED") {
                 soundManager?.play(SoundEvent.LOGIN_FAIL)
+                runCatching { repo.ensureLocalWorkspaceScope("firebase:$uid:blocked") }
                 repo.prefs.clearFamilySession()
                 _authState.value = _authState.value.copy(
                     isSigningIn = false,
@@ -1039,6 +1146,16 @@ class MainViewModel(
             }
 
             if (fam != null) {
+                val workspaceChange = runCatching {
+                    repo.ensureLocalWorkspaceScope("firebase:$uid:family:${fam.id}")
+                }
+                if (workspaceChange.isFailure) {
+                    _authState.value = _authState.value.copy(
+                        isSigningIn = false,
+                        errorMessage = "لم يتم تبديل مساحة العمل لأن أرشفة البيانات السابقة لم تكتمل: ${workspaceChange.exceptionOrNull()?.localizedMessage.orEmpty()}"
+                    )
+                    return@launch
+                }
                 repo.prefs.setActiveFamilySession(
                     familyId = fam.id,
                     familyName = fam.name.ifBlank { "العائلة" },
@@ -1061,6 +1178,16 @@ class MainViewModel(
                 }
                 emitSnackbar("👁️ تم الدخول بصفة مشاهد / زائر")
             } else {
+                val workspaceChange = runCatching {
+                    repo.ensureLocalWorkspaceScope("firebase:$uid:offline-viewer")
+                }
+                if (workspaceChange.isFailure) {
+                    _authState.value = _authState.value.copy(
+                        isSigningIn = false,
+                        errorMessage = "تعذر تجهيز مساحة المشاهدة المحلية بأمان. ${workspaceChange.exceptionOrNull()?.localizedMessage.orEmpty()}"
+                    )
+                    return@launch
+                }
                 repo.prefs.setVisitorName(cleanVisitor)
                 repo.prefs.setActiveFamilySession("", "واجهة المشاهد", "VIEWER", uid)
                 repo.prefs.setLocalSessionFlags(offlineLocal = true, secretSingleUser = false)
@@ -1082,6 +1209,24 @@ class MainViewModel(
 
     fun switchFamilyWorkspace() {
         viewModelScope.launch {
+            val uid = authOrNull?.currentUser?.uid ?: _authState.value.firebaseUid
+            val targetScope = when {
+                !uid.isNullOrBlank() -> "firebase:${uid}:workspace-selection"
+                _authState.value.isSecretSingleUserMode -> "device:signed-out"
+                else -> {
+                    _authState.value = _authState.value.copy(errorMessage = "يجب تسجيل الدخول قبل تبديل مساحة العمل.")
+                    return@launch
+                }
+            }
+            val switched = runCatching {
+                repo.ensureLocalWorkspaceScope(targetScope)
+            }
+            if (switched.isFailure) {
+                _authState.value = _authState.value.copy(
+                    errorMessage = "تعذر أرشفة بيانات مساحة العمل الحالية؛ لم يتم التبديل. ${switched.exceptionOrNull()?.localizedMessage.orEmpty()}"
+                )
+                return@launch
+            }
             repo.prefs.clearFamilySession()
             _authState.value = _authState.value.copy(
                 isOfflineLocalMode = false,
@@ -1109,21 +1254,38 @@ class MainViewModel(
                 )
                 return@launch
             }
+            if (!repo.securityManager.hasSecretAccessPassword()) {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                _authState.value = _authState.value.copy(
+                    errorMessage = "🔐 لم يتم إعداد الدخول الخاص على هذا الجهاز. سجّل الدخول بحسابك أولاً ثم عيّن كلمة مرور خاصة من الإعدادات."
+                )
+                return@launch
+            }
             if (!repo.securityManager.verifySecretAccessPassword(password)) {
                 soundManager?.play(SoundEvent.LOGIN_FAIL)
                 val nextLock = repo.securityManager.recordFailedAttempt()
                 _authState.value = _authState.value.copy(
                     errorMessage = if (nextLock.isLocked())
-                        "🔒 تم قفل التطبيق لمدة ${nextLock.remainingMinutes()} دقيقة بعد 5 محاولات خاطئة"
+                        "🔒 كلمة مرور خاطئة 3 مرات — القفل لمدة ${nextLock.remainingMinutes()} دقيقة"
                     else
                         "❌ كلمة المرور غير صحيحة"
                 )
                 return@launch
             }
             repo.securityManager.resetLockout()
+            val workspaceChange = runCatching {
+                repo.ensureLocalWorkspaceScope("device:secret-local")
+            }
+            if (workspaceChange.isFailure) {
+                _authState.value = _authState.value.copy(
+                    errorMessage = "تعذر تجهيز مساحة الدخول الخاص بأمان. ${workspaceChange.exceptionOrNull()?.localizedMessage.orEmpty()}"
+                )
+                return@launch
+            }
             soundManager?.play(SoundEvent.LOGIN_SUCCESS)
             repo.prefs.setVisitorName(cleanName)
             repo.prefs.setActiveFamilySession("", "سجل محلي (دخول خاص)", "OWNER", "local_secret_owner")
+            repo.prefs.setLocalSessionFlags(offlineLocal = true, secretSingleUser = true)
             repo.recordVisitorActivityLocal("local_secret_owner", cleanName, "دخول خاص")
             _authState.value = _authState.value.copy(
                 isOfflineLocalMode = true,
@@ -1144,8 +1306,8 @@ class MainViewModel(
 
     fun updateSecretAccessPassword(newPassword: String) {
         val clean = newPassword.trim()
-        if (clean.length < 3) {
-            emitSnackbar("⚠️ كلمة المرور يجب أن تكون 3 أحرف على الأقل")
+        if (clean.length < 8) {
+            emitSnackbar("⚠️ كلمة المرور يجب أن تكون 8 أحرف على الأقل")
             return
         }
         viewModelScope.launch {
@@ -1159,6 +1321,23 @@ class MainViewModel(
 
     fun signOut(activity: Context) {
         viewModelScope.launch {
+            val uid = authOrNull?.currentUser?.uid ?: _authState.value.firebaseUid
+            val targetScope = when {
+                !uid.isNullOrBlank() -> "firebase:${uid}:signed-out"
+                _authState.value.isSecretSingleUserMode -> "device:signed-out"
+                else -> null
+            }
+            if (targetScope != null) {
+                val archived = runCatching {
+                    repo.ensureLocalWorkspaceScope(targetScope)
+                }
+                if (archived.isFailure) {
+                    _authState.value = _authState.value.copy(
+                        errorMessage = "لم يتم تسجيل الخروج حتى لا تبقى بيانات مساحة العمل مكشوفة أو غير محفوظة. ${archived.exceptionOrNull()?.localizedMessage.orEmpty()}"
+                    )
+                    return@launch
+                }
+            }
             withContext(NonCancellable) {
                 runCatching { CredentialManager.create(activity).clearCredentialState(ClearCredentialStateRequest()) }
                 authOrNull?.signOut()
@@ -2243,7 +2422,7 @@ class MainViewModel(
 
         viewModelScope.launch {
             _updateState.value = AppUpdateState.Checking(isManual = isManual)
-            when (val res = appUpdater.checkForUpdate()) {
+            when (val res = appUpdateManager.checkForUpdate()) {
                 is UpdateCheckResult.UpdateAvailable -> {
                     _updateState.value = AppUpdateState.Available(
                         release = res.release,
@@ -2287,7 +2466,7 @@ class MainViewModel(
         }
     }
 
-    fun startUpdateDownload(overrideRelease: AppReleaseMetadata? = null) {
+    fun startUpdateDownload(overrideRelease: AppUpdateInfo? = null) {
         val release = overrideRelease ?: when (val st = _updateState.value) {
             is AppUpdateState.Available -> st.release
             is AppUpdateState.Error -> st.release
@@ -2302,7 +2481,7 @@ class MainViewModel(
                 downloadedBytes = 0L,
                 totalBytes = release.sizeBytes
             )
-            val result = appUpdater.downloadAndVerifyUpdate(
+            val result = appUpdateManager.downloadAndVerifyUpdate(
                 release = release,
                 onProgress = { pct, downloaded, total ->
                     _updateState.value = AppUpdateState.Downloading(
@@ -2317,7 +2496,7 @@ class MainViewModel(
                 }
             )
             result.onSuccess { apkFile ->
-                val needsPermission = !AppUpdaterSecurity.canRequestPackageInstalls(appContext)
+                val needsPermission = !AppUpdateSecurity.canRequestPackageInstalls(appContext)
                 _updateState.value = AppUpdateState.ReadyToInstall(
                     release = release,
                     apkFile = apkFile,
@@ -2336,7 +2515,7 @@ class MainViewModel(
     fun refreshInstallPermissionState() {
         val st = _updateState.value
         if (st is AppUpdateState.ReadyToInstall) {
-            val needsPermission = !AppUpdaterSecurity.canRequestPackageInstalls(appContext)
+            val needsPermission = !AppUpdateSecurity.canRequestPackageInstalls(appContext)
             if (needsPermission != st.needsUnknownSourcesPermission) {
                 _updateState.value = st.copy(needsUnknownSourcesPermission = needsPermission)
             }
@@ -2346,14 +2525,21 @@ class MainViewModel(
     fun launchApkInstaller(context: Context): Boolean {
         val st = _updateState.value as? AppUpdateState.ReadyToInstall ?: return false
         return try {
-            if (!AppUpdaterSecurity.canRequestPackageInstalls(context)) {
+            val hostActivity = context as? MainActivity
+            if (hostActivity != null) {
+                val started = hostActivity.installDownloadedUpdate(st.apkFile)
+                _updateState.value = st.copy(
+                    needsUnknownSourcesPermission = !AppUpdateSecurity.canRequestPackageInstalls(context)
+                )
+                started
+            } else if (!AppUpdateSecurity.canRequestPackageInstalls(context)) {
                 _updateState.value = st.copy(needsUnknownSourcesPermission = true)
-                context.startActivity(AppUpdaterSecurity.buildManageUnknownSourcesIntent(context))
+                context.startActivity(AppUpdateSecurity.buildManageUnknownSourcesIntent(context))
                 emitSnackbar("يرجى تفعيل السماح بتثبيت التطبيقات ثم العودة للضغط على تثبيت الآن")
                 false
             } else {
                 _updateState.value = st.copy(needsUnknownSourcesPermission = false)
-                context.startActivity(AppUpdaterSecurity.buildInstallApkIntent(context, st.apkFile))
+                context.startActivity(AppUpdateSecurity.buildInstallApkIntent(context, st.apkFile))
                 true
             }
         } catch (e: Exception) {

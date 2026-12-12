@@ -528,7 +528,7 @@ fun SettingsScreen(
                                 OutlinedTextField(
                                     value = secretPassInput,
                                     onValueChange = { secretPassInput = it },
-                                    label = { Text("تحديث كلمة مرور الدخول الخاص") },
+                                    label = { Text("تعيين/تحديث كلمة مرور الدخول الخاص (8 أحرف+)") },
                                     singleLine = true,
                                     visualTransformation = PasswordVisualTransformation(),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -539,7 +539,7 @@ fun SettingsScreen(
                                 Button(
                                     onClick = {
                                         vm.updateSecretAccessPassword(secretPassInput)
-                                        if (secretPassInput.trim().length >= 3) {
+                                        if (secretPassInput.trim().length >= 8) {
                                             secretPassInput = ""
                                         }
                                     },

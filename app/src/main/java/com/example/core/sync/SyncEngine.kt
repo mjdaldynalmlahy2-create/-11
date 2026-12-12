@@ -505,6 +505,8 @@ class SyncEngine(
         }
     }
 
+    fun isSyncRunning(): Boolean = syncMutex.isLocked
+
     fun clearBanners() {
         _progress.value = _progress.value.copy(summaryBanner = null, conflictAlertCount = 0)
     }

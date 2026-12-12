@@ -23,14 +23,15 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
+import javax.net.ssl.HttpsURLConnection
 
-data class AppReleaseMetadata(
-    val packageId: String,
+data class AppUpdateInfo(
+    val packageId: String = BuildConfig.APPLICATION_ID,
     val versionCode: Long,
     val versionName: String,
-    val releaseNotes: String,
     val apkUrl: String,
     val sha256: String,
+    val releaseNotes: String,
     val signingCertSha256: String? = null,
     val mandatory: Boolean = false,
     val publishedAt: String = "",
@@ -53,36 +54,36 @@ sealed interface AppUpdateState {
     ) : AppUpdateState
 
     data class Available(
-        val release: AppReleaseMetadata,
+        val release: AppUpdateInfo,
         val currentVersionName: String,
         val currentVersionCode: Long,
         val checkedAtMillis: Long
     ) : AppUpdateState
 
     data class Downloading(
-        val release: AppReleaseMetadata,
+        val release: AppUpdateInfo,
         val progressPercent: Int,
         val downloadedBytes: Long,
         val totalBytes: Long
     ) : AppUpdateState
 
-    data class Verifying(val release: AppReleaseMetadata) : AppUpdateState
+    data class Verifying(val release: AppUpdateInfo) : AppUpdateState
 
     data class ReadyToInstall(
-        val release: AppReleaseMetadata,
+        val release: AppUpdateInfo,
         val apkFile: File,
         val needsUnknownSourcesPermission: Boolean
     ) : AppUpdateState
 
     data class Error(
         val message: String,
-        val release: AppReleaseMetadata? = null,
+        val release: AppUpdateInfo? = null,
         val isManual: Boolean = true
     ) : AppUpdateState
 }
 
 sealed interface UpdateCheckResult {
-    data class UpdateAvailable(val release: AppReleaseMetadata) : UpdateCheckResult
+    data class UpdateAvailable(val release: AppUpdateInfo) : UpdateCheckResult
     data object AlreadyUpToDate : UpdateCheckResult
     data object NoReleasePublishedYet : UpdateCheckResult
     data class Failed(val message: String) : UpdateCheckResult
@@ -94,22 +95,23 @@ fun interface ApkArchiveInspector {
 
 object DefaultApkArchiveInspector : ApkArchiveInspector {
     override fun inspect(context: Context, apkFile: File): ParsedApkArchive? {
-        return AppUpdaterSecurity.readPackageArchiveInfo(context, apkFile)?.let { info ->
+        return AppUpdateSecurity.readPackageArchiveInfo(context, apkFile)?.let { info ->
             ParsedApkArchive(
                 packageName = info.packageName.orEmpty(),
                 versionCode = PackageInfoCompat.getLongVersionCode(info),
-                signingCertSha256Set = AppUpdaterSecurity.extractSigningCertSha256Set(info)
+                signingCertSha256Set = AppUpdateSecurity.extractSigningCertSha256Set(info)
             )
         }
     }
 }
 
-object AppUpdaterSecurity {
-
+object AppUpdateSecurity {
     const val GITHUB_OWNER = "mjdaldynalmlahy2-create"
     const val GITHUB_REPO = "-11"
-    const val DEFAULT_UPDATE_METADATA_URL =
-        "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest/download/update.json"
+    const val RELEASE_API =
+        "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
+    const val RELEASE_ASSET_PREFIX =
+        "/$GITHUB_OWNER/$GITHUB_REPO/releases/download/"
 
     private val EXACT_TRUSTED_HOSTS = setOf(
         "github.com",
@@ -134,6 +136,15 @@ object AppUpdaterSecurity {
         return host.endsWith(".githubusercontent.com") && host.length > ".githubusercontent.com".length
     }
 
+    fun isReleaseAssetUrl(value: String, expectedName: String): Boolean = runCatching {
+        val uri = URI(value.trim())
+        uri.scheme.equals("https", ignoreCase = true) &&
+            uri.userInfo.isNullOrBlank() &&
+            uri.host?.equals("github.com", ignoreCase = true) == true &&
+            (uri.path ?: "").startsWith(RELEASE_ASSET_PREFIX) &&
+            (uri.path ?: "").substringAfterLast('/') == expectedName
+    }.getOrDefault(false)
+
     fun normalizeSha256(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
         return raw.trim()
@@ -151,11 +162,12 @@ object AppUpdaterSecurity {
     fun parseReleaseMetadataJson(
         jsonText: String,
         expectedPackageId: String = BuildConfig.APPLICATION_ID
-    ): AppReleaseMetadata {
+    ): AppUpdateInfo {
         val obj = runCatching { JSONObject(jsonText) }.getOrElse {
             throw IllegalArgumentException("ملف بيانات التحديث غير صالح.")
         }
         val packageId = obj.optString("packageId", expectedPackageId).trim()
+            .ifBlank { expectedPackageId }
         if (packageId != expectedPackageId) {
             throw IllegalArgumentException("معرّف الحزمة في التحديث ($packageId) لا يطابق التطبيق.")
         }
@@ -168,8 +180,8 @@ object AppUpdaterSecurity {
             throw IllegalArgumentException("اسم الإصدار (versionName) غير موجود في ملف التحديث.")
         }
         val apkUrl = obj.optString("apkUrl", "").trim()
-        if (!isTrustedGitHubUrl(apkUrl)) {
-            throw IllegalArgumentException("رابط تنزيل APK غير موثوق أو لا يستخدم HTTPS من GitHub.")
+        if (!isReleaseAssetUrl(apkUrl, "app-release.apk")) {
+            throw IllegalArgumentException("رابط تنزيل APK غير موثوق أو لا يطابق مستودع التطبيق.")
         }
         val sha256 = normalizeSha256(obj.optString("sha256", ""))
         if (!isValidSha256Hex(sha256)) {
@@ -181,15 +193,16 @@ object AppUpdaterSecurity {
             throw IllegalArgumentException("بصمة شهادة التوقيع في ملف التحديث غير صالحة.")
         }
         val releaseNotes = obj.optString("releaseNotes", "").trim()
-            .ifBlank { "تحسينات عامة وإصلاحات للأداء والاستقرار." }
+            .take(1200)
+            .ifBlank { "يتضمن هذا الإصدار تحسينات عامة وإصلاحات للأداء والاستقرار." }
 
-        return AppReleaseMetadata(
+        return AppUpdateInfo(
             packageId = packageId,
             versionCode = versionCode,
             versionName = versionName,
-            releaseNotes = releaseNotes,
             apkUrl = apkUrl,
             sha256 = sha256,
+            releaseNotes = releaseNotes,
             signingCertSha256 = normalizedCert,
             mandatory = obj.optBoolean("mandatory", false),
             publishedAt = obj.optString("publishedAt", "").trim(),
@@ -292,7 +305,7 @@ object AppUpdaterSecurity {
         context: Context,
         apkFile: File,
         updatesDir: File,
-        expectedRelease: AppReleaseMetadata,
+        expectedRelease: AppUpdateInfo,
         currentVersionCode: Long,
         installedCertDigests: Set<String> = getInstalledSigningCertSha256Set(context),
         archiveInspector: ApkArchiveInspector = DefaultApkArchiveInspector
@@ -386,21 +399,26 @@ object AppUpdaterSecurity {
     }
 }
 
-class AppUpdater(
+/**
+ * Unified auto-updater wired to `.github/workflows/release-android.yml`.
+ * Reads `releases/latest`, locates `update.json`, downloads `app-release.apk`,
+ * verifies GitHub HTTPS redirects, SHA-256, packageName, versionCode, and
+ * installed APK signing certificate before handing off to Android's installer.
+ */
+class AppUpdateManager(
     private val context: Context,
-    private val metadataUrl: String = AppUpdaterSecurity.DEFAULT_UPDATE_METADATA_URL,
+    private val releaseApiUrl: String = AppUpdateSecurity.RELEASE_API,
     private val currentVersionCode: Long = BuildConfig.VERSION_CODE.toLong(),
     private val expectedPackageId: String = BuildConfig.APPLICATION_ID,
     private val archiveInspector: ApkArchiveInspector = DefaultApkArchiveInspector
 ) {
-
     companion object {
-        private const val UPDATES_DIR_NAME = "updates"
+        private const val UPDATES_DIR_NAME = "app_updates"
         private const val MAX_REDIRECT_HOPS = 5
-        private const val MAX_METADATA_BYTES = 256 * 1024L
+        private const val MAX_METADATA_BYTES = 512L * 1024L
         private const val MAX_APK_BYTES = 200L * 1024L * 1024L
         private const val CONNECT_TIMEOUT_MS = 12_000
-        private const val READ_TIMEOUT_MS = 25_000
+        private const val READ_TIMEOUT_MS = 30_000
     }
 
     fun updatesDir(): File {
@@ -424,30 +442,73 @@ class AppUpdater(
 
     suspend fun checkForUpdate(): UpdateCheckResult = withContext(Dispatchers.IO) {
         try {
-            if (!AppUpdaterSecurity.isTrustedGitHubUrl(metadataUrl)) {
+            if (!AppUpdateSecurity.isTrustedGitHubUrl(releaseApiUrl)) {
                 return@withContext UpdateCheckResult.Failed("رابط التحقق من التحديثات غير موثوق.")
             }
-            val conn = openTrustedConnection(metadataUrl)
-            try {
-                val code = conn.responseCode
+            val releaseConn = openTrustedConnection(
+                initialUrl = releaseApiUrl,
+                acceptHeader = "application/vnd.github+json"
+            )
+            val releaseJsonText = try {
+                val code = releaseConn.responseCode
                 if (code == HttpURLConnection.HTTP_NOT_FOUND) {
                     return@withContext UpdateCheckResult.NoReleasePublishedYet
                 }
                 if (code !in 200..299) {
                     return@withContext UpdateCheckResult.Failed("تعذر الوصول لخادم التحديثات (HTTP $code).")
                 }
-                val body = readBoundedText(conn, MAX_METADATA_BYTES)
-                val release = AppUpdaterSecurity.parseReleaseMetadataJson(
-                    jsonText = body,
-                    expectedPackageId = expectedPackageId
-                )
-                if (AppUpdaterSecurity.isUpdateNewer(release.versionCode, currentVersionCode)) {
-                    UpdateCheckResult.UpdateAvailable(release)
-                } else {
-                    UpdateCheckResult.AlreadyUpToDate
-                }
+                readBoundedText(releaseConn, MAX_METADATA_BYTES)
             } finally {
-                conn.disconnect()
+                releaseConn.disconnect()
+            }
+
+            val releaseObj = JSONObject(releaseJsonText)
+            if (releaseObj.optBoolean("draft") || releaseObj.optBoolean("prerelease")) {
+                return@withContext UpdateCheckResult.AlreadyUpToDate
+            }
+            val assets = releaseObj.optJSONArray("assets")
+                ?: return@withContext UpdateCheckResult.NoReleasePublishedYet
+            val manifestAsset = (0 until assets.length())
+                .asSequence()
+                .mapNotNull { assets.optJSONObject(it) }
+                .firstOrNull { it.optString("name") == "update.json" }
+                ?: return@withContext UpdateCheckResult.NoReleasePublishedYet
+            val manifestUrl = manifestAsset.optString("browser_download_url").trim()
+            if (!AppUpdateSecurity.isReleaseAssetUrl(manifestUrl, "update.json")) {
+                return@withContext UpdateCheckResult.Failed("رابط بيانات التحديث (update.json) غير موثوق.")
+            }
+
+            val manifestConn = openTrustedConnection(
+                initialUrl = manifestUrl,
+                acceptHeader = "application/json"
+            )
+            val manifestBody = try {
+                val code = manifestConn.responseCode
+                if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                    return@withContext UpdateCheckResult.NoReleasePublishedYet
+                }
+                if (code !in 200..299) {
+                    return@withContext UpdateCheckResult.Failed("تعذر تنزيل بيانات التحديث (HTTP $code).")
+                }
+                readBoundedText(manifestConn, MAX_METADATA_BYTES)
+            } finally {
+                manifestConn.disconnect()
+            }
+
+            val release = AppUpdateSecurity.parseReleaseMetadataJson(
+                jsonText = manifestBody,
+                expectedPackageId = expectedPackageId
+            )
+            val installedVersion = runCatching {
+                val pkgInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+                PackageInfoCompat.getLongVersionCode(pkgInfo)
+            }.getOrDefault(currentVersionCode)
+            val effectiveInstalledVersion = maxOf(currentVersionCode, installedVersion)
+
+            if (AppUpdateSecurity.isUpdateNewer(release.versionCode, effectiveInstalledVersion)) {
+                UpdateCheckResult.UpdateAvailable(release)
+            } else {
+                UpdateCheckResult.AlreadyUpToDate
             }
         } catch (ce: CancellationException) {
             throw ce
@@ -457,24 +518,23 @@ class AppUpdater(
     }
 
     suspend fun downloadAndVerifyUpdate(
-        release: AppReleaseMetadata,
+        release: AppUpdateInfo,
         onProgress: (percent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit,
         onVerifying: () -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         val dir = updatesDir()
         val safeVersionTag = release.versionCode.toString()
-        val targetApk = File(dir, "family-expenses-$safeVersionTag.apk")
-        val tempFile = File(dir, "family-expenses-$safeVersionTag.apk.part")
-        if (!AppUpdaterSecurity.isPathStrictlyInsideDir(targetApk, dir) ||
-            !AppUpdaterSecurity.isPathStrictlyInsideDir(tempFile, dir)
+        val targetApk = File(dir, "update-$safeVersionTag.apk")
+        val tempFile = File(dir, "update-$safeVersionTag.apk.part")
+        if (!AppUpdateSecurity.isPathStrictlyInsideDir(targetApk, dir) ||
+            !AppUpdateSecurity.isPathStrictlyInsideDir(tempFile, dir)
         ) {
             return@withContext Result.failure(SecurityException("مسار حفظ التحديث غير صالح."))
         }
 
-        // Reuse already downloaded & verified APK if hash and signature match
         if (targetApk.exists()) {
             onVerifying()
-            val reuseCheck = AppUpdaterSecurity.verifyDownloadedApkIntegrity(
+            val reuseCheck = AppUpdateSecurity.verifyDownloadedApkIntegrity(
                 context = context,
                 apkFile = targetApk,
                 updatesDir = dir,
@@ -491,12 +551,15 @@ class AppUpdater(
         }
 
         cleanupStaleDownloads()
-        var conn: HttpURLConnection? = null
+        var conn: HttpsURLConnection? = null
         try {
-            if (!AppUpdaterSecurity.isTrustedGitHubUrl(release.apkUrl)) {
+            if (!AppUpdateSecurity.isReleaseAssetUrl(release.apkUrl, "app-release.apk")) {
                 return@withContext Result.failure(SecurityException("رابط تنزيل APK غير موثوق."))
             }
-            conn = openTrustedConnection(release.apkUrl)
+            conn = openTrustedConnection(
+                initialUrl = release.apkUrl,
+                acceptHeader = "application/octet-stream"
+            )
             val code = conn.responseCode
             if (code !in 200..299) {
                 return@withContext Result.failure(IOException("فشل تنزيل التحديث (HTTP $code)."))
@@ -510,7 +573,7 @@ class AppUpdater(
 
             conn.inputStream.use { input ->
                 FileOutputStream(tempFile).use { output ->
-                    val buffer = ByteArray(16 * 1024)
+                    val buffer = ByteArray(64 * 1024)
                     var downloaded = 0L
                     var lastReportedPct = -1
                     while (true) {
@@ -544,7 +607,7 @@ class AppUpdater(
             }
 
             onVerifying()
-            val verifyResult = AppUpdaterSecurity.verifyDownloadedApkIntegrity(
+            val verifyResult = AppUpdateSecurity.verifyDownloadedApkIntegrity(
                 context = context,
                 apkFile = targetApk,
                 updatesDir = dir,
@@ -572,19 +635,24 @@ class AppUpdater(
         }
     }
 
-    private fun openTrustedConnection(initialUrl: String): HttpURLConnection {
+    private fun openTrustedConnection(
+        initialUrl: String,
+        acceptHeader: String
+    ): HttpsURLConnection {
         var currentUrl = initialUrl
         for (hop in 0..MAX_REDIRECT_HOPS) {
-            if (!AppUpdaterSecurity.isTrustedGitHubUrl(currentUrl)) {
+            if (!AppUpdateSecurity.isTrustedGitHubUrl(currentUrl)) {
                 throw SecurityException("تم حظر توجيه غير موثوق أثناء الاتصال بخادم التحديثات.")
             }
             val url = URL(currentUrl)
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+            val conn = (url.openConnection() as? HttpsURLConnection)
+                ?: throw SecurityException("الاتصال الآمن عبر HTTPS مطلوب للتحديث.")
+            conn.apply {
                 instanceFollowRedirects = false
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
-                setRequestProperty("Accept", "application/json, application/octet-stream")
+                setRequestProperty("Accept", acceptHeader)
                 setRequestProperty("User-Agent", "FamilyExpenses-Android/${BuildConfig.VERSION_NAME}")
             }
             val status = conn.responseCode
@@ -602,7 +670,7 @@ class AppUpdater(
                     throw IOException("إعادة توجيه بدون عنوان وجهة.")
                 }
                 val resolved = URL(url, location).toString()
-                if (!AppUpdaterSecurity.isTrustedGitHubUrl(resolved)) {
+                if (!AppUpdateSecurity.isTrustedGitHubUrl(resolved)) {
                     throw SecurityException("تم رفض إعادة التوجيه إلى مضيف غير موثوق: $resolved")
                 }
                 currentUrl = resolved
@@ -613,13 +681,13 @@ class AppUpdater(
         throw IOException("تجاوز الحد الأقصى لإعادة التوجيه أثناء تحميل التحديث.")
     }
 
-    private fun readBoundedText(conn: HttpURLConnection, maxBytes: Long): String {
+    private fun readBoundedText(conn: HttpsURLConnection, maxBytes: Long): String {
         val declared = conn.contentLengthLong
         if (declared > maxBytes) {
             throw SecurityException("ملف بيانات التحديث أكبر من الحد المسموح.")
         }
         val out = ByteArrayOutputStream()
-        val buf = ByteArray(4096)
+        val buf = ByteArray(8 * 1024)
         var total = 0L
         conn.inputStream.use { input ->
             while (true) {

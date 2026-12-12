@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Intent
+import android.os.Looper
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -12,16 +13,15 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.core.common.AppUserSettings
 import com.example.core.database.NoteType
 import com.example.core.database.ReceivableType
-import com.example.core.update.AppReleaseMetadata
+import com.example.core.update.AppUpdateInfo
+import com.example.core.update.AppUpdateManager
+import com.example.core.update.AppUpdateSecurity
 import com.example.core.update.AppUpdateState
-import com.example.core.update.AppUpdater
-import com.example.core.update.AppUpdaterSecurity
 import com.example.core.update.ParsedApkArchive
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.FamilyExpensesTheme
 import com.example.ui.viewmodel.MainViewModel
-import android.os.Looper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -39,7 +39,7 @@ import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
-class AppUpdaterTest {
+class AppUpdateManagerTest {
 
     @get:Rule
     val composeRule = createComposeRule()
@@ -54,7 +54,7 @@ class AppUpdaterTest {
             app.repository.prefs.setDemoYearSeeded(false)
             app.repository.prefs.clearFamilySession()
         }
-        AppUpdater(app).cleanupStaleDownloads()
+        AppUpdateManager(app).cleanupStaleDownloads()
         shadowOf(Looper.getMainLooper()).idle()
     }
 
@@ -62,50 +62,83 @@ class AppUpdaterTest {
     private val validCert = "b".repeat(64)
 
     @Test
-    fun `trusted GitHub host allowlist enforces HTTPS and blocks spoofing`() {
-        assertTrue(AppUpdaterSecurity.isTrustedGitHubUrl("https://github.com/mjdaldynalmlahy2-create/-11/releases/latest/download/update.json"))
-        assertTrue(AppUpdaterSecurity.isTrustedGitHubUrl("https://objects.githubusercontent.com/github-production-release-asset-2e65be/app.apk"))
-        assertTrue(AppUpdaterSecurity.isTrustedGitHubUrl("https://release-assets.githubusercontent.com/some/path.apk"))
+    fun `trusted GitHub host allowlist and release asset URL validation block spoofing`() {
+        assertTrue(AppUpdateSecurity.isTrustedGitHubUrl("https://api.github.com/repos/mjdaldynalmlahy2-create/-11/releases/latest"))
+        assertTrue(AppUpdateSecurity.isTrustedGitHubUrl("https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.0.1/update.json"))
+        assertTrue(AppUpdateSecurity.isTrustedGitHubUrl("https://objects.githubusercontent.com/github-production-release-asset-2e65be/app.apk"))
+        assertTrue(AppUpdateSecurity.isTrustedGitHubUrl("https://release-assets.githubusercontent.com/some/path.apk"))
 
-        assertFalse(AppUpdaterSecurity.isTrustedGitHubUrl("http://github.com/mjdaldynalmlahy2-create/-11/releases/latest/download/update.json"))
-        assertFalse(AppUpdaterSecurity.isTrustedGitHubUrl("https://github.com.evil.com/update.json"))
-        assertFalse(AppUpdaterSecurity.isTrustedGitHubUrl("https://evil.com/update.json"))
-        assertFalse(AppUpdaterSecurity.isTrustedGitHubUrl("https://user@github.com/update.json"))
-        assertFalse(AppUpdaterSecurity.isTrustedGitHubUrl("file:///sdcard/app.apk"))
-        assertFalse(AppUpdaterSecurity.isTrustedGitHubUrl("javascript:alert(1)"))
+        assertTrue(
+            AppUpdateSecurity.isReleaseAssetUrl(
+                "https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.0.1/app-release.apk",
+                "app-release.apk"
+            )
+        )
+        assertTrue(
+            AppUpdateSecurity.isReleaseAssetUrl(
+                "https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.0.1/update.json",
+                "update.json"
+            )
+        )
+        assertFalse(
+            AppUpdateSecurity.isReleaseAssetUrl(
+                "https://github.com/other-user/-11/releases/download/v2.0.1/app-release.apk",
+                "app-release.apk"
+            )
+        )
+        assertFalse(
+            AppUpdateSecurity.isReleaseAssetUrl(
+                "https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.0.1/evil.apk",
+                "app-release.apk"
+            )
+        )
+
+        assertFalse(AppUpdateSecurity.isTrustedGitHubUrl("http://github.com/mjdaldynalmlahy2-create/-11/releases/latest/download/update.json"))
+        assertFalse(AppUpdateSecurity.isTrustedGitHubUrl("https://github.com.evil.com/update.json"))
+        assertFalse(AppUpdateSecurity.isTrustedGitHubUrl("https://evil.com/update.json"))
+        assertFalse(AppUpdateSecurity.isTrustedGitHubUrl("https://user@github.com/update.json"))
+        assertFalse(AppUpdateSecurity.isTrustedGitHubUrl("file:///sdcard/app.apk"))
+        assertFalse(AppUpdateSecurity.isTrustedGitHubUrl("javascript:alert(1)"))
     }
 
     @Test
-    fun `parseReleaseMetadataJson parses valid release and rejects mismatched package or bad hash`() {
-        val validJson = """
+    fun `parseReleaseMetadataJson parses release-android workflow update_json and rejects spoofing`() {
+        val workflowManifestJson = """
             {
-              "packageId": "${BuildConfig.APPLICATION_ID}",
-              "versionCode": 20100,
-              "versionName": "2.1.0",
-              "releaseNotes": "تحسينات في الأداء وإضافة التقارير الشهرية",
-              "apkUrl": "https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.1.0/family-expenses-2.1.0.apk",
+              "versionCode": 20001,
+              "versionName": "2.0.1",
+              "apkUrl": "https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.0.1/app-release.apk",
               "sha256": "$validSha",
-              "signingCertSha256": "$validCert",
-              "mandatory": false,
-              "sizeBytes": 12345678
+              "releaseNotes": "يتضمن هذا الإصدار تحسينات عامة وإصلاحات للأداء والاستقرار."
             }
         """.trimIndent()
 
-        val meta = AppUpdaterSecurity.parseReleaseMetadataJson(validJson)
-        assertEquals(20100L, meta.versionCode)
-        assertEquals("2.1.0", meta.versionName)
+        val meta = AppUpdateSecurity.parseReleaseMetadataJson(workflowManifestJson)
+        assertEquals(BuildConfig.APPLICATION_ID, meta.packageId)
+        assertEquals(20001L, meta.versionCode)
+        assertEquals("2.0.1", meta.versionName)
         assertEquals(validSha, meta.sha256)
-        assertEquals(validCert, meta.signingCertSha256)
-        assertTrue(AppUpdaterSecurity.isUpdateNewer(meta.versionCode, BuildConfig.VERSION_CODE.toLong()))
+        assertTrue(AppUpdateSecurity.isUpdateNewer(meta.versionCode, BuildConfig.VERSION_CODE.toLong()))
 
-        val wrongPkgJson = validJson.replace(BuildConfig.APPLICATION_ID, "com.other.evil")
-        assertTrue(runCatching { AppUpdaterSecurity.parseReleaseMetadataJson(wrongPkgJson) }.isFailure)
+        val wrongPkgJson = """
+            {
+              "packageId": "com.other.evil",
+              "versionCode": 20001,
+              "versionName": "2.0.1",
+              "apkUrl": "https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.0.1/app-release.apk",
+              "sha256": "$validSha"
+            }
+        """.trimIndent()
+        assertTrue(runCatching { AppUpdateSecurity.parseReleaseMetadataJson(wrongPkgJson) }.isFailure)
 
-        val badShaJson = validJson.replace(validSha, "short")
-        assertTrue(runCatching { AppUpdaterSecurity.parseReleaseMetadataJson(badShaJson) }.isFailure)
+        val badShaJson = workflowManifestJson.replace(validSha, "short")
+        assertTrue(runCatching { AppUpdateSecurity.parseReleaseMetadataJson(badShaJson) }.isFailure)
 
-        val httpUrlJson = validJson.replace("https://github.com", "http://github.com")
-        assertTrue(runCatching { AppUpdaterSecurity.parseReleaseMetadataJson(httpUrlJson) }.isFailure)
+        val httpUrlJson = workflowManifestJson.replace("https://github.com", "http://github.com")
+        assertTrue(runCatching { AppUpdateSecurity.parseReleaseMetadataJson(httpUrlJson) }.isFailure)
+
+        val wrongAssetNameJson = workflowManifestJson.replace("app-release.apk", "malware.apk")
+        assertTrue(runCatching { AppUpdateSecurity.parseReleaseMetadataJson(wrongAssetNameJson) }.isFailure)
     }
 
     @Test
@@ -115,20 +148,19 @@ class AppUpdaterTest {
         val apkFile = File(updatesDir, "update-20100.apk").apply {
             writeBytes("fake-apk-binary-content-for-integrity-check".toByteArray())
         }
-        val actualSha = AppUpdaterSecurity.computeSha256Hex(apkFile)
+        val actualSha = AppUpdateSecurity.computeSha256Hex(apkFile)
 
-        val release = AppReleaseMetadata(
+        val release = AppUpdateInfo(
             packageId = context.packageName,
             versionCode = BuildConfig.VERSION_CODE.toLong() + 100L,
             versionName = "2.1.0",
-            releaseNotes = "إصدار تجريبي",
-            apkUrl = "https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.1.0/app.apk",
+            apkUrl = "https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.1.0/app-release.apk",
             sha256 = actualSha,
+            releaseNotes = "إصدار تجريبي",
             signingCertSha256 = validCert
         )
 
-        // Happy path: matching sha256, packageName, higher versionCode, matching signing cert
-        val okResult = AppUpdaterSecurity.verifyDownloadedApkIntegrity(
+        val okResult = AppUpdateSecurity.verifyDownloadedApkIntegrity(
             context = context,
             apkFile = apkFile,
             updatesDir = updatesDir,
@@ -144,8 +176,7 @@ class AppUpdaterTest {
         }
         assertTrue("Expected APK verification to succeed", okResult.isSuccess)
 
-        // Mismatched signing key against installed app must be blocked
-        val wrongKeyResult = AppUpdaterSecurity.verifyDownloadedApkIntegrity(
+        val wrongKeyResult = AppUpdateSecurity.verifyDownloadedApkIntegrity(
             context = context,
             apkFile = apkFile,
             updatesDir = updatesDir,
@@ -162,8 +193,7 @@ class AppUpdaterTest {
         assertTrue(wrongKeyResult.isFailure)
         assertTrue(wrongKeyResult.exceptionOrNull() is SecurityException)
 
-        // Wrong SHA-256 must be rejected
-        val wrongShaResult = AppUpdaterSecurity.verifyDownloadedApkIntegrity(
+        val wrongShaResult = AppUpdateSecurity.verifyDownloadedApkIntegrity(
             context = context,
             apkFile = apkFile,
             updatesDir = updatesDir,
@@ -179,8 +209,7 @@ class AppUpdaterTest {
         }
         assertTrue(wrongShaResult.isFailure)
 
-        // Downgrade / equal versionCode must be rejected
-        val downgradeResult = AppUpdaterSecurity.verifyDownloadedApkIntegrity(
+        val downgradeResult = AppUpdateSecurity.verifyDownloadedApkIntegrity(
             context = context,
             apkFile = apkFile,
             updatesDir = updatesDir,
@@ -196,9 +225,8 @@ class AppUpdaterTest {
         }
         assertTrue(downgradeResult.isFailure)
 
-        // Path traversal outside updatesDir must be rejected
         val outsideFile = File(context.cacheDir, "outside.apk").apply { writeBytes(apkFile.readBytes()) }
-        val outsideResult = AppUpdaterSecurity.verifyDownloadedApkIntegrity(
+        val outsideResult = AppUpdateSecurity.verifyDownloadedApkIntegrity(
             context = context,
             apkFile = outsideFile,
             updatesDir = updatesDir,
@@ -221,12 +249,12 @@ class AppUpdaterTest {
     @Test
     fun `buildInstallApkIntent creates FileProvider URI with package archive MIME type`() {
         val context = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
-        val updater = AppUpdater(context)
-        val apkFile = File(updater.updatesDir(), "family-expenses-20100.apk").apply {
+        val manager = AppUpdateManager(context)
+        val apkFile = File(manager.updatesDir(), "update-20100.apk").apply {
             writeBytes(byteArrayOf(0x50, 0x4B, 0x03, 0x04))
         }
 
-        val intent = AppUpdaterSecurity.buildInstallApkIntent(context, apkFile)
+        val intent = AppUpdateSecurity.buildInstallApkIntent(context, apkFile)
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals("application/vnd.android.package-archive", intent.type)
         assertEquals("content", intent.data?.scheme)
@@ -242,7 +270,6 @@ class AppUpdaterTest {
             val context = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
             val repo = context.repository
 
-            // Seed user data: preferences, expense, receivable, note, and persistent attachment file
             repo.prefs.setMonthlyBudgetMinor(15_000_000L)
             repo.prefs.setVisitorName("مجد")
             val addedExpense = repo.addExpense(
@@ -272,16 +299,14 @@ class AppUpdaterTest {
             val attachmentsDir = File(context.filesDir, "attachments").apply { mkdirs() }
             val attachmentFile = File(attachmentsDir, "receipt_keep.jpg").apply { writeText("receipt-bytes-ok") }
 
-            // Stage old & new update APK inside cacheDir/updates and trigger cleanup
-            val updater = AppUpdater(context)
-            val oldApk = File(updater.updatesDir(), "family-expenses-19999.apk").apply { writeText("old") }
-            val newApk = File(updater.updatesDir(), "family-expenses-20100.apk").apply { writeText("new-verified-apk") }
-            updater.cleanupStaleDownloads(keepFile = newApk)
+            val manager = AppUpdateManager(context)
+            val oldApk = File(manager.updatesDir(), "update-19999.apk").apply { writeText("old") }
+            val newApk = File(manager.updatesDir(), "update-20100.apk").apply { writeText("new-verified-apk") }
+            manager.cleanupStaleDownloads(keepFile = newApk)
 
             assertFalse(oldApk.exists())
             assertTrue(newApk.exists())
 
-            // Verify all persisted user data & files survived intact
             val expensesAfter = repo.activeExpenses.first()
             assertTrue(expensesAfter.any { it.id == addedExpense.id && it.amountMinor == 850_000L })
             val receivablesAfter = repo.receivables.first()
@@ -301,16 +326,15 @@ class AppUpdaterTest {
 
     @Test
     fun `AppUpdateDialog displays release info, download progress, and install states`() {
-        val sampleRelease = AppReleaseMetadata(
+        val sampleRelease = AppUpdateInfo(
             packageId = BuildConfig.APPLICATION_ID,
             versionCode = 20100L,
             versionName = "2.1.0",
-            releaseNotes = "إضافة التحديث المباشر وحفظ كامل للبيانات",
-            apkUrl = "https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.1.0/app.apk",
-            sha256 = validSha
+            apkUrl = "https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.1.0/app-release.apk",
+            sha256 = validSha,
+            releaseNotes = "إضافة التحديث المباشر وحفظ كامل للبيانات"
         )
         var downloadClicks = 0
-        var installClicks = 0
 
         composeRule.setContent {
             FamilyExpensesTheme {
@@ -322,7 +346,7 @@ class AppUpdaterTest {
                         checkedAtMillis = System.currentTimeMillis()
                     ),
                     onDownloadClick = { downloadClicks++ },
-                    onInstallOrGrantPermissionClick = { installClicks++ },
+                    onInstallOrGrantPermissionClick = {},
                     onRetryClick = {},
                     onDismiss = {}
                 )
@@ -337,14 +361,14 @@ class AppUpdaterTest {
     }
 
     @Test
-    fun `AppUpdateDialog renders downloading progress and ready to install button`() {
-        val sampleRelease = AppReleaseMetadata(
+    fun `AppUpdateDialog renders ready to install button`() {
+        val sampleRelease = AppUpdateInfo(
             packageId = BuildConfig.APPLICATION_ID,
             versionCode = 20100L,
             versionName = "2.1.0",
-            releaseNotes = "تحديث جاهز",
-            apkUrl = "https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.1.0/app.apk",
-            sha256 = validSha
+            apkUrl = "https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.1.0/app-release.apk",
+            sha256 = validSha,
+            releaseNotes = "تحديث جاهز"
         )
         var installClicked = false
         val context = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()

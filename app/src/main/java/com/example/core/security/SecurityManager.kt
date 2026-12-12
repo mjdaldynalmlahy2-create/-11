@@ -21,10 +21,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
 
 private val Context.securityDataStore by preferencesDataStore(name = "family_security_store")
 
@@ -73,8 +76,13 @@ class SecurityManager(private val context: Context) {
         context.securityDataStore.edit { prefs ->
             val currentAttempts = (prefs[Keys.FAILED_ATTEMPTS] ?: 0) + 1
             val currentLevel = prefs[Keys.LOCKOUT_LEVEL] ?: 0
-            if (currentAttempts >= 5) {
-                val until = nowMillis + 10L * 60_000L
+            if (currentAttempts >= 3) {
+                val minutes = when (currentLevel) {
+                    0 -> 15L
+                    1 -> 30L
+                    else -> 60L
+                }
+                val until = nowMillis + minutes * 60_000L
                 prefs[Keys.FAILED_ATTEMPTS] = 0
                 prefs[Keys.LOCKED_UNTIL] = until
                 prefs[Keys.LOCKOUT_LEVEL] = currentLevel + 1
@@ -170,9 +178,18 @@ class SecurityManager(private val context: Context) {
         )
     }
 
+    suspend fun hasSecretAccessPassword(): Boolean {
+        val prefs = context.securityDataStore.data.first()
+        return !prefs[Keys.ENCRYPTED_SECRET_ACCESS_HASH].isNullOrBlank()
+    }
+
     suspend fun setSecretAccessPassword(password: String) {
-        val digestHex = iteratedSaltedSha256Hex(password.trim())
-        val encrypted = encryptWithKeystore(digestHex)
+        val trimmed = password.trim()
+        require(trimmed.length >= MIN_SECRET_PASSWORD_LENGTH) {
+            "يجب أن تتكون كلمة المرور من 8 أحرف على الأقل"
+        }
+        val payload = createSecretPasswordPayload(trimmed)
+        val encrypted = encryptWithKeystore(payload)
         context.securityDataStore.edit { it[Keys.ENCRYPTED_SECRET_ACCESS_HASH] = encrypted }
     }
 
@@ -180,25 +197,26 @@ class SecurityManager(private val context: Context) {
         val trimmed = password.trim()
         if (trimmed.isEmpty()) return false
         val prefs = context.securityDataStore.data.first()
-        val customEnc = prefs[Keys.ENCRYPTED_SECRET_ACCESS_HASH]
-        val expectedHex = if (!customEnc.isNullOrBlank()) {
-            decryptWithKeystore(customEnc) ?: return false
-        } else {
-            DEFAULT_SECRET_ACCESS_DIGEST_HEX
-        }
-        val actualHex = iteratedSaltedSha256Hex(trimmed)
-        val verified = MessageDigest.isEqual(
-            actualHex.toByteArray(Charsets.UTF_8),
-            expectedHex.toByteArray(Charsets.UTF_8)
-        )
+        val customEnc = prefs[Keys.ENCRYPTED_SECRET_ACCESS_HASH] ?: return false
+        if (customEnc.isBlank()) return false
 
-        // Migrate legacy digest-only values after a successful sign-in.
-        if (verified && !customEnc.isNullOrBlank() && ':' !in customEnc) {
-            runCatching { encryptWithKeystore(expectedHex) }.onSuccess { upgraded ->
-                context.securityDataStore.edit { it[Keys.ENCRYPTED_SECRET_ACCESS_HASH] = upgraded }
-            }
+        val storedPayload = decryptWithKeystore(customEnc) ?: return false
+        if (storedPayload.startsWith(SECRET_PASSWORD_FORMAT_PREFIX)) {
+            return verifySecretPasswordPayload(trimmed, storedPayload)
         }
-        return verified
+
+        // Older app versions stored a fixed-salt SHA-256 digest. Keep existing
+        // user-defined passwords working once, then migrate them to a random
+        // per-password salt and PBKDF2. No built-in/default password is accepted.
+        if (!storedPayload.matches(Regex("[0-9a-fA-F]{64}"))) return false
+        val legacyVerified = MessageDigest.isEqual(
+            legacySaltedSha256Hex(trimmed).toByteArray(Charsets.UTF_8),
+            storedPayload.toByteArray(Charsets.UTF_8)
+        )
+        if (legacyVerified) {
+            runCatching { setSecretAccessPassword(trimmed) }
+        }
+        return legacyVerified
     }
 
     enum class BiometricStatus {
@@ -297,7 +315,48 @@ class SecurityManager(private val context: Context) {
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
-    private fun iteratedSaltedSha256Hex(secret: String, salt: String = SECRET_ACCESS_SALT): String {
+    private fun createSecretPasswordPayload(secret: String): String {
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val hash = deriveSecretPasswordHash(secret, salt, PBKDF2_ITERATIONS)
+        return listOf(
+            SECRET_PASSWORD_FORMAT_PREFIX,
+            PBKDF2_ITERATIONS.toString(),
+            Base64.encodeToString(salt, Base64.NO_WRAP),
+            Base64.encodeToString(hash, Base64.NO_WRAP)
+        ).joinToString("$")
+    }
+
+    private fun verifySecretPasswordPayload(secret: String, payload: String): Boolean {
+        val parts = payload.split("$")
+        if (parts.size != 4 || parts[0] != SECRET_PASSWORD_FORMAT_PREFIX) return false
+        val iterations = parts[1].toIntOrNull() ?: return false
+        if (iterations !in MIN_PBKDF2_ITERATIONS..MAX_PBKDF2_ITERATIONS) return false
+        return try {
+            val salt = Base64.decode(parts[2], Base64.NO_WRAP)
+            val expected = Base64.decode(parts[3], Base64.NO_WRAP)
+            if (salt.size != 16 || expected.size != 32) return false
+            val actual = deriveSecretPasswordHash(secret, salt, iterations)
+            MessageDigest.isEqual(actual, expected)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun deriveSecretPasswordHash(secret: String, salt: ByteArray, iterations: Int): ByteArray {
+        val spec = PBEKeySpec(secret.toCharArray(), salt, iterations, 256)
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                .generateSecret(spec)
+                .encoded
+        } finally {
+            spec.clearPassword()
+        }
+    }
+
+    private fun legacySaltedSha256Hex(secret: String): String =
+        iteratedSaltedSha256Hex(secret, LEGACY_SECRET_ACCESS_SALT)
+
+    private fun iteratedSaltedSha256Hex(secret: String, salt: String = LEGACY_SECRET_ACCESS_SALT): String {
         val md = MessageDigest.getInstance("SHA-256")
         var bytes = md.digest("$salt:$secret".toByteArray(Charsets.UTF_8))
         repeat(9999) {
@@ -307,9 +366,12 @@ class SecurityManager(private val context: Context) {
     }
 
     companion object {
-        private const val SECRET_ACCESS_SALT = "fam_exp_secret_v2_salt_2026"
-        private const val DEFAULT_SECRET_ACCESS_DIGEST_HEX =
-            "e1ce5097f17b0e3cd38ecf08b6d6a041e35bf3561273da919cc5f4ef69a80768"
+        private const val MIN_SECRET_PASSWORD_LENGTH = 8
+        private const val SECRET_PASSWORD_FORMAT_PREFIX = "pbkdf2-sha256"
+        private const val PBKDF2_ITERATIONS = 310_000
+        private const val MIN_PBKDF2_ITERATIONS = 100_000
+        private const val MAX_PBKDF2_ITERATIONS = 600_000
+        private const val LEGACY_SECRET_ACCESS_SALT = "fam_exp_secret_v2_salt_2026"
         private const val MANAGER_ROLE_SALT = "fam_exp_manager_v1_salt_2026"
         private const val DEFAULT_MANAGER_ROLE_DIGEST_HEX =
             "07ba1596bd76d7c3f7395602a92e3358858d778b473ce359ecb629dc289f5cc5"

@@ -1,9 +1,15 @@
 package com.example
 
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageInstaller
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -22,8 +28,11 @@ import com.example.core.common.OrientationLock
 import com.example.ui.screens.MainAppRoot
 import com.example.ui.theme.FamilyExpensesTheme
 import com.example.ui.viewmodel.MainViewModel
+import java.io.File
 
 class MainActivity : FragmentActivity() {
+
+    private var pendingUpdateApk: File? = null
 
     private val viewModel: MainViewModel by viewModels {
         MainViewModel.Factory(application as FamilyExpensesApp)
@@ -111,6 +120,129 @@ class MainActivity : FragmentActivity() {
         handleIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        val pendingApk = pendingUpdateApk ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            packageManager.canRequestPackageInstalls()
+        ) {
+            pendingUpdateApk = null
+            launchUpdateInstaller(pendingApk)
+        }
+    }
+
+    /**
+     * Opens Android's official PackageInstaller session. The user must confirm the update.
+     * On Android 8+, the user may first need to allow installs from this app.
+     */
+    fun installDownloadedUpdate(apkFile: File): Boolean {
+        if (!apkFile.isFile) {
+            Toast.makeText(this, "ملف التحديث غير موجود", Toast.LENGTH_LONG).show()
+            return false
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !packageManager.canRequestPackageInstalls()
+        ) {
+            pendingUpdateApk = apkFile
+            val settingsIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(settingsIntent)
+            Toast.makeText(
+                this,
+                "اسمح لهذا التطبيق بتثبيت التحديث، ثم ارجع لإكمال العملية",
+                Toast.LENGTH_LONG
+            ).show()
+            return false
+        }
+
+        return launchUpdateInstaller(apkFile)
+    }
+
+    private fun launchUpdateInstaller(apkFile: File): Boolean {
+        var sessionId = -1
+        return try {
+            val installer = packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(
+                PackageInstaller.SessionParams.MODE_FULL_INSTALL
+            ).apply {
+                setAppPackageName(packageName)
+            }
+            sessionId = installer.createSession(params)
+            installer.openSession(sessionId).use { session ->
+                session.openWrite("base.apk", 0, apkFile.length()).use { output ->
+                    apkFile.inputStream().use { input -> input.copyTo(output) }
+                    session.fsync(output)
+                }
+
+                val callbackIntent = Intent(this, MainActivity::class.java).apply {
+                    action = ACTION_INSTALL_SESSION_STATUS
+                    putExtra(PackageInstaller.EXTRA_SESSION_ID, sessionId)
+                    addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        PendingIntent.FLAG_MUTABLE
+                    } else {
+                        0
+                    }
+                val callback = PendingIntent.getActivity(
+                    this,
+                    sessionId,
+                    callbackIntent,
+                    pendingFlags
+                )
+                session.commit(callback.intentSender)
+            }
+            true
+        } catch (error: Exception) {
+            if (sessionId >= 0) {
+                runCatching { packageManager.packageInstaller.abandonSession(sessionId) }
+            }
+            Toast.makeText(
+                this,
+                "تعذر بدء تثبيت التحديث: ${error.message ?: "خطأ غير معروف"}",
+                Toast.LENGTH_LONG
+            ).show()
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun handleInstallSessionStatus(intent: Intent?) {
+        if (intent?.action != ACTION_INSTALL_SESSION_STATUS) return
+
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val confirmationIntent = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                if (confirmationIntent != null) {
+                    confirmationIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(confirmationIntent)
+                } else {
+                    Toast.makeText(this, "افتح إشعار النظام لإكمال تثبيت التحديث", Toast.LENGTH_LONG).show()
+                }
+            }
+            PackageInstaller.STATUS_SUCCESS -> {
+                Toast.makeText(this, "تم تثبيت التحديث بنجاح", Toast.LENGTH_LONG).show()
+            }
+            else -> {
+                val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+                Toast.makeText(
+                    this,
+                    "لم يكتمل تثبيت التحديث: ${message ?: "تحقق من توافق التوقيع والإصدار"}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    companion object {
+        private const val ACTION_INSTALL_SESSION_STATUS =
+            "com.aistudio.familyexpenses.ACTION_INSTALL_SESSION_STATUS"
+    }
+
     override fun onStart() {
         super.onStart()
         (application as FamilyExpensesApp).soundManager.setAppForeground(true)
@@ -124,6 +256,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        handleInstallSessionStatus(intent)
         intent?.data?.let { uri ->
             viewModel.handleIncomingDeepLink(uri)
         }

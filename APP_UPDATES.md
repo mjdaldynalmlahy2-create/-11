@@ -1,119 +1,50 @@
-# نظام التحديث التلقائي المباشر لتطبيق «مصاريف العائلة» (GitHub Releases)
+# إعداد التحديث التلقائي لتطبيق مصاريف العائلة
 
-يعتمد التطبيق نظام تحديث ذاتي مباشر بصيغة APK من خلال **GitHub Releases** (دون Google Play)، مع التحقق الصارم من سلامة الملف وتطابق التوقيع الرقمي لضمان بقاء جميع البيانات والمصروفات والمرفقات والإعدادات دون أي فقدان.
+## كيف يعمل
+- عند فتح التطبيق (أو عند الضغط على «التحقق من وجود تحديث» من الإعدادات)، يستعلم التطبيق عبر `AppUpdateManager` عن أحدث إصدار منشور في GitHub Releases.
+- إذا كان رقم الإصدار المنشور (`versionCode`) أعلى من الإصدار المثبت، يظهر مربع التحديث بالعربية مع نسبة التقدم وحالة التحقق.
+- بعد اختيار «تحديث الآن»، ينزّل التطبيق ملف `app-release.apk` من مستودع هذا المشروع حصراً (`https://github.com/mjdaldynalmlahy2-create/-11/releases/download/...`) مع التحقق من إعادة التوجيه، وبصمة `SHA-256`، واسم الحزمة، ورقم الإصدار، وتطابق شهادة التوقيع الرقمي مع النسخة المثبتة.
+- بعد التحقق، يفتح التطبيق جلسة التثبيت الرسمية عبر Android `PackageInstaller` (ويطلب إذن التثبيت من هذا المصدر عند الحاجة ثم يكمل تلقائياً عند العودة). يجب على المستخدم تأكيد التثبيت؛ لا يسمح Android بتثبيت APK بصمت من هذا المسار.
+- لا يحذف التطبيق بيانات Room أو المرفقات أو الإعدادات. التحديث يستبدل ملفات التطبيق فقط إذا كان توقيع APK مطابقاً للتوقيع المثبت.
 
----
+## شرط التوقيع (مهم جداً)
+يجب استخدام **ملف keystore نفسه** في كل إصدار. لا تنشئ مفتاحاً جديداً لكل نسخة ولا ترفع ملف المفتاح إلى GitHub أو إلى المستودع.
 
-## 1. آلية عمل التحديث داخل التطبيق
+أضف الأسرار التالية من GitHub:
+Settings → Secrets and variables → Actions → New repository secret
 
-1. **التحقق التلقائي عند الفتح**:
-   عند فتح التطبيق، يتحقق `AppUpdater` تلقائياً من الملف:
-   ```text
-   https://github.com/mjdaldynalmlahy2-create/-11/releases/latest/download/update.json
-   ```
-2. **التحقق اليدوي من الإعدادات**:
-   في `الإعدادات الشاملة ← تحديثات التطبيق` يوجد زر **«التحقق من وجود تحديث»** مع عرض رقم الإصدار الحالي وحالة التحديث.
-3. **عرض نافذة التحديث**:
-   إذا كان `remote.versionCode > BuildConfig.VERSION_CODE` تظهر نافذة `AppUpdateDialog` تعرض رقم الإصدار الجديد والملاحظات وزر **«تحديث الآن»**.
-4. **التنزيل والتحقق الأمني الصارم**:
-   - يقتصر التنزيل وإعادة التوجيه (`HTTP 301/302/307/308`) على نطاقات `https://github.com` و`https://*.githubusercontent.com` فقط.
-   - يُحفظ الملف مؤقتاً داخل مجلد معزول `cacheDir/updates/`.
-   - يتم التحقق من:
-     1. تطابق بصمة **SHA-256** لملف الـ APK بالكامل.
-     2. تطابق **اسم الحزمة** (`com.aistudio.familyexpenses.mjkxqr`).
-     3. أن `versionCode` داخل ملف الـ APK يطابق الإصدار المعلن وأكبر من الإصدار المثبت.
-     4. **تطابق شهادة التوقيع الرقمي (Signing Certificate SHA-256)** بين ملف الـ APK الجديد والتطبيق المثبت فعلياً على الهاتف، مما يمنع أي تثبيت بمفتاح مختلف أو تالف.
-5. **التثبيت وحفظ البيانات**:
-   - يتحقق التطبيق من إذن `REQUEST_INSTALL_PACKAGES` (ويفتح صفحة السماح في إعدادات النظام تلقائياً عند الحاجة).
-   - يُشغّل مثبت Android الرسمي عبر `FileProvider` (`${applicationId}.fileprovider`).
-   - لأن الترقية تتم على نفس `applicationId` ونفس مفتاح التوقيع `upload` وبرقم `versionCode` أعلى، يحتفظ نظام Android تلقائياً بقاعدة بيانات **Room**، وملفات **المرفقات** (`filesDir`)، وإعدادات **DataStore**، وجلسة **Firebase Auth**.
-
----
-
-## 2. إنشاء مفتاح التوقيع الإنتاجي الثابت (يُنفّذ مرة واحدة على جهازك)
-
-> **تحذير أمني:** لا ترفع ملف `.jks` ولا كلمات المرور داخل GitHub Repository أو الكود إطلاقاً.
-
-نفّذ الأمر التالي على جهازك (Laptop/PC) لإنشاء مفتاح الإنتاج الثابت باسم alias مطابق لإعداد `app/build.gradle.kts` (`upload`):
-
-```bash
-keytool -genkeypair -v \
-  -keystore family-expenses-upload.jks \
-  -alias upload \
-  -keyalg RSA \
-  -keysize 2048 \
-  -validity 10000 \
-  -storetype PKCS12 \
-  -dname "CN=Majd Almalhy, O=FamilyExpenses, L=Sanaa, C=YE"
-```
-
-### حفظ نسخة احتياطية آمنة
-1. احتفظ بنسخة مشفرة من ملف `family-expenses-upload.jks` وكلمتي المرور (`STORE_PASSWORD` و`KEY_PASSWORD`) في مدير كلمات مرور موثوق + وحدة تخزين خارجية آمنة.
-2. لا تغيّر هذا المفتاح أبداً بعد تثبيت النسخة الأولى على الهاتف، لأن Android يرفض ترقية التطبيق إذا تغيّر مفتاح التوقيع.
-
-### استخراج قيمة Base64 لإضافتها في GitHub Secrets
-على Linux / macOS:
-```bash
-base64 -w 0 family-expenses-upload.jks
-```
-على Windows PowerShell:
-```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("family-expenses-upload.jks")) | Set-Clipboard
-```
-
----
-
-## 3. إعداد GitHub Secrets
-
-من صفحة المستودع على GitHub:
-**Settings ← Secrets and variables ← Actions ← New repository secret**
-
-أضف المتغيرات التالية:
-| الاسم | الوصف |
+| اسم السر | القيمة |
 |---|---|
-| `KEYSTORE_BASE64` | النص الناتج من تحويل ملف `.jks` إلى Base64 |
-| `STORE_PASSWORD` | كلمة مرور الـ Keystore |
-| `KEY_PASSWORD` | كلمة مرور المفتاح (`upload`) |
-| `GOOGLE_SERVICES_JSON_BASE64` | *(اختياري)* نسخة Base64 من `app/google-services.json` لربط Firebase أثناء البناء السحابي |
+| ANDROID_KEYSTORE_BASE64 | محتوى ملف JKS بعد تحويله إلى Base64 |
+| ANDROID_KEYSTORE_PASSWORD | كلمة مرور ملف JKS |
+| ANDROID_KEY_ALIAS | اسم alias داخل الملف؛ الإعداد المعتاد هو upload |
+| ANDROID_KEY_PASSWORD | كلمة مرور المفتاح |
 
----
+في Windows PowerShell لتحويل ملف JKS إلى Base64:
 
-## 4. خطوات إصدار نسخة جديدة مستقبلاً (الإجراء الدائم)
-
-كلما أضفت ميزة أو أصلحت مشكلة:
-
-1. افتح `app/build.gradle.kts` وارفع `versionCode` (مثلاً من `20000` إلى `20100`) وحدّث `versionName` (مثلاً `"2.1.0"`).
-   - **تذكير:** لا تغيّر `applicationId` أو `namespace` أو `signingConfigs` أبداً.
-2. ادفع التغييرات مع Tag يبدأ بـ `v` (مثلاً `v2.1.0`):
-   ```bash
-   git add .
-   git commit -m "Release v2.1.0"
-   git tag v2.1.0
-   git push origin main --tags
-   ```
-   *(أو شغّل Workflow **`Release Signed APK`** يدوياً من تبويب Actions مع إدخال ملاحظات الإصدار).*
-3. يقوم Workflow `.github/workflows/release-apk.yml` تلقائياً بما يلي:
-   - تشغيل جميع اختبارات الوحدة (`:app:testDebugUnitTest`).
-   - فك تشفير مفتاح التوقيع مؤقتاً وبناء `app-release.apk` موقّعاً.
-   - فحص التوقيع عبر `apksigner` واستخراج بصمة الشهادة وبصمة `SHA-256`.
-   - إنشاء ملف `update.json` ورفعه مع ملف الـ APK الموقّع إلى **GitHub Releases**.
-4. عند فتح التطبيق على الهاتف، سيكتشف النسخة الجديدة تلقائياً ويعرض تفاصيلها مع زر **«تحديث الآن»**.
-
----
-
-## 5. تنسيق ملف `update.json` المولّد تلقائياً
-
-```json
-{
-  "packageId": "com.aistudio.familyexpenses.mjkxqr",
-  "versionCode": 20100,
-  "versionName": "2.1.0",
-  "releaseNotes": "تحسينات وميزات جديدة",
-  "apkUrl": "https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.1.0/family-expenses-2.1.0.apk",
-  "sha256": "<64-hex-chars>",
-  "signingCertSha256": "<64-hex-chars>",
-  "mandatory": false,
-  "publishedAt": "2026-12-11T12:00:00Z",
-  "sizeBytes": 25000000
-}
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\path\family-expenses-release.jks"))
 ```
+
+انسخ الناتج إلى سر ANDROID_KEYSTORE_BASE64 فقط. احتفظ بنسخة احتياطية آمنة من ملف JKS وكلمات المرور خارج GitHub.
+
+**قبل نشر أول تحديث:** يجب أن يكون ملف JKS المستخدم هنا هو نفس المفتاح الذي وُقّعت به النسخة المثبتة على الهاتف. إذا لم يكن المفتاح مطابقاً، سيرفض Android التحديث. عند عدم توفر مفتاح النسخة الحالية، يلزم تثبيت أول نسخة موقّعة بالمفتاح الثابت مرة واحدة؛ وقد يتطلب ذلك تصدير البيانات احتياياً قبل إزالة النسخة القديمة.
+
+## نشر إصدار جديد من اللابتوب
+1. حدّث versionName الافتراضي في `app/build.gradle.kts` عند الحاجة، واحتفظ بتوافق رقم الإصدار.
+2. ادفع تغييراتك إلى المستودع.
+3. أنشئ tag بصيغة ثلاثية مثل `v2.0.1` وادفعه:
+   ```bash
+   git tag v2.0.1
+   git push origin v2.0.1
+   ```
+4. ينفذ ملف العمل `.github/workflows/release-android.yml` اختبارات الوحدة ويبني APK موقّعاً وينشر `app-release.apk` و`update.json` في GitHub Release.
+5. عند فتح التطبيق المثبت على الهاتف، يظهر إشعار التحديث عند توفر إصدار أعلى.
+
+يعتمد رقم Android `versionCode` على الصيغة `major * 10000 + minor * 100 + patch`؛ لذلك يجب زيادة رقم النسخة في كل إصدار منشور وعدم إعادة استخدام tag سابق.
+
+## ملاحظات
+- يجب أن يكون مستودع GitHub وGitHub Release متاحين للتطبيق عبر الإنترنت.
+- تنزيل APK من خارج Google Play قد يتطلب السماح لهذا التطبيق بتثبيت تطبيقات غير معروفة من إعدادات Android.
+- التثبيت يظل خاضعاً لموافقة المستخدم في شاشة Android.
+- ملف APK لا يثبت إلا إذا طابق اسم الحزمة `com.aistudio.familyexpenses.mjkxqr` وتوقيع النسخة المثبتة.

@@ -79,6 +79,14 @@ data class MigrationReconciliationReport(
 
 object ImportExportManager {
 
+    private const val MAX_SPREADSHEET_INPUT_BYTES = 32 * 1024 * 1024
+    private const val MAX_IMPORTED_ROWS = 100_000
+    private const val MAX_XLSX_COLUMNS = 512
+    private const val MAX_SHARED_STRINGS = 250_000
+    private const val MAX_XLSX_ENTRIES = 512
+    private const val MAX_XLSX_ENTRY_BYTES = 16 * 1024 * 1024
+    private const val MAX_XLSX_EXPANDED_BYTES = 24 * 1024 * 1024
+
     fun buildExcelFilename(nowMillis: Long = System.currentTimeMillis()): String {
         val cal = java.util.Calendar.getInstance().apply { timeInMillis = nowMillis }
         val y = cal.get(java.util.Calendar.YEAR)
@@ -266,7 +274,7 @@ object ImportExportManager {
         actorName: String,
         hiddenItems: Set<String>
     ): ImportPreviewResult {
-        val bytes = input.readBytes()
+        val bytes = readInputBounded(input, MAX_SPREADSHEET_INPUT_BYTES)
         val isZipXlsx = bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()
         val rows: List<List<String>> = if (isZipXlsx || fileName.endsWith(".xlsx", true)) {
             readFirstSheetFromXlsx(ByteArrayInputStream(bytes))
@@ -276,9 +284,28 @@ object ImportExportManager {
         return evaluateImportedRows(rows, existingExpenses, actorUid, actorName, hiddenItems)
     }
 
+    private fun readInputBounded(input: InputStream, maxBytes: Int): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+            require(total <= maxBytes) {
+                "حجم ملف الاستيراد يتجاوز الحد المسموح (32 ميجابايت)"
+            }
+            output.write(buffer, 0, count)
+        }
+        return output.toByteArray()
+    }
+
     private fun readCsvRows(text: String): List<List<String>> {
         val clean = text.removePrefix("\uFEFF")
-        val lines = clean.lines().filter { it.isNotBlank() }
+        val lines = clean.lineSequence().filter { it.isNotBlank() }.take(MAX_IMPORTED_ROWS + 1).toList()
+        require(lines.size <= MAX_IMPORTED_ROWS) {
+            "ملف الاستيراد يحتوي على عدد صفوف يتجاوز الحد المسموح"
+        }
         return lines.map { line ->
             val out = mutableListOf<String>()
             val cur = StringBuilder()
@@ -309,14 +336,43 @@ object ImportExportManager {
     private fun readFirstSheetFromXlsx(input: InputStream): List<List<String>> {
         val sharedStrings = mutableListOf<String>()
         var sheetBytes: ByteArray? = null
+        var expandedBytes = 0
+        var entryCount = 0
         ZipInputStream(input).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
+                entryCount++
+                require(entryCount <= MAX_XLSX_ENTRIES) {
+                    "ملف Excel يحتوي على عدد غير مسموح به من مكونات ZIP"
+                }
+
                 val name = entry.name
-                if (name == "xl/sharedStrings.xml") {
-                    sharedStrings.addAll(parseSharedStrings(zip.readBytes()))
-                } else if (name == "xl/worksheets/sheet1.xml") {
-                    sheetBytes = zip.readBytes()
+                val shouldCapture = name == "xl/sharedStrings.xml" ||
+                    name == "xl/worksheets/sheet1.xml"
+                val remainingBytes = MAX_XLSX_EXPANDED_BYTES - expandedBytes
+                require(remainingBytes > 0) {
+                    "حجم محتويات ملف Excel بعد فك الضغط يتجاوز الحد المسموح"
+                }
+                if (entry.size >= 0L) {
+                    require(entry.size <= MAX_XLSX_ENTRY_BYTES.toLong()) {
+                        "أحد مكونات ملف Excel أكبر من الحد المسموح"
+                    }
+                    require(entry.size <= remainingBytes.toLong()) {
+                        "حجم محتويات ملف Excel بعد فك الضغط يتجاوز الحد المسموح"
+                    }
+                }
+
+                val (bytes, consumed) = readZipEntryBounded(
+                    zip = zip,
+                    maxBytes = minOf(MAX_XLSX_ENTRY_BYTES, remainingBytes),
+                    capture = shouldCapture
+                )
+                expandedBytes += consumed
+                when (name) {
+                    "xl/sharedStrings.xml" -> if (bytes != null) {
+                        sharedStrings.addAll(parseSharedStrings(bytes))
+                    }
+                    "xl/worksheets/sheet1.xml" -> sheetBytes = bytes
                 }
                 zip.closeEntry()
                 entry = zip.nextEntry
@@ -324,6 +380,30 @@ object ImportExportManager {
         }
         val sb = sheetBytes ?: return emptyList()
         return parseWorksheetXml(sb, sharedStrings)
+    }
+
+    /**
+     * Reads each ZIP entry with explicit decompressed-size limits. Unneeded
+     * entries are consumed without retaining them in memory.
+     */
+    private fun readZipEntryBounded(
+        zip: ZipInputStream,
+        maxBytes: Int,
+        capture: Boolean
+    ): Pair<ByteArray?, Int> {
+        val output = if (capture) ByteArrayOutputStream() else null
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val count = zip.read(buffer)
+            if (count < 0) break
+            total += count
+            require(total <= maxBytes) {
+                "حجم محتويات ملف Excel بعد فك الضغط يتجاوز الحد المسموح"
+            }
+            output?.write(buffer, 0, count)
+        }
+        return output?.toByteArray() to total
     }
 
     private fun parseSharedStrings(bytes: ByteArray): List<String> {
@@ -344,6 +424,9 @@ object ImportExportManager {
                 }
                 XmlPullParser.END_TAG -> {
                     if (parser.name == "si") {
+                        require(list.size < MAX_SHARED_STRINGS) {
+                            "ملف Excel يحتوي على عدد نصوص مشتركه يتجاوز الحد المسموح"
+                        }
                         list.add(current.toString())
                         insideSi = false
                     }
@@ -388,11 +471,17 @@ object ImportExportManager {
                             raw
                         }
                         val targetIdx = colIndexFromRef(cellRef)
+                        require(targetIdx < MAX_XLSX_COLUMNS) {
+                            "ملف Excel يحتوي على عدد أعمدة يتجاوز الحد المسموح"
+                        }
                         while (currentRow.size < targetIdx) currentRow.add("")
                         currentRow.add(value.trim())
                     }
                 }
                 XmlPullParser.END_TAG -> if (parser.name == "row" && currentRow.any { it.isNotBlank() }) {
+                    require(rows.size < MAX_IMPORTED_ROWS) {
+                        "ملف Excel يحتوي على عدد صفوف يتجاوز الحد المسموح"
+                    }
                     rows.add(currentRow)
                 }
             }

@@ -152,7 +152,7 @@ class AuthAndDashboardUiTest {
   }
 
   @Test
-  fun `role passwords verify exact credentials and lock out for 10 minutes after 5 failed attempts`() {
+  fun `role passwords verify exact credentials and lock out for 15 minutes after 3 failed attempts`() {
     val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
     val security = SecurityManager(app)
 
@@ -166,13 +166,13 @@ class AuthAndDashboardUiTest {
 
     runBlocking(Dispatchers.IO) {
       val now = 1_700_000_000_000L
-      repeat(4) { attempt ->
+      repeat(2) { attempt ->
         val state = security.recordFailedAttempt(now + attempt * 1000L)
         assertFalse(state.isLocked(now + attempt * 1000L))
       }
-      val fifthState = security.recordFailedAttempt(now + 5000L)
-      assertTrue(fifthState.isLocked(now + 5000L))
-      assertEquals(10, fifthState.remainingMinutes(now + 5000L))
+      val thirdState = security.recordFailedAttempt(now + 3000L)
+      assertTrue(thirdState.isLocked(now + 3000L))
+      assertEquals(15, thirdState.remainingMinutes(now + 3000L))
     }
   }
 
@@ -321,28 +321,25 @@ class AuthAndDashboardUiTest {
   }
 
   @Test
-  fun `unlockSecretSingleUserMode validates password and logs visitor name`() {
+  fun `unlockSecretSingleUserMode rejects unset default password and enforces configured minimum length`() {
     val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
     val vm = MainViewModel(app, app.repository, app.soundManager)
 
-    vm.unlockSecretSingleUserMode("مجد الدين", "العائلة")
-    composeRule.waitUntil(timeoutMillis = 5000L) {
+    assertFalse(runBlocking(Dispatchers.IO) { app.repository.securityManager.hasSecretAccessPassword() })
+
+    vm.unlockSecretSingleUserMode("مجد الدين", "majdaldiin")
+    val deadline = System.currentTimeMillis() + 5000L
+    while (vm.authState.value.errorMessage == null && System.currentTimeMillis() < deadline) {
+      Thread.sleep(20)
       shadowOf(Looper.getMainLooper()).idle()
-      vm.authState.value.errorMessage != null
     }
     assertFalse(vm.authState.value.isSecretSingleUserMode)
     assertFalse(vm.authState.value.isAuthenticated)
+    assertNotNull(vm.authState.value.errorMessage)
 
-    vm.unlockSecretSingleUserMode("مجد الدين", "majdaldiin")
-    composeRule.waitUntil(timeoutMillis = 5000L) {
-      shadowOf(Looper.getMainLooper()).idle()
-      vm.authState.value.isSecretSingleUserMode
-    }
-    assertTrue(vm.authState.value.isAuthenticated)
-    assertEquals("مجد الدين", vm.authState.value.displayName)
-
-    val logs = runBlocking(Dispatchers.IO) { app.repository.activityLogs.first() }
-    assertTrue(logs.any { it.displayName == "مجد الدين" && it.role == "دخول خاص" })
+    assertTrue(runCatching {
+      runBlocking(Dispatchers.IO) { app.repository.securityManager.setSecretAccessPassword("short") }
+    }.isFailure)
   }
 
   @Test

@@ -67,7 +67,7 @@ import com.example.core.audio.ModalSoundEffect
 import com.example.core.audio.SoundEvent
 import com.example.core.common.MoneyUtils
 import com.example.core.database.ExpenseEntity
-import com.example.core.update.AppReleaseMetadata
+import com.example.core.update.AppUpdateInfo
 import com.example.core.update.AppUpdateState
 import com.example.domain.ImportPreviewResult
 import com.example.domain.MigrationReconciliationReport
@@ -538,7 +538,7 @@ fun AppUpdateDialog(
     onRetryClick: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val release: AppReleaseMetadata? = when (state) {
+    val release: AppUpdateInfo? = when (state) {
         is AppUpdateState.Available -> state.release
         is AppUpdateState.Downloading -> state.release
         is AppUpdateState.Verifying -> state.release
