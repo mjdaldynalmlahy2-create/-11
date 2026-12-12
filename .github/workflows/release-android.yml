@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-release-${{ github.ref }}
+  group: android-release-\${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -18,11 +18,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      KEYSTORE_PATH: ${{ runner.temp }}/family-expenses-release.jks
-      STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      GH_TOKEN: ${{ github.token }}
+      KEYSTORE_PATH: \${{ runner.temp }}/family-expenses-release.jks
+      STORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      KEY_PASSWORD: \${{ secrets.ANDROID_KEY_PASSWORD }}
+      KEY_ALIAS: \${{ secrets.ANDROID_KEY_ALIAS }}
+      GH_TOKEN: \${{ github.token }}
 
     steps:
       - name: Check out tagged source
@@ -49,22 +49,22 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Validate release tag and signing secrets
+      - name: Validate release tag and signing credentials
         shell: bash
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: \${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: \${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
           if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
             echo "Use a stable version tag like v2.0.1 (no beta/rc tags)." >&2
             exit 1
           fi
-          MAJOR="${BASH_REMATCH[1]}"
-          MINOR="${BASH_REMATCH[2]}"
-          PATCH="${BASH_REMATCH[3]}"
+          MAJOR="\${BASH_REMATCH[1]}"
+          MINOR="\${BASH_REMATCH[2]}"
+          PATCH="\${BASH_REMATCH[3]}"
           VERSION_NAME="$MAJOR.$MINOR.$PATCH"
           VERSION_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
           if (( VERSION_CODE <= 20000 || VERSION_CODE > 2100000000 )); then
@@ -72,15 +72,34 @@ jobs:
             exit 1
           fi
           for secret_name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD ANDROID_KEY_ALIAS; do
-            if [[ -z "${!secret_name:-}" ]]; then
+            if [[ -z "\${!secret_name:-}" ]]; then
               echo "Missing required GitHub Actions secret: $secret_name" >&2
               exit 1
             fi
           done
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
           test -s "$KEYSTORE_PATH"
-          echo "APP_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
-          echo "APP_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+
+          KEY_INFO="$(LC_ALL=C keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS")"
+          grep -q "PrivateKeyEntry" <<<"$KEY_INFO"
+          SIGNING_CERT_SHA256="$(awk -F': ' '/SHA256:/{print $2; exit}' <<<"$KEY_INFO" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "$SIGNING_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "Could not read a valid SHA-256 signing certificate fingerprint." >&2
+            exit 1
+          fi
+
+          CSR_PATH="$(mktemp)"
+          trap 'rm -f "$CSR_PATH"' EXIT
+          keytool -certreq -alias "$ANDROID_KEY_ALIAS" -keystore "$KEYSTORE_PATH" \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" -keypass "$ANDROID_KEY_PASSWORD" \
+            -file "$CSR_PATH" >/dev/null
+          test -s "$CSR_PATH"
+
+          {
+            echo "APP_VERSION_NAME=$VERSION_NAME"
+            echo "APP_VERSION_CODE=$VERSION_CODE"
+            echo "SIGNING_CERT_SHA256=$SIGNING_CERT_SHA256"
+          } >> "$GITHUB_ENV"
 
       - name: Run unit tests and assemble signed release APK
         run: |
@@ -91,22 +110,35 @@ jobs:
             --no-daemon --stacktrace
 
       - name: Verify APK signature and create update manifest
+        shell: bash
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
           test -s "$APK"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
+          SIGNATURE_INFO="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK" 2>&1)"
+          grep -q "Verifies" <<<"$SIGNATURE_INFO"
+          APK_CERT_SHA256="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print $2; exit}' <<<"$SIGNATURE_INFO" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if [[ "$APK_CERT_SHA256" != "$SIGNING_CERT_SHA256" ]]; then
+            echo "APK signing certificate does not match the validated release keystore." >&2
+            exit 1
+          fi
           APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
-          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/app-release.apk"
+          APK_URL="https://github.com/\${GITHUB_REPOSITORY}/releases/download/\${GITHUB_REF_NAME}/app-release.apk"
+          APK_SIZE="$(stat -c '%s' "$APK")"
+          PUBLISHED_AT="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
           MANIFEST="app/build/outputs/apk/release/update.json"
-          python3 - "$MANIFEST" "$APP_VERSION_CODE" "$APP_VERSION_NAME" "$APK_URL" "$APK_SHA256" <<'PY'
+          python3 - "$MANIFEST" "$APP_VERSION_CODE" "$APP_VERSION_NAME" "$APK_URL" "$APK_SHA256" "$SIGNING_CERT_SHA256" "$APK_SIZE" "$PUBLISHED_AT" <<'PY'
           import json, sys
-          path, version_code, version_name, apk_url, sha256 = sys.argv[1:]
+          path, version_code, version_name, apk_url, sha256, cert_sha256, size_bytes, published_at = sys.argv[1:]
           manifest = {
+              "packageId": "com.aistudio.familyexpenses.mjkxqr",
               "versionCode": int(version_code),
               "versionName": version_name,
               "apkUrl": apk_url,
               "sha256": sha256,
+              "signingCertSha256": cert_sha256,
+              "sizeBytes": int(size_bytes),
+              "publishedAt": published_at,
               "releaseNotes": "يتضمن هذا الإصدار تحسينات عامة وإصلاحات للأداء والاستقرار."
           }
           with open(path, "w", encoding="utf-8") as file:
