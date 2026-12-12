@@ -103,9 +103,10 @@ class AppUpdateManagerTest {
 
     @Test
     fun `parseReleaseMetadataJson parses release-android workflow update_json and rejects spoofing`() {
+        val newerVersionCode = BuildConfig.VERSION_CODE.toLong() + 1L
         val workflowManifestJson = """
             {
-              "versionCode": 20001,
+              "versionCode": $newerVersionCode,
               "versionName": "2.0.1",
               "apkUrl": "https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.0.1/app-release.apk",
               "sha256": "$validSha",
@@ -115,7 +116,7 @@ class AppUpdateManagerTest {
 
         val meta = AppUpdateSecurity.parseReleaseMetadataJson(workflowManifestJson)
         assertEquals(BuildConfig.APPLICATION_ID, meta.packageId)
-        assertEquals(20001L, meta.versionCode)
+        assertEquals(newerVersionCode, meta.versionCode)
         assertEquals("2.0.1", meta.versionName)
         assertEquals(validSha, meta.sha256)
         assertTrue(AppUpdateSecurity.isUpdateNewer(meta.versionCode, BuildConfig.VERSION_CODE.toLong()))
@@ -123,7 +124,7 @@ class AppUpdateManagerTest {
         val wrongPkgJson = """
             {
               "packageId": "com.other.evil",
-              "versionCode": 20001,
+              "versionCode": $newerVersionCode,
               "versionName": "2.0.1",
               "apkUrl": "https://github.com/mjdaldynalmlahy2-create/-11/releases/download/v2.0.1/app-release.apk",
               "sha256": "$validSha"
