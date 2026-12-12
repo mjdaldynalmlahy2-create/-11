@@ -1,6 +1,8 @@
 package com.example.core.security
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -199,10 +201,41 @@ class SecurityManager(private val context: Context) {
         return verified
     }
 
-    fun isBiometricAvailable(): Boolean {
+    enum class BiometricStatus {
+        AVAILABLE,
+        NONE_ENROLLED,
+        NO_HARDWARE,
+        UNAVAILABLE
+    }
+
+    private fun allowedAuthenticators(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        } else {
+            BiometricManager.Authenticators.BIOMETRIC_WEAK
+        }
+    }
+
+    fun getBiometricStatus(): BiometricStatus {
         val bm = BiometricManager.from(context)
-        val res = bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-        return res == BiometricManager.BIOMETRIC_SUCCESS
+        return when (bm.canAuthenticate(allowedAuthenticators())) {
+            BiometricManager.BIOMETRIC_SUCCESS -> BiometricStatus.AVAILABLE
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> BiometricStatus.NONE_ENROLLED
+            BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE,
+            BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE -> BiometricStatus.NO_HARDWARE
+            else -> BiometricStatus.UNAVAILABLE
+        }
+    }
+
+    fun isBiometricAvailable(): Boolean = getBiometricStatus() == BiometricStatus.AVAILABLE
+
+    fun biometricUnavailableReason(): String = when (getBiometricStatus()) {
+        BiometricStatus.AVAILABLE -> ""
+        BiometricStatus.NONE_ENROLLED -> "لم يتم تسجيل بصمة أو قفل شاشة في إعدادات الجهاز بعد"
+        BiometricStatus.NO_HARDWARE -> "هذا الجهاز لا يدعم مستشعر البصمة أو القياسات الحيوية"
+        BiometricStatus.UNAVAILABLE -> "التحقق بالبصمة غير متاح حالياً على هذا الجهاز"
     }
 
     fun showBiometricPrompt(
@@ -210,8 +243,14 @@ class SecurityManager(private val context: Context) {
         title: String = "التحقق من الهوية",
         subtitle: String = "استخدم البصمة أو قفل الجهاز للمتابعة",
         onSuccess: () -> Unit,
-        onError: (String) -> Unit
+        onError: (String) -> Unit,
+        onCancelled: () -> Unit = {},
+        onAttemptFailed: () -> Unit = {}
     ) {
+        if (!isBiometricAvailable()) {
+            onError(biometricUnavailableReason())
+            return
+        }
         val executor = ContextCompat.getMainExecutor(activity)
         val prompt = BiometricPrompt(
             activity,
@@ -222,23 +261,35 @@ class SecurityManager(private val context: Context) {
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    onError(errString.toString())
+                    if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                        errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                        errorCode == BiometricPrompt.ERROR_CANCELED
+                    ) {
+                        onCancelled()
+                    } else {
+                        onError(errString.toString().ifBlank { "تعذر التحقق بالبصمة" })
+                    }
                 }
 
                 override fun onAuthenticationFailed() {
-                    onError("لم يتم التعرف على البصمة")
+                    onAttemptFailed()
                 }
             }
         )
-        val info = BiometricPrompt.PromptInfo.Builder()
+        val builder = BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)
             .setSubtitle(subtitle)
-            .setAllowedAuthenticators(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
-            )
-            .build()
-        prompt.authenticate(info)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setAllowedAuthenticators(allowedAuthenticators())
+        } else {
+            builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+            builder.setNegativeButtonText("إلغاء")
+        }
+        runCatching {
+            prompt.authenticate(builder.build())
+        }.onFailure { err ->
+            onError(err.localizedMessage ?: "تعذر تشغيل نافذة البصمة على هذا الجهاز")
+        }
     }
 
     private fun sha256(raw: String): String {
@@ -317,3 +368,10 @@ class SecurityManager(private val context: Context) {
         }
     }
 }
+
+tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
+    is FragmentActivity -> this
+    is ContextWrapper -> baseContext.findFragmentActivity()
+    else -> null
+}
+

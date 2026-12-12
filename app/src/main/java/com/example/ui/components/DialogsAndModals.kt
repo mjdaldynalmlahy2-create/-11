@@ -15,10 +15,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,6 +30,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -55,12 +59,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.layout.sizeIn
+import com.example.BuildConfig
 import com.example.R
 import com.example.core.audio.LocalSoundManager
 import com.example.core.audio.ModalSoundEffect
 import com.example.core.audio.SoundEvent
 import com.example.core.common.MoneyUtils
 import com.example.core.database.ExpenseEntity
+import com.example.core.update.AppReleaseMetadata
+import com.example.core.update.AppUpdateState
 import com.example.domain.ImportPreviewResult
 import com.example.domain.MigrationReconciliationReport
 import com.example.domain.SharedBudgetPayload
@@ -521,3 +529,307 @@ fun MigrationReportDialog(
         confirmButton = { Button(onClick = onDismiss) { Text("تم") } }
     )
 }
+
+@Composable
+fun AppUpdateDialog(
+    state: AppUpdateState,
+    onDownloadClick: () -> Unit,
+    onInstallOrGrantPermissionClick: () -> Unit,
+    onRetryClick: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val release: AppReleaseMetadata? = when (state) {
+        is AppUpdateState.Available -> state.release
+        is AppUpdateState.Downloading -> state.release
+        is AppUpdateState.Verifying -> state.release
+        is AppUpdateState.ReadyToInstall -> state.release
+        is AppUpdateState.Error -> state.release
+        else -> null
+    }
+    val canDismiss = state !is AppUpdateState.Verifying
+    ModalSoundEffect()
+
+    Dialog(
+        onDismissRequest = { if (canDismiss) onDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = canDismiss,
+            dismissOnClickOutside = canDismiss
+        )
+    ) {
+        LuxuryDialogContainer {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .testTag("app_update_dialog"),
+                shape = RoundedCornerShape(24.dp),
+                tonalElevation = 8.dp
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    IslamicGeometricWatermark(
+                        modifier = Modifier.matchParentSize(),
+                        tint = MaterialTheme.colorScheme.primary,
+                        alpha = 0.04f
+                    )
+                    Column(
+                        modifier = Modifier
+                            .padding(20.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.SystemUpdate,
+                                contentDescription = "تحديث التطبيق",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (release != null) {
+                                        "يتوفر تحديث جديد (${release.versionName})"
+                                    } else {
+                                        "تحديث مصاريف العائلة"
+                                    },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "الإصدار الحالي: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (release != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "الإصدار الجديد: ${release.versionName} (#${release.versionCode})",
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = release.releaseNotes,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.VerifiedUser,
+                                            contentDescription = null,
+                                            tint = AppThemes.SafeGreen
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "تُفحص بصمة SHA-256 وتطابق التوقيع الرقمي وتبقى جميع بياناتك ومرفقاتك محفوظة.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        when (state) {
+                            is AppUpdateState.Checking -> {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                Text("جاري التحقق من أحدث إصدار على GitHub Releases...")
+                            }
+
+                            is AppUpdateState.Downloading -> {
+                                val pct = state.progressPercent.coerceIn(0, 100)
+                                val downloadedMb = state.downloadedBytes / (1024.0 * 1024.0)
+                                val totalMb = if (state.totalBytes > 0L) state.totalBytes / (1024.0 * 1024.0) else 0.0
+                                LinearProgressIndicator(
+                                    progress = { if (state.totalBytes > 0L) pct / 100f else 0f },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("update_download_progress")
+                                )
+                                Text(
+                                    text = if (totalMb > 0.0) {
+                                        "جاري تنزيل التحديث: $pct% (${"%.1f".format(downloadedMb)} / ${"%.1f".format(totalMb)} م.ب)"
+                                    } else {
+                                        "جاري تنزيل التحديث: ${"%.1f".format(downloadedMb)} م.ب"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            is AppUpdateState.Verifying -> {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                Text(
+                                    text = "جاري التحقق من بصمة SHA-256 واسم الحزمة وتطابق شهادة التوقيع...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+
+                            is AppUpdateState.ReadyToInstall -> {
+                                Surface(
+                                    color = AppThemes.SafeGreen.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (state.needsUnknownSourcesPermission) {
+                                            "تم تنزيل التحديث والتحقق من سلامته وتوقيعه بنجاح. يرجى تفعيل إذن تثبيت التطبيقات من هذا المصدر ثم الضغط على تثبيت."
+                                        } else {
+                                            "تم تنزيل التحديث والتحقق من SHA-256 وشهادة التوقيع بنجاح ✓ جاهز للتثبيت عبر مثبت Android الرسمي مع بقاء جميع بياناتك."
+                                        },
+                                        modifier = Modifier.padding(12.dp),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            is AppUpdateState.Error -> {
+                                Surface(
+                                    color = AppThemes.DangerRed.copy(alpha = 0.12f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = state.message,
+                                        modifier = Modifier.padding(12.dp),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = AppThemes.DangerRed
+                                    )
+                                }
+                            }
+
+                            is AppUpdateState.Available -> Unit
+                            is AppUpdateState.UpToDate -> {
+                                Text("أنت تستخدم أحدث إصدار من التطبيق (${state.currentVersionName}).")
+                            }
+                            AppUpdateState.Idle -> Unit
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            when (state) {
+                                is AppUpdateState.Available -> {
+                                    OutlinedButton(
+                                        onClick = onDismiss,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .sizeIn(minHeight = 48.dp)
+                                            .testTag("update_later_button")
+                                    ) {
+                                        Text(stringResource(R.string.update_later_button))
+                                    }
+                                    Button(
+                                        onClick = onDownloadClick,
+                                        modifier = Modifier
+                                            .weight(1.4f)
+                                            .sizeIn(minHeight = 48.dp)
+                                            .testTag("update_now_button")
+                                    ) {
+                                        Icon(Icons.Default.CloudDownload, contentDescription = null)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(stringResource(R.string.update_now_button))
+                                    }
+                                }
+
+                                is AppUpdateState.ReadyToInstall -> {
+                                    OutlinedButton(
+                                        onClick = onDismiss,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .sizeIn(minHeight = 48.dp)
+                                            .testTag("update_later_button")
+                                    ) {
+                                        Text(stringResource(R.string.update_later_button))
+                                    }
+                                    Button(
+                                        onClick = onInstallOrGrantPermissionClick,
+                                        modifier = Modifier
+                                            .weight(1.5f)
+                                            .sizeIn(minHeight = 48.dp)
+                                            .testTag(
+                                                if (state.needsUnknownSourcesPermission) {
+                                                    "grant_install_permission_button"
+                                                } else {
+                                                    "install_update_button"
+                                                }
+                                            )
+                                    ) {
+                                        Text(
+                                            if (state.needsUnknownSourcesPermission) {
+                                                "منح إذن التثبيت"
+                                            } else {
+                                                stringResource(R.string.update_install_button)
+                                            }
+                                        )
+                                    }
+                                }
+
+                                is AppUpdateState.Error -> {
+                                    OutlinedButton(
+                                        onClick = onDismiss,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .sizeIn(minHeight = 48.dp)
+                                            .testTag("update_later_button")
+                                    ) {
+                                        Text("إغلاق")
+                                    }
+                                    Button(
+                                        onClick = onRetryClick,
+                                        modifier = Modifier
+                                            .weight(1.3f)
+                                            .sizeIn(minHeight = 48.dp)
+                                            .testTag("update_retry_button")
+                                    ) {
+                                        Text("إعادة المحاولة")
+                                    }
+                                }
+
+                                is AppUpdateState.Downloading -> {
+                                    OutlinedButton(
+                                        onClick = onDismiss,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .sizeIn(minHeight = 48.dp)
+                                            .testTag("update_later_button")
+                                    ) {
+                                        Text("متابعة في الخلفية")
+                                    }
+                                }
+
+                                is AppUpdateState.Verifying -> Unit
+
+                                is AppUpdateState.Checking,
+                                is AppUpdateState.UpToDate,
+                                AppUpdateState.Idle -> {
+                                    Button(
+                                        onClick = onDismiss,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .sizeIn(minHeight = 48.dp)
+                                    ) {
+                                        Text("إغلاق")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

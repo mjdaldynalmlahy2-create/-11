@@ -13,6 +13,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.FamilyExpensesApp
 import com.example.R
 import com.example.core.ai.AiCustomizationProposal
@@ -51,6 +52,11 @@ import com.example.core.network.InviteDoc
 import com.example.core.network.MemberDoc
 import com.example.core.security.LockoutState
 import com.example.core.sync.SyncProgressState
+import com.example.core.update.AppReleaseMetadata
+import com.example.core.update.AppUpdateState
+import com.example.core.update.AppUpdater
+import com.example.core.update.AppUpdaterSecurity
+import com.example.core.update.UpdateCheckResult
 import com.example.data.FamilyExpensesRepository
 import com.example.domain.BudgetCalculator
 import com.example.domain.BudgetPlanRow
@@ -203,6 +209,11 @@ class MainViewModel(
     private val _appLocked = MutableStateFlow(false)
     val appLocked: StateFlow<Boolean> = _appLocked.asStateFlow()
 
+    private val _lockErrorMessage = MutableStateFlow<String?>(null)
+    val lockErrorMessage: StateFlow<String?> = _lockErrorMessage.asStateFlow()
+
+    private var isBiometricPromptActive = false
+
     private val _showSecurityDialog = MutableStateFlow(false)
     val showSecurityDialog: StateFlow<Boolean> = _showSecurityDialog.asStateFlow()
 
@@ -267,6 +278,15 @@ class MainViewModel(
 
     private val _lastAiUndoSnapshot = MutableStateFlow<AppUserSettings?>(null)
     val lastAiUndoSnapshot: StateFlow<AppUserSettings?> = _lastAiUndoSnapshot.asStateFlow()
+
+    private val appUpdater = AppUpdater(appContext)
+    private var autoUpdateCheckedOnce = false
+
+    private val _updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+    val updateState: StateFlow<AppUpdateState> = _updateState.asStateFlow()
+
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
 
     val settings: StateFlow<AppUserSettings> = repo.prefs.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppUserSettings())
@@ -583,7 +603,16 @@ class MainViewModel(
                 delay(1400L)
                 _splashDone.value = true
 
+                if (!autoUpdateCheckedOnce) {
+                    autoUpdateCheckedOnce = true
+                    checkForUpdates(isManual = false)
+                }
+
                 if ((u != null && (s.activeFamilyId.isNotBlank() || s.isOfflineLocalMode)) || s.isSecretSingleUserMode) {
+                    if (repo.securityManager.appLockEnabledFlow.first()) {
+                        _lockErrorMessage.value = null
+                        _appLocked.value = true
+                    }
                     if (s.activeRole != "VIEWER") {
                         runCatching { repo.seedFullYearDemoDataIfEligible() }
                     }
@@ -1144,7 +1173,8 @@ class MainViewModel(
 
     fun onEnterForeground() {
         viewModelScope.launch {
-            if (authState.value.isAuthenticated && repo.securityManager.shouldPromptAppLock()) {
+            if (!isBiometricPromptActive && authState.value.isAuthenticated && repo.securityManager.shouldPromptAppLock()) {
+                _lockErrorMessage.value = null
                 _appLocked.value = true
             }
         }
@@ -1156,16 +1186,34 @@ class MainViewModel(
         }
     }
 
+    fun clearLockError() {
+        _lockErrorMessage.value = null
+    }
+
     fun unlockWithBiometric(activity: FragmentActivity) {
+        if (isBiometricPromptActive) return
+        _lockErrorMessage.value = null
+        isBiometricPromptActive = true
         repo.securityManager.showBiometricPrompt(
             activity = activity,
             onSuccess = {
+                isBiometricPromptActive = false
+                _lockErrorMessage.value = null
                 soundManager?.play(SoundEvent.BIOMETRIC_OK)
                 _appLocked.value = false
             },
             onError = { msg ->
+                isBiometricPromptActive = false
+                _lockErrorMessage.value = msg
                 soundManager?.play(SoundEvent.LOGIN_FAIL)
                 emitSnackbar("⚠️ $msg")
+            },
+            onCancelled = {
+                isBiometricPromptActive = false
+                _lockErrorMessage.value = "تم إلغاء التحقق بالبصمة"
+            },
+            onAttemptFailed = {
+                _lockErrorMessage.value = "لم يتم التعرف على البصمة — حاول مجدداً"
             }
         )
     }
@@ -1174,18 +1222,23 @@ class MainViewModel(
         viewModelScope.launch {
             val lock = repo.securityManager.lockoutFlow.first()
             if (lock.isLocked()) {
+                val msg = "🔒 مقفل لمدة ${lock.remainingMinutes()} دقيقة"
+                _lockErrorMessage.value = msg
                 soundManager?.play(SoundEvent.LOGIN_FAIL)
-                emitSnackbar("🔒 مقفل لمدة ${lock.remainingMinutes()} دقيقة")
+                emitSnackbar(msg)
                 return@launch
             }
             if (repo.securityManager.verifyLocalPin(pin)) {
                 repo.securityManager.resetLockout()
+                _lockErrorMessage.value = null
                 soundManager?.play(SoundEvent.BIOMETRIC_OK)
                 _appLocked.value = false
             } else {
                 soundManager?.play(SoundEvent.LOGIN_FAIL)
                 val next = repo.securityManager.recordFailedAttempt()
-                emitSnackbar(if (next.isLocked()) "🔒 تم القفل لمدة ${next.remainingMinutes()} دقيقة" else "❌ رمز PIN غير صحيح")
+                val msg = if (next.isLocked()) "🔒 تم القفل لمدة ${next.remainingMinutes()} دقيقة" else "❌ رمز PIN غير صحيح"
+                _lockErrorMessage.value = msg
+                emitSnackbar(msg)
             }
         }
     }
@@ -1193,17 +1246,24 @@ class MainViewModel(
     fun verifyActionPinOrBiometric(activity: FragmentActivity?, pin: String?, onVerified: () -> Unit) {
         viewModelScope.launch {
             if (activity != null && repo.securityManager.isBiometricAvailable() && biometricEnabled.value) {
+                isBiometricPromptActive = true
                 repo.securityManager.showBiometricPrompt(
                     activity = activity,
                     title = "تأكيد العملية الحساسة",
                     subtitle = "تحقق من هويتك قبل حذف جميع البيانات",
                     onSuccess = {
+                        isBiometricPromptActive = false
                         soundManager?.play(SoundEvent.BIOMETRIC_OK)
                         onVerified()
                     },
                     onError = { msg ->
+                        isBiometricPromptActive = false
                         soundManager?.play(SoundEvent.LOGIN_FAIL)
                         emitSnackbar("⚠️ $msg")
+                    },
+                    onCancelled = {
+                        isBiometricPromptActive = false
+                        emitSnackbar("تم إلغاء التحقق بالبصمة")
                     }
                 )
                 return@launch
@@ -1616,8 +1676,38 @@ class MainViewModel(
     fun setTheme(id: String) = viewModelScope.launch { repo.prefs.setTheme(id) }
     fun setDarkMode(dark: Boolean) = viewModelScope.launch { repo.prefs.setDarkMode(dark) }
     fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { repo.prefs.setDynamicColor(enabled) }
-    fun setFontScale(scale: Float) = viewModelScope.launch { repo.prefs.setFontScale(scale) }
-    fun setUiZoom(zoom: Float) = viewModelScope.launch { repo.prefs.setUiZoom(zoom) }
+    fun setFontScale(scale: Float) = viewModelScope.launch {
+        if (settings.value.fontScaleLocked) return@launch
+        repo.prefs.setFontScale(scale)
+    }
+    fun resetFontScale() = viewModelScope.launch {
+        if (settings.value.fontScaleLocked) {
+            emitSnackbar("🔒 حجم الخط مقفل — افتح القفل أولاً")
+            return@launch
+        }
+        repo.prefs.setFontScale(1.0f)
+        emitSnackbar("↩️ تم إعادة ضبط حجم الخط إلى 100%")
+    }
+    fun setFontScaleLocked(locked: Boolean) = viewModelScope.launch {
+        repo.prefs.setFontScaleLocked(locked)
+        emitSnackbar(if (locked) "🔒 تم قفل حجم الخط" else "🔓 تم فتح قفل حجم الخط")
+    }
+    fun setUiZoom(zoom: Float) = viewModelScope.launch {
+        if (settings.value.uiZoomLocked) return@launch
+        repo.prefs.setUiZoom(zoom)
+    }
+    fun resetUiZoom() = viewModelScope.launch {
+        if (settings.value.uiZoomLocked) {
+            emitSnackbar("🔒 تكبير الواجهة مقفل — افتح القفل أولاً")
+            return@launch
+        }
+        repo.prefs.setUiZoom(1.0f)
+        emitSnackbar("↩️ تم إعادة ضبط تكبير الواجهة إلى 100%")
+    }
+    fun setUiZoomLocked(locked: Boolean) = viewModelScope.launch {
+        repo.prefs.setUiZoomLocked(locked)
+        emitSnackbar(if (locked) "🔒 تم قفل تكبير الواجهة" else "🔓 تم فتح قفل تكبير الواجهة")
+    }
     fun setUseArabicDigits(use: Boolean) = viewModelScope.launch { repo.prefs.setUseArabicDigits(use) }
     fun setShowHijriDate(show: Boolean) = viewModelScope.launch { repo.prefs.setShowHijriDate(show) }
     fun setFullscreenMode(full: Boolean) = viewModelScope.launch { repo.prefs.setFullscreenMode(full) }
@@ -1673,13 +1763,71 @@ class MainViewModel(
     fun setSmartNightEnabled(enabled: Boolean) = viewModelScope.launch { repo.prefs.setSmartNightEnabled(enabled) }
     fun setNightHours(startHour: Int, endHour: Int) = viewModelScope.launch { repo.prefs.setNightHours(startHour, endHour) }
 
-    fun setBiometricEnabled(enabled: Boolean) = viewModelScope.launch {
-        if (enabled && !repo.securityManager.isBiometricAvailable()) {
-            emitSnackbar("⚠️ البصمة أو قفل الشاشة غير مفعّل في إعدادات هذا الجهاز")
+    fun biometricUnavailableReason(): String = repo.securityManager.biometricUnavailableReason()
+
+    fun isBiometricAvailable(): Boolean = repo.securityManager.isBiometricAvailable()
+
+    fun testBiometricPrompt(activity: FragmentActivity) {
+        if (isBiometricPromptActive) return
+        isBiometricPromptActive = true
+        repo.securityManager.showBiometricPrompt(
+            activity = activity,
+            title = "اختبار البصمة",
+            subtitle = "ضع إصبعك أو استخدم قفل الجهاز للتأكد من جاهزية البصمة",
+            onSuccess = {
+                isBiometricPromptActive = false
+                soundManager?.play(SoundEvent.BIOMETRIC_OK)
+                emitSnackbar("✅ تم التحقق بالبصمة بنجاح")
+            },
+            onError = { msg ->
+                isBiometricPromptActive = false
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                emitSnackbar("⚠️ $msg")
+            },
+            onCancelled = {
+                isBiometricPromptActive = false
+            }
+        )
+    }
+
+    fun setBiometricEnabled(enabled: Boolean, activity: FragmentActivity? = null) = viewModelScope.launch {
+        if (!enabled) {
+            repo.securityManager.setBiometricEnabled(false)
+            emitSnackbar("تم تعطيل البصمة")
             return@launch
         }
-        repo.securityManager.setBiometricEnabled(enabled)
-        emitSnackbar(if (enabled) "👆 تم تفعيل التحقق بالبصمة" else "تم تعطيل البصمة")
+        if (!repo.securityManager.isBiometricAvailable()) {
+            emitSnackbar("⚠️ ${repo.securityManager.biometricUnavailableReason()}")
+            return@launch
+        }
+        if (activity != null) {
+            isBiometricPromptActive = true
+            repo.securityManager.showBiometricPrompt(
+                activity = activity,
+                title = "تفعيل التحقق بالبصمة",
+                subtitle = "أكّد هويتك بالبصمة لتفعيل القفل والعمليات الحساسة",
+                onSuccess = {
+                    isBiometricPromptActive = false
+                    viewModelScope.launch {
+                        repo.securityManager.setBiometricEnabled(true)
+                        soundManager?.play(SoundEvent.BIOMETRIC_OK)
+                        emitSnackbar("👆 تم التحقق وتفعيل البصمة بنجاح")
+                    }
+                },
+                onError = { msg ->
+                    isBiometricPromptActive = false
+                    soundManager?.play(SoundEvent.LOGIN_FAIL)
+                    emitSnackbar("⚠️ $msg")
+                },
+                onCancelled = {
+                    isBiometricPromptActive = false
+                    emitSnackbar("تم إلغاء تفعيل البصمة")
+                }
+            )
+        } else {
+            repo.securityManager.setBiometricEnabled(true)
+            emitSnackbar("👆 تم تفعيل التحقق بالبصمة")
+        }
     }
     fun setAppLockEnabled(enabled: Boolean) = viewModelScope.launch { repo.securityManager.setAppLockEnabled(enabled) }
     fun setFlagSecureEnabled(enabled: Boolean) = viewModelScope.launch { repo.securityManager.setFlagSecureEnabled(enabled) }
@@ -1944,8 +2092,8 @@ class MainViewModel(
             patch.themeId?.let { repo.prefs.setTheme(it) }
             patch.darkMode?.let { repo.prefs.setDarkMode(it) }
             patch.useDynamicColor?.let { repo.prefs.setDynamicColor(it) }
-            patch.fontScale?.let { repo.prefs.setFontScale(it) }
-            patch.uiZoom?.let { repo.prefs.setUiZoom(it) }
+            patch.fontScale?.let { if (!prev.fontScaleLocked) repo.prefs.setFontScale(it) }
+            patch.uiZoom?.let { if (!prev.uiZoomLocked) repo.prefs.setUiZoom(it) }
             patch.useArabicDigits?.let { repo.prefs.setUseArabicDigits(it) }
             patch.showHijriDate?.let { repo.prefs.setShowHijriDate(it) }
             patch.fullscreenMode?.let { repo.prefs.setFullscreenMode(it) }
@@ -2079,6 +2227,147 @@ class MainViewModel(
             repo.prefs.setCustomQuickButtons(updated)
             emitSnackbar("🗑️ تم حذف الزر المخصص")
         }
+    }
+
+    fun checkForUpdates(isManual: Boolean = true) {
+        val currentState = _updateState.value
+        if (currentState is AppUpdateState.Checking ||
+            currentState is AppUpdateState.Downloading ||
+            currentState is AppUpdateState.Verifying
+        ) {
+            if (isManual && currentState !is AppUpdateState.Checking) {
+                _showUpdateDialog.value = true
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            _updateState.value = AppUpdateState.Checking(isManual = isManual)
+            when (val res = appUpdater.checkForUpdate()) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    _updateState.value = AppUpdateState.Available(
+                        release = res.release,
+                        currentVersionName = BuildConfig.VERSION_NAME,
+                        currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
+                        checkedAtMillis = System.currentTimeMillis()
+                    )
+                    _showUpdateDialog.value = true
+                }
+                UpdateCheckResult.AlreadyUpToDate -> {
+                    _updateState.value = AppUpdateState.UpToDate(
+                        currentVersionName = BuildConfig.VERSION_NAME,
+                        currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
+                        checkedAtMillis = System.currentTimeMillis()
+                    )
+                    if (isManual) {
+                        emitSnackbar("✅ التطبيق على أحدث إصدار (${BuildConfig.VERSION_NAME})")
+                    }
+                }
+                UpdateCheckResult.NoReleasePublishedYet -> {
+                    _updateState.value = AppUpdateState.UpToDate(
+                        currentVersionName = BuildConfig.VERSION_NAME,
+                        currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
+                        checkedAtMillis = System.currentTimeMillis()
+                    )
+                    if (isManual) {
+                        emitSnackbar("ℹ️ لا توجد إصدارات منشورة بعد على GitHub Releases")
+                    }
+                }
+                is UpdateCheckResult.Failed -> {
+                    _updateState.value = AppUpdateState.Error(
+                        message = res.message,
+                        release = null,
+                        isManual = isManual
+                    )
+                    if (isManual) {
+                        emitSnackbar("⚠️ ${res.message}")
+                    }
+                }
+            }
+        }
+    }
+
+    fun startUpdateDownload(overrideRelease: AppReleaseMetadata? = null) {
+        val release = overrideRelease ?: when (val st = _updateState.value) {
+            is AppUpdateState.Available -> st.release
+            is AppUpdateState.Error -> st.release
+            else -> null
+        } ?: return
+
+        viewModelScope.launch {
+            _showUpdateDialog.value = true
+            _updateState.value = AppUpdateState.Downloading(
+                release = release,
+                progressPercent = 0,
+                downloadedBytes = 0L,
+                totalBytes = release.sizeBytes
+            )
+            val result = appUpdater.downloadAndVerifyUpdate(
+                release = release,
+                onProgress = { pct, downloaded, total ->
+                    _updateState.value = AppUpdateState.Downloading(
+                        release = release,
+                        progressPercent = pct,
+                        downloadedBytes = downloaded,
+                        totalBytes = total
+                    )
+                },
+                onVerifying = {
+                    _updateState.value = AppUpdateState.Verifying(release)
+                }
+            )
+            result.onSuccess { apkFile ->
+                val needsPermission = !AppUpdaterSecurity.canRequestPackageInstalls(appContext)
+                _updateState.value = AppUpdateState.ReadyToInstall(
+                    release = release,
+                    apkFile = apkFile,
+                    needsUnknownSourcesPermission = needsPermission
+                )
+            }.onFailure { err ->
+                _updateState.value = AppUpdateState.Error(
+                    message = err.localizedMessage ?: "تعذر تنزيل التحديث أو التحقق منه.",
+                    release = release,
+                    isManual = true
+                )
+            }
+        }
+    }
+
+    fun refreshInstallPermissionState() {
+        val st = _updateState.value
+        if (st is AppUpdateState.ReadyToInstall) {
+            val needsPermission = !AppUpdaterSecurity.canRequestPackageInstalls(appContext)
+            if (needsPermission != st.needsUnknownSourcesPermission) {
+                _updateState.value = st.copy(needsUnknownSourcesPermission = needsPermission)
+            }
+        }
+    }
+
+    fun launchApkInstaller(context: Context): Boolean {
+        val st = _updateState.value as? AppUpdateState.ReadyToInstall ?: return false
+        return try {
+            if (!AppUpdaterSecurity.canRequestPackageInstalls(context)) {
+                _updateState.value = st.copy(needsUnknownSourcesPermission = true)
+                context.startActivity(AppUpdaterSecurity.buildManageUnknownSourcesIntent(context))
+                emitSnackbar("يرجى تفعيل السماح بتثبيت التطبيقات ثم العودة للضغط على تثبيت الآن")
+                false
+            } else {
+                _updateState.value = st.copy(needsUnknownSourcesPermission = false)
+                context.startActivity(AppUpdaterSecurity.buildInstallApkIntent(context, st.apkFile))
+                true
+            }
+        } catch (e: Exception) {
+            emitSnackbar("⚠️ تعذر فتح مثبت Android: ${e.localizedMessage ?: "خطأ غير متوقع"}")
+            false
+        }
+    }
+
+    fun openUpdateDialog() {
+        _showUpdateDialog.value = true
+    }
+
+    fun dismissUpdateDialog() {
+        _showUpdateDialog.value = false
     }
 
     fun emitSnackbar(msg: String) {

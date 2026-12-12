@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import com.example.R
 import com.example.core.security.LockoutState
+import com.example.core.security.findFragmentActivity
 import com.example.ui.components.IslamicGeometricWatermark
 import com.example.ui.components.LuxuryDialogContainer
 import com.example.ui.components.pressScale
@@ -846,14 +847,28 @@ private fun SecretSinglePersonLoginDialog(
 fun AppLockOverlayScreen(
     biometricEnabled: Boolean,
     lockoutState: LockoutState,
+    lockErrorMessage: String? = null,
     onUnlockWithPin: (String) -> Unit,
     onUnlockWithBiometric: (FragmentActivity) -> Unit
 ) {
     val context = LocalContext.current
-    val fragActivity = context as? FragmentActivity
+    val fragActivity = remember(context) { context.findFragmentActivity() }
     var pin by remember { mutableStateOf("") }
+    var autoPrompted by remember { mutableStateOf(false) }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    androidx.compose.runtime.LaunchedEffect(biometricEnabled, fragActivity, lockoutState.lockedUntilMillis) {
+        if (biometricEnabled && fragActivity != null && !lockoutState.isLocked() && !autoPrompted) {
+            autoPrompted = true
+            onUnlockWithBiometric(fragActivity)
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("app_lock_overlay"),
+        color = MaterialTheme.colorScheme.background
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -868,31 +883,67 @@ fun AppLockOverlayScreen(
             if (lockoutState.isLocked()) {
                 Text("⏳ مقفل مؤقتاً (${lockoutState.remainingMinutes()} دقيقة)", color = AppThemes.DangerRed)
             } else {
+                if (biometricEnabled && fragActivity != null) {
+                    Button(
+                        onClick = { onUnlockWithBiometric(fragActivity) },
+                        modifier = Modifier
+                            .widthIn(max = 320.dp)
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("app_lock_biometric_button")
+                    ) {
+                        Icon(Icons.Default.Fingerprint, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("الفتح بالبصمة", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { pin = it },
                     label = { Text("رمز الأمان PIN") },
+                    singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth()
+                    modifier = Modifier
+                        .widthIn(max = 320.dp)
+                        .fillMaxWidth()
+                        .testTag("app_lock_pin_input")
                 )
                 Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = { onUnlockWithPin(pin) },
-                    modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth().height(48.dp)
-                ) {
-                    Text("فتح القفل")
-                }
                 if (biometricEnabled && fragActivity != null) {
-                    Spacer(Modifier.height(10.dp))
                     OutlinedButton(
-                        onClick = { onUnlockWithBiometric(fragActivity) },
-                        modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth().height(48.dp)
+                        onClick = { onUnlockWithPin(pin) },
+                        modifier = Modifier
+                            .widthIn(max = 320.dp)
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("app_lock_pin_submit_button")
                     ) {
-                        Icon(Icons.Default.Fingerprint, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("الفتح بالبصمة")
+                        Text("فتح القفل بالرمز")
                     }
+                } else {
+                    Button(
+                        onClick = { onUnlockWithPin(pin) },
+                        modifier = Modifier
+                            .widthIn(max = 320.dp)
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("app_lock_pin_submit_button")
+                    ) {
+                        Text("فتح القفل")
+                    }
+                }
+                if (!lockErrorMessage.isNullOrBlank()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = lockErrorMessage,
+                        color = AppThemes.DangerRed,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag("app_lock_error_text")
+                    )
                 }
             }
         }

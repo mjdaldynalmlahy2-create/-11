@@ -99,7 +99,9 @@ data class AppUserSettings(
     val darkMode: Boolean = false,
     val useDynamicColor: Boolean = false,
     val fontScale: Float = 1.0f,
+    val fontScaleLocked: Boolean = false,
     val uiZoom: Float = 1.0f,
+    val uiZoomLocked: Boolean = false,
     val useArabicDigits: Boolean = false,
     val showHijriDate: Boolean = false,
     val fullscreenMode: Boolean = false,
@@ -175,7 +177,9 @@ class AppPreferences(private val context: Context) {
         val DARK_MODE = booleanPreferencesKey("dark_mode")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val FONT_SCALE = floatPreferencesKey("font_scale")
+        val FONT_SCALE_LOCKED = booleanPreferencesKey("font_scale_locked")
         val UI_ZOOM = floatPreferencesKey("ui_zoom")
+        val UI_ZOOM_LOCKED = booleanPreferencesKey("ui_zoom_locked")
         val ARABIC_DIGITS = booleanPreferencesKey("arabic_digits")
         val HIJRI_DATE = booleanPreferencesKey("hijri_date")
         val FULLSCREEN = booleanPreferencesKey("fullscreen")
@@ -239,7 +243,9 @@ class AppPreferences(private val context: Context) {
             darkMode = p[K.DARK_MODE] ?: false,
             useDynamicColor = p[K.DYNAMIC_COLOR] ?: false,
             fontScale = p[K.FONT_SCALE] ?: 1.0f,
+            fontScaleLocked = p[K.FONT_SCALE_LOCKED] ?: false,
             uiZoom = p[K.UI_ZOOM] ?: 1.0f,
+            uiZoomLocked = p[K.UI_ZOOM_LOCKED] ?: false,
             useArabicDigits = p[K.ARABIC_DIGITS] ?: false,
             showHijriDate = p[K.HIJRI_DATE] ?: false,
             fullscreenMode = p[K.FULLSCREEN] ?: false,
@@ -311,7 +317,9 @@ class AppPreferences(private val context: Context) {
     suspend fun setDarkMode(dark: Boolean) = context.appPrefsStore.edit { it[K.DARK_MODE] = dark }
     suspend fun setDynamicColor(enabled: Boolean) = context.appPrefsStore.edit { it[K.DYNAMIC_COLOR] = enabled }
     suspend fun setFontScale(scale: Float) = context.appPrefsStore.edit { it[K.FONT_SCALE] = scale.coerceIn(0.8f, 1.5f) }
+    suspend fun setFontScaleLocked(locked: Boolean) = context.appPrefsStore.edit { it[K.FONT_SCALE_LOCKED] = locked }
     suspend fun setUiZoom(zoom: Float) = context.appPrefsStore.edit { it[K.UI_ZOOM] = zoom.coerceIn(0.5f, 2.0f) }
+    suspend fun setUiZoomLocked(locked: Boolean) = context.appPrefsStore.edit { it[K.UI_ZOOM_LOCKED] = locked }
     suspend fun setUseArabicDigits(use: Boolean) = context.appPrefsStore.edit { it[K.ARABIC_DIGITS] = use }
     suspend fun setShowHijriDate(show: Boolean) = context.appPrefsStore.edit { it[K.HIJRI_DATE] = show }
     suspend fun setFullscreenMode(full: Boolean) = context.appPrefsStore.edit { it[K.FULLSCREEN] = full }
@@ -385,7 +393,9 @@ class AppPreferences(private val context: Context) {
             it[K.DARK_MODE] = snapshot.darkMode
             it[K.DYNAMIC_COLOR] = snapshot.useDynamicColor
             it[K.FONT_SCALE] = snapshot.fontScale
+            it[K.FONT_SCALE_LOCKED] = snapshot.fontScaleLocked
             it[K.UI_ZOOM] = snapshot.uiZoom
+            it[K.UI_ZOOM_LOCKED] = snapshot.uiZoomLocked
             it[K.ARABIC_DIGITS] = snapshot.useArabicDigits
             it[K.HIJRI_DATE] = snapshot.showHijriDate
             it[K.FULLSCREEN] = snapshot.fullscreenMode

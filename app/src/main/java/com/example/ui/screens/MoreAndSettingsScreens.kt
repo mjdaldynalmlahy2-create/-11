@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -35,16 +37,22 @@ import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SpeakerNotes
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -84,8 +92,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.R
 import com.example.core.audio.LocalSoundManager
 import com.example.core.audio.SoundEvent
@@ -103,6 +111,8 @@ import com.example.core.database.RecurrenceFreq
 import com.example.core.database.RecurringTemplateEntity
 import com.example.core.network.InviteDoc
 import com.example.core.network.MemberDoc
+import com.example.core.security.findFragmentActivity
+import com.example.core.update.AppUpdateState
 import com.example.domain.DiagnosticCheckResult
 import com.example.domain.DiagnosticStatus
 import com.example.domain.DuplicateGroup
@@ -137,6 +147,7 @@ fun MoreMenuScreen(
     settings: AppUserSettings,
     deletedCount: Int,
     conflictCount: Int,
+    listState: LazyListState = rememberLazyListState(),
     onNavigate: (MoreSubRoute) -> Unit,
     onOpenConflicts: () -> Unit,
     onSyncNow: () -> Unit
@@ -163,6 +174,7 @@ fun MoreMenuScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize().testTag("more_menu_screen"),
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -302,12 +314,14 @@ fun SettingsScreen(
     biometricEnabled: Boolean,
     appLockEnabled: Boolean,
     flagSecureEnabled: Boolean,
+    listState: LazyListState = rememberLazyListState(),
     onOpenSoundSettings: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val fragActivity = context as? FragmentActivity
+    val fragActivity = remember(context) { context.findFragmentActivity() }
     val hasLocalPin by vm.hasLocalPin.collectAsStateWithLifecycle()
+    val updateState by vm.updateState.collectAsStateWithLifecycle()
     var monthlyBudgetStr by remember(settings.monthlyBudgetMinor) {
         mutableStateOf(if (settings.monthlyBudgetMinor > 0L) (settings.monthlyBudgetMinor / 100L).toString() else "")
     }
@@ -326,7 +340,11 @@ fun SettingsScreen(
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .testTag("settings_lazy_list"),
             contentPadding = PaddingValues(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -361,12 +379,35 @@ fun SettingsScreen(
             // 2. Display & Accessibility
             item {
                 Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("🎨 العرض والتخصيص", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("حجم الخط: ${(settings.fontScale * 100).roundToInt()}%")
-                        Slider(value = settings.fontScale, onValueChange = { vm.setFontScale(it) }, valueRange = 0.8f..1.5f)
-                        Text("تكبير الواجهة: ${(settings.uiZoom * 100).roundToInt()}%")
-                        Slider(value = settings.uiZoom, onValueChange = { vm.setUiZoom(it) }, valueRange = 0.5f..2.0f)
+                        DisplayScaleControlRow(
+                            title = "حجم الخط",
+                            percentText = "${(settings.fontScale * 100).roundToInt()}%",
+                            value = settings.fontScale,
+                            valueRange = 0.8f..1.5f,
+                            locked = settings.fontScaleLocked,
+                            sliderTag = "font_scale_slider",
+                            resetTag = "font_scale_reset_button",
+                            lockTag = "font_scale_lock_button",
+                            onValueChange = vm::setFontScale,
+                            onReset = vm::resetFontScale,
+                            onToggleLock = { vm.setFontScaleLocked(!settings.fontScaleLocked) }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        DisplayScaleControlRow(
+                            title = "تكبير الواجهة",
+                            percentText = "${(settings.uiZoom * 100).roundToInt()}%",
+                            value = settings.uiZoom,
+                            valueRange = 0.5f..2.0f,
+                            locked = settings.uiZoomLocked,
+                            sliderTag = "ui_zoom_slider",
+                            resetTag = "ui_zoom_reset_button",
+                            lockTag = "ui_zoom_lock_button",
+                            onValueChange = vm::setUiZoom,
+                            onReset = vm::resetUiZoom,
+                            onToggleLock = { vm.setUiZoomLocked(!settings.uiZoomLocked) }
+                        )
                         SettingSwitchRow("أرقام عربية (١٢٣)", settings.useArabicDigits) { vm.setUseArabicDigits(it) }
                         SettingSwitchRow("إظهار التاريخ الهجري", settings.showHijriDate) { vm.setShowHijriDate(it) }
                         SettingSwitchRow("وضع ملء الشاشة", settings.fullscreenMode) { vm.setFullscreenMode(it) }
@@ -424,8 +465,41 @@ fun SettingsScreen(
                 Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("🔐 الأمان والخصوصية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        SettingSwitchRow("قفل التطبيق عند العودة (>30ث)", appLockEnabled) { vm.setAppLockEnabled(it) }
-                        SettingSwitchRow("تفعيل البصمة للعمليات الحساسة", biometricEnabled) { vm.setBiometricEnabled(it) }
+                        SettingSwitchRow(
+                            label = "قفل التطبيق عند الفتح والعودة (>30ث)",
+                            checked = appLockEnabled,
+                            switchTestTag = "app_lock_switch"
+                        ) { vm.setAppLockEnabled(it) }
+                        SettingSwitchRow(
+                            label = "تفعيل البصمة للفتح والعمليات الحساسة",
+                            checked = biometricEnabled,
+                            switchTestTag = "biometric_switch"
+                        ) { vm.setBiometricEnabled(it, fragActivity) }
+                        val biometricHint = remember(biometricEnabled) {
+                            if (vm.isBiometricAvailable()) {
+                                "البصمة وقفل الجهاز جاهزان للاستخدام على هذا الهاتف"
+                            } else {
+                                vm.biometricUnavailableReason()
+                            }
+                        }
+                        Text(
+                            text = biometricHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (vm.isBiometricAvailable()) MaterialTheme.colorScheme.onSurfaceVariant else AppThemes.WarnAmber
+                        )
+                        if (biometricEnabled && fragActivity != null) {
+                            OutlinedButton(
+                                onClick = { vm.testBiometricPrompt(fragActivity) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .sizeIn(minHeight = 48.dp)
+                                    .testTag("test_biometric_button")
+                            ) {
+                                Icon(Icons.Default.Fingerprint, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("اختبار التحقق بالبصمة الآن")
+                            }
+                        }
                         SettingSwitchRow("منع لقطات الشاشة (FLAG_SECURE)", flagSecureEnabled) { vm.setFlagSecureEnabled(it) }
                         if (settings.activeRole == "OWNER") {
                             SettingSwitchRow(
@@ -528,7 +602,59 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. Danger Zone
+            // 6. App Updates (GitHub Releases)
+            item {
+                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "🔄 ${stringResource(R.string.update_section_title)}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "الإصدار الحالي: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        val updateStatusSummary = when (val st = updateState) {
+                            is AppUpdateState.Checking -> "جاري التحقق من توفر تحديث جديد..."
+                            is AppUpdateState.Available -> "يتوفر تحديث جديد: ${st.release.versionName} (#${st.release.versionCode})"
+                            is AppUpdateState.Downloading -> "جاري تنزيل التحديث: ${st.progressPercent}%"
+                            is AppUpdateState.Verifying -> "جاري التحقق من بصمة SHA-256 وشهادة التوقيع..."
+                            is AppUpdateState.ReadyToInstall -> "التحديث جاهز للتثبيت (${st.release.versionName})"
+                            is AppUpdateState.UpToDate -> "التطبيق على أحدث إصدار"
+                            is AppUpdateState.Error -> "تعذر التحقق: ${st.message}"
+                            AppUpdateState.Idle -> "التحديث المباشر عبر GitHub Releases مع التحقق من SHA-256 والتوقيع."
+                        }
+                        Text(
+                            text = updateStatusSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = {
+                                when (updateState) {
+                                    is AppUpdateState.Available,
+                                    is AppUpdateState.Downloading,
+                                    is AppUpdateState.Verifying,
+                                    is AppUpdateState.ReadyToInstall -> vm.openUpdateDialog()
+                                    else -> vm.checkForUpdates(isManual = true)
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .sizeIn(minHeight = 48.dp)
+                                .testTag("check_update_button")
+                        ) {
+                            Icon(Icons.Default.SystemUpdate, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.update_check_button))
+                        }
+                    }
+                }
+            }
+
+            // 7. Danger Zone
             if (settings.activeRole == "OWNER") {
                 item {
                     Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
@@ -560,6 +686,71 @@ fun SettingsScreen(
                 }
             },
             onDismiss = { showDeleteAllDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun DisplayScaleControlRow(
+    title: String,
+    percentText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    locked: Boolean,
+    sliderTag: String,
+    resetTag: String,
+    lockTag: String,
+    onValueChange: (Float) -> Unit,
+    onReset: () -> Unit,
+    onToggleLock: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (locked) "$title: $percentText 🔒" else "$title: $percentText",
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(
+                    onClick = onReset,
+                    enabled = !locked && kotlin.math.abs(value - 1.0f) > 0.005f,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .sizeIn(minHeight = 48.dp)
+                        .testTag(resetTag)
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = "إعادة ضبط $title", modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("إعادة ضبط", style = MaterialTheme.typography.labelMedium)
+                }
+                FilterChip(
+                    selected = locked,
+                    onClick = onToggleLock,
+                    label = { Text(if (locked) "مقفل" else "إقفال") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (locked) Icons.Default.Lock else Icons.Default.LockOpen,
+                            contentDescription = if (locked) "فتح قفل $title" else "إقفال $title",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier
+                        .sizeIn(minHeight = 48.dp)
+                        .testTag(lockTag)
+                )
+            }
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            enabled = !locked,
+            valueRange = valueRange,
+            modifier = Modifier.testTag(sliderTag)
         )
     }
 }

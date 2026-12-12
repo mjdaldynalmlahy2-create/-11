@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -54,6 +55,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,6 +73,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.audio.LocalSoundManager
@@ -78,7 +83,9 @@ import com.example.core.audio.SoundEvent
 import com.example.core.common.CustomQuickButton
 import com.example.core.database.BudgetChangeSource
 import com.example.core.database.ExpenseEntity
+import com.example.core.update.AppUpdateState
 import com.example.domain.BudgetCalculator
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.ConflictResolutionDialog
 import com.example.ui.components.FloatingCopyrightStamp
 import com.example.ui.components.ImportPreviewDialog
@@ -117,51 +124,80 @@ fun MainAppRoot(
     val settings by vm.settings.collectAsStateWithLifecycle()
     val lockout by vm.lockoutState.collectAsStateWithLifecycle()
     val appLocked by vm.appLocked.collectAsStateWithLifecycle()
+    val lockErrorMessage by vm.lockErrorMessage.collectAsStateWithLifecycle()
     val biometricEnabled by vm.biometricEnabled.collectAsStateWithLifecycle()
+    val updateState by vm.updateState.collectAsStateWithLifecycle()
+    val showUpdateDialog by vm.showUpdateDialog.collectAsStateWithLifecycle()
 
-    if (!splashDone || !authState.initialized) {
-        SplashScreen()
-        return
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.refreshInstallPermissionState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val hasCloudWorkspace = !authState.firebaseUid.isNullOrBlank() &&
         (authState.isOfflineLocalMode || settings.activeFamilyId.isNotBlank())
     val hasVerifiedSecretLocal = authState.isSecretSingleUserMode
-    if (!hasCloudWorkspace && !hasVerifiedSecretLocal) {
-        AuthAndJoinScreen(
-            authState = authState,
-            lockoutState = lockout,
-            activeFamilyId = settings.activeFamilyId,
-            onGoogleSignIn = vm::onGoogleSignInClicked,
-            onCreateFamily = vm::createNewFamily,
-            onViewerLogin = vm::enterAsViewer,
-            onContinueOffline = vm::continueOfflineLocalMode,
-            onSecretSingleUserLogin = vm::unlockSecretSingleUserMode,
-            onSignOut = vm::signOut
+
+    when {
+        !splashDone || !authState.initialized -> {
+            SplashScreen()
+        }
+        !hasCloudWorkspace && !hasVerifiedSecretLocal -> {
+            AuthAndJoinScreen(
+                authState = authState,
+                lockoutState = lockout,
+                activeFamilyId = settings.activeFamilyId,
+                onGoogleSignIn = vm::onGoogleSignInClicked,
+                onCreateFamily = vm::createNewFamily,
+                onViewerLogin = vm::enterAsViewer,
+                onContinueOffline = vm::continueOfflineLocalMode,
+                onSecretSingleUserLogin = vm::unlockSecretSingleUserMode,
+                onSignOut = vm::signOut
+            )
+        }
+        settings.activeRole == "VIEWER" && settings.blockViewers -> {
+            BlockedViewersScreen(onSignOut = { vm.signOut(context) })
+        }
+        appLocked -> {
+            AppLockOverlayScreen(
+                biometricEnabled = biometricEnabled,
+                lockoutState = lockout,
+                lockErrorMessage = lockErrorMessage,
+                onUnlockWithPin = vm::unlockWithPin,
+                onUnlockWithBiometric = vm::unlockWithBiometric
+            )
+        }
+        else -> {
+            AuthenticatedMainContent(
+                vm = vm,
+                initialOpenAdd = initialOpenAdd,
+                initialOpenExpenses = initialOpenExpenses
+            )
+        }
+    }
+
+    if (splashDone && authState.initialized && showUpdateDialog) {
+        AppUpdateDialog(
+            state = updateState,
+            onDownloadClick = { vm.startUpdateDownload() },
+            onInstallOrGrantPermissionClick = { vm.launchApkInstaller(context) },
+            onRetryClick = {
+                val release = (updateState as? AppUpdateState.Error)?.release
+                if (release != null) {
+                    vm.startUpdateDownload(release)
+                } else {
+                    vm.checkForUpdates(isManual = true)
+                }
+            },
+            onDismiss = vm::dismissUpdateDialog
         )
-        return
     }
-
-    if (settings.activeRole == "VIEWER" && settings.blockViewers) {
-        BlockedViewersScreen(onSignOut = { vm.signOut(context) })
-        return
-    }
-
-    if (appLocked) {
-        AppLockOverlayScreen(
-            biometricEnabled = biometricEnabled,
-            lockoutState = lockout,
-            onUnlockWithPin = vm::unlockWithPin,
-            onUnlockWithBiometric = vm::unlockWithBiometric
-        )
-        return
-    }
-
-    AuthenticatedMainContent(
-        vm = vm,
-        initialOpenAdd = initialOpenAdd,
-        initialOpenExpenses = initialOpenExpenses
-    )
 }
 
 @Composable
@@ -237,6 +273,9 @@ internal fun AuthenticatedMainContent(
     var detailExpenseId by remember { mutableStateOf<String?>(null) }
     var detailCategoryKey by remember { mutableStateOf<String?>(null) }
     var moreSubRoute by remember { mutableStateOf(MoreSubRoute.MENU) }
+    var returnToSettingsFromSound by remember { mutableStateOf(false) }
+    val moreMenuListState = rememberLazyListState()
+    val settingsListState = rememberLazyListState()
     var showConflictsDialog by remember { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var isFabCollapsed by remember { mutableStateOf(false) }
@@ -314,7 +353,15 @@ internal fun AuthenticatedMainContent(
         when {
             detailExpenseId != null -> detailExpenseId = null
             detailCategoryKey != null -> detailCategoryKey = null
-            currentTab == MainTab.MORE && moreSubRoute != MoreSubRoute.MENU -> moreSubRoute = MoreSubRoute.MENU
+            currentTab == MainTab.MORE && moreSubRoute != MoreSubRoute.MENU -> {
+                if (moreSubRoute == MoreSubRoute.SOUND && returnToSettingsFromSound) {
+                    returnToSettingsFromSound = false
+                    moreSubRoute = MoreSubRoute.SETTINGS
+                } else {
+                    returnToSettingsFromSound = false
+                    moreSubRoute = MoreSubRoute.MENU
+                }
+            }
             currentTab != MainTab.HOME -> currentTab = MainTab.HOME
             else -> {
                 val now = System.currentTimeMillis()
@@ -368,7 +415,14 @@ internal fun AuthenticatedMainContent(
             MoreSubRoute.SOUND -> SoundSettingsScreen(
                 vm = vm,
                 settings = settings,
-                onBack = { moreSubRoute = MoreSubRoute.MENU }
+                onBack = {
+                    if (returnToSettingsFromSound) {
+                        returnToSettingsFromSound = false
+                        moreSubRoute = MoreSubRoute.SETTINGS
+                    } else {
+                        moreSubRoute = MoreSubRoute.MENU
+                    }
+                }
             )
             MoreSubRoute.CLEANUP -> SmartCleanupScreen(
                 duplicateGroups = duplicateGroups,
@@ -442,8 +496,15 @@ internal fun AuthenticatedMainContent(
                 biometricEnabled = biometricEnabled,
                 appLockEnabled = appLockEnabled,
                 flagSecureEnabled = flagSecureEnabled,
-                onOpenSoundSettings = { moreSubRoute = MoreSubRoute.SOUND },
-                onBack = { moreSubRoute = MoreSubRoute.MENU }
+                listState = settingsListState,
+                onOpenSoundSettings = {
+                    returnToSettingsFromSound = true
+                    moreSubRoute = MoreSubRoute.SOUND
+                },
+                onBack = {
+                    returnToSettingsFromSound = false
+                    moreSubRoute = MoreSubRoute.MENU
+                }
             )
             MoreSubRoute.ABOUT -> AboutAppScreen(onBack = { moreSubRoute = MoreSubRoute.MENU })
             MoreSubRoute.MENU -> Unit
@@ -736,7 +797,11 @@ internal fun AuthenticatedMainContent(
                                             settings = settings,
                                             deletedCount = deletedExpenses.size,
                                             conflictCount = conflictExpenses.size,
-                                            onNavigate = { moreSubRoute = it },
+                                            listState = moreMenuListState,
+                                            onNavigate = {
+                                                returnToSettingsFromSound = false
+                                                moreSubRoute = it
+                                            },
                                             onOpenConflicts = { showConflictsDialog = true },
                                             onSyncNow = vm::syncNow
                                         )
