@@ -2,6 +2,8 @@ name: Publish signed Android update
 
 on:
   push:
+    branches:
+      - "release/**"
     tags:
       - "v*.*.*"
 
@@ -58,8 +60,13 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            echo "Use a stable version tag like v2.0.1 (no beta/rc tags)." >&2
+          if [[ "$GITHUB_REF_TYPE" == "branch" && "$GITHUB_REF_NAME" == release/* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME#release/}"
+          else
+            RELEASE_TAG="$GITHUB_REF_NAME"
+          fi
+          if [[ ! "$RELEASE_TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "Use a release branch release/v2.0.1 or a stable tag v2.0.1." >&2
             exit 1
           fi
           MAJOR="${BASH_REMATCH[1]}"
@@ -98,6 +105,7 @@ jobs:
           {
             echo "APP_VERSION_NAME=$VERSION_NAME"
             echo "APP_VERSION_CODE=$VERSION_CODE"
+            echo "APP_RELEASE_TAG=$RELEASE_TAG"
             echo "SIGNING_CERT_SHA256=$SIGNING_CERT_SHA256"
           } >> "$GITHUB_ENV"
 
@@ -123,7 +131,7 @@ jobs:
             exit 1
           fi
           APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
-          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/app-release.apk"
+          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${APP_RELEASE_TAG}/app-release.apk"
           APK_SIZE="$(stat -c '%s' "$APK")"
           PUBLISHED_AT="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
           MANIFEST="app/build/outputs/apk/release/update.json"
@@ -150,10 +158,11 @@ jobs:
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
           MANIFEST="app/build/outputs/apk/release/update.json"
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "$APK" "$MANIFEST" --clobber
+          if gh release view "$APP_RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$APP_RELEASE_TAG" "$APK" "$MANIFEST" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "$APK" "$MANIFEST" \
+            gh release create "$APP_RELEASE_TAG" "$APK" "$MANIFEST" \
+              --target "$GITHUB_SHA" \
               --title "مصاريف العائلة $APP_VERSION_NAME" \
               --notes "إصدار جديد من تطبيق مصاريف العائلة."
           fi
