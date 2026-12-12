@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-release-\${{ github.ref }}
+  group: android-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -18,11 +18,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      KEYSTORE_PATH: \${{ runner.temp }}/family-expenses-release.jks
-      STORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      KEY_PASSWORD: \${{ secrets.ANDROID_KEY_PASSWORD }}
-      KEY_ALIAS: \${{ secrets.ANDROID_KEY_ALIAS }}
-      GH_TOKEN: \${{ github.token }}
+      KEYSTORE_PATH: ${{ runner.temp }}/family-expenses-release.jks
+      STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      GH_TOKEN: ${{ github.token }}
 
     steps:
       - name: Check out tagged source
@@ -52,19 +52,19 @@ jobs:
       - name: Validate release tag and signing credentials
         shell: bash
         env:
-          ANDROID_KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: \${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_KEY_ALIAS: \${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
           if [[ ! "$GITHUB_REF_NAME" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
             echo "Use a stable version tag like v2.0.1 (no beta/rc tags)." >&2
             exit 1
           fi
-          MAJOR="\${BASH_REMATCH[1]}"
-          MINOR="\${BASH_REMATCH[2]}"
-          PATCH="\${BASH_REMATCH[3]}"
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
           VERSION_NAME="$MAJOR.$MINOR.$PATCH"
           VERSION_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
           if (( VERSION_CODE <= 20000 || VERSION_CODE > 2100000000 )); then
@@ -72,7 +72,7 @@ jobs:
             exit 1
           fi
           for secret_name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD ANDROID_KEY_ALIAS; do
-            if [[ -z "\${!secret_name:-}" ]]; then
+            if [[ -z "${!secret_name:-}" ]]; then
               echo "Missing required GitHub Actions secret: $secret_name" >&2
               exit 1
             fi
@@ -123,7 +123,7 @@ jobs:
             exit 1
           fi
           APK_SHA256="$(sha256sum "$APK" | awk '{print $1}')"
-          APK_URL="https://github.com/\${GITHUB_REPOSITORY}/releases/download/\${GITHUB_REF_NAME}/app-release.apk"
+          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/app-release.apk"
           APK_SIZE="$(stat -c '%s' "$APK")"
           PUBLISHED_AT="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
           MANIFEST="app/build/outputs/apk/release/update.json"
