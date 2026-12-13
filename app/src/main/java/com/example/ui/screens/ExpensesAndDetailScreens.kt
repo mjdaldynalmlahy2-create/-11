@@ -33,16 +33,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
@@ -98,6 +95,7 @@ import com.example.ui.viewmodel.ExpenseAmountFilter
 import com.example.ui.viewmodel.PeriodFilter
 import com.example.ui.viewmodel.SortOption
 import java.io.File
+import com.example.ui.icons.AppIcons
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -223,7 +221,7 @@ fun ExpensesListScreen(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Tune,
+                        imageVector = AppIcons.Tune,
                         contentDescription = "الفلاتر",
                         tint = if (showAdvancedFilters || activeFilterCount > 0)
                             MaterialTheme.colorScheme.onPrimaryContainer
@@ -269,7 +267,7 @@ fun ExpensesListScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Sort,
+                            imageVector = AppIcons.Sort,
                             contentDescription = "ترتيب",
                             tint = if (sortOption != SortOption.NEWEST)
                                 MaterialTheme.colorScheme.onSecondaryContainer
@@ -372,7 +370,7 @@ fun ExpensesListScreen(
                                     .testTag("multi_select_toggle")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Checklist,
+                                    imageVector = AppIcons.Checklist,
                                     contentDescription = "تحديد متعدد",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(19.dp)

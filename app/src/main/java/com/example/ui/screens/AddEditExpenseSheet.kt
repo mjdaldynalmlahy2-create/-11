@@ -43,18 +43,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.EditNote
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -124,6 +115,7 @@ import com.example.ui.components.IslamicGeometricWatermark
 import com.example.ui.components.LivingMeshGradientBox
 import com.example.ui.theme.AppThemes
 import kotlinx.coroutines.launch
+import com.example.ui.icons.AppIcons
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -438,7 +430,7 @@ fun AddEditExpenseSheet(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 SectionBadgeHeader(
-                                    icon = Icons.Default.AutoAwesome,
+                                    icon = AppIcons.AutoAwesome,
                                     title = "الإدخال الذكي والصوتي",
                                     subtitle = "اكتب جملة كاملة أو سجّل صوتياً للملء التلقائي"
                                 )
@@ -478,7 +470,7 @@ fun AddEditExpenseSheet(
                                             modifier = Modifier.size(48.dp).testTag("quick_parse_apply")
                                         ) {
                                             Icon(
-                                                Icons.Default.AutoAwesome,
+                                                AppIcons.AutoAwesome,
                                                 contentDescription = "تحليل النص",
                                                 tint = MaterialTheme.colorScheme.primary
                                             )
@@ -511,7 +503,7 @@ fun AddEditExpenseSheet(
                                             modifier = Modifier.size(48.dp).testTag("voice_input_button")
                                         ) {
                                             Icon(
-                                                Icons.Default.Mic,
+                                                AppIcons.Mic,
                                                 contentDescription = "إدخال صوتي",
                                                 tint = MaterialTheme.colorScheme.secondary
                                             )
@@ -537,7 +529,7 @@ fun AddEditExpenseSheet(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             SectionBadgeHeader(
-                                icon = Icons.Default.ShoppingBag,
+                                icon = AppIcons.ShoppingBag,
                                 title = "1. البند والصنف",
                                 subtitle = "اضغط التالي (Enter) للانتقال إلى المبلغ"
                             )
@@ -619,7 +611,7 @@ fun AddEditExpenseSheet(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             SectionBadgeHeader(
-                                icon = Icons.Default.Payments,
+                                icon = AppIcons.Payments,
                                 title = "2. المبلغ بالريال اليمني",
                                 subtitle = "يظهر تفقيط المبلغ كتابةً أثناء الإدخال فقط"
                             )
@@ -777,7 +769,7 @@ fun AddEditExpenseSheet(
                                 placeholder = { Text("اليوم، أمس، أو YYYY-MM-DD") },
                                 trailingIcon = {
                                     IconButton(onClick = { showDatePicker = true }) {
-                                        Icon(Icons.Default.CalendarToday, contentDescription = "اختر من التقويم")
+                                        Icon(AppIcons.CalendarToday, contentDescription = "اختر من التقويم")
                                     }
                                 },
                                 singleLine = true,
@@ -831,7 +823,7 @@ fun AddEditExpenseSheet(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             SectionBadgeHeader(
-                                icon = Icons.Default.EditNote,
+                                icon = AppIcons.EditNote,
                                 title = "4. الملاحظات (الخانة الأخيرة)",
                                 subtitle = "اضغط تم / Enter هنا لحفظ المصروف فوراً بدون تأكيد"
                             )
@@ -887,7 +879,7 @@ fun AddEditExpenseSheet(
                             ) {
                                 Box(modifier = Modifier.weight(1f)) {
                                     SectionBadgeHeader(
-                                        icon = Icons.Default.AttachFile,
+                                        icon = AppIcons.AttachFile,
                                         title = "المرفقات والفواتير",
                                         subtitle = "التقط صورة الفاتورة أو اختر من المعرض"
                                     )
@@ -917,7 +909,7 @@ fun AddEditExpenseSheet(
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.weight(1f).height(48.dp)
                                 ) {
-                                    Icon(Icons.Default.CameraAlt, contentDescription = null)
+                                    Icon(AppIcons.CameraAlt, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
                                     Text("كاميرا")
                                 }
@@ -930,7 +922,7 @@ fun AddEditExpenseSheet(
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.weight(1f).height(48.dp)
                                 ) {
-                                    Icon(Icons.Default.PhotoLibrary, contentDescription = null)
+                                    Icon(AppIcons.PhotoLibrary, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
                                     Text("المعرض")
                                 }

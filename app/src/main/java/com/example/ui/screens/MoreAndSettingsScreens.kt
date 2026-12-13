@@ -31,28 +31,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.Backup
-import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Logout
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RestoreFromTrash
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SpeakerNotes
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -126,6 +110,7 @@ import com.example.ui.viewmodel.DateRangeFilter
 import com.example.ui.viewmodel.MainViewModel
 import java.io.File
 import kotlin.math.roundToInt
+import com.example.ui.icons.AppIcons
 
 enum class MoreSubRoute {
     MENU,
@@ -156,21 +141,21 @@ fun MoreMenuScreen(
 ) {
     val isOwner = settings.activeRole == "OWNER"
     val items = buildList {
-        add(Triple(MoreSubRoute.RECEIVABLES, "الذمم والمستحقات والديون", Icons.Default.AccountBalanceWallet))
-        add(Triple(MoreSubRoute.NOTES, "الملاحظات والتواصل العائلي", Icons.Default.SpeakerNotes))
-        add(Triple(MoreSubRoute.THEMES, "المظاهر (10 ثيمات ليلية ونهارية)", Icons.Default.Palette))
-        add(Triple(MoreSubRoute.SOUND, "الصوت والاهتزاز (المؤثرات والليل الذكي)", Icons.Default.GraphicEq))
+        add(Triple(MoreSubRoute.RECEIVABLES, "الذمم والمستحقات والديون", AppIcons.AccountBalanceWallet))
+        add(Triple(MoreSubRoute.NOTES, "الملاحظات والتواصل العائلي", AppIcons.SpeakerNotes))
+        add(Triple(MoreSubRoute.THEMES, "المظاهر (10 ثيمات ليلية ونهارية)", AppIcons.Palette))
+        add(Triple(MoreSubRoute.SOUND, "الصوت والاهتزاز (المؤثرات والليل الذكي)", AppIcons.GraphicEq))
         if (isOwner || settings.activeRole == "EDITOR") {
-            add(Triple(MoreSubRoute.CLEANUP, "التنظيف الذكي ودمج المكررات", Icons.Default.AutoFixHigh))
-            add(Triple(MoreSubRoute.IMPORT_EXPORT, "الاستيراد والتصدير والترحيل والنسخ", Icons.Default.Backup))
-            add(Triple(MoreSubRoute.TRASH, "سلة المحذوفات ($deletedCount)", Icons.Default.RestoreFromTrash))
-            add(Triple(MoreSubRoute.RECURRING, "المصاريف المتكررة وأسعار الصرف", Icons.Default.Repeat))
+            add(Triple(MoreSubRoute.CLEANUP, "التنظيف الذكي ودمج المكررات", AppIcons.AutoFixHigh))
+            add(Triple(MoreSubRoute.IMPORT_EXPORT, "الاستيراد والتصدير والترحيل والنسخ", AppIcons.Backup))
+            add(Triple(MoreSubRoute.TRASH, "سلة المحذوفات ($deletedCount)", AppIcons.RestoreFromTrash))
+            add(Triple(MoreSubRoute.RECURRING, "المصاريف المتكررة وأسعار الصرف", AppIcons.Repeat))
         }
         if (isOwner) {
-            add(Triple(MoreSubRoute.MEMBERS, "الأعضاء ورموز الدعوة", Icons.Default.Group))
-            add(Triple(MoreSubRoute.LOGS, "سجل الزوار والمراجعة", Icons.Default.Group))
+            add(Triple(MoreSubRoute.MEMBERS, "الأعضاء ورموز الدعوة", AppIcons.Group))
+            add(Triple(MoreSubRoute.LOGS, "سجل الزوار والمراجعة", AppIcons.Group))
         }
-        add(Triple(MoreSubRoute.DIAGNOSTICS, "تشخيص النظام وسجل الأخطاء", Icons.Default.BugReport))
+        add(Triple(MoreSubRoute.DIAGNOSTICS, "تشخيص النظام وسجل الأخطاء", AppIcons.BugReport))
         add(Triple(MoreSubRoute.SETTINGS, "الإعدادات الشاملة والأمان", Icons.Default.Settings))
         add(Triple(MoreSubRoute.ABOUT, "عن التطبيق والمطور", Icons.Default.Info))
     }
@@ -193,7 +178,7 @@ fun MoreMenuScreen(
                         Text("الصفة: ${settings.activeRole} • ${settings.visitorName.ifBlank { "المالك" }}", style = MaterialTheme.typography.bodySmall)
                     }
                     Button(onClick = onSyncNow) {
-                        Icon(Icons.Default.Sync, contentDescription = null)
+                        Icon(AppIcons.Sync, contentDescription = null)
                         Spacer(Modifier.width(4.dp))
                         Text("مزامنة")
                     }
@@ -454,7 +439,7 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .testTag("open_sound_settings_from_settings")
                         ) {
-                            Icon(Icons.Default.GraphicEq, contentDescription = null)
+                            Icon(AppIcons.GraphicEq, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text("إعدادات الصوت والاهتزاز والاستماع للأصوات")
                         }
@@ -497,7 +482,7 @@ fun SettingsScreen(
                                     .sizeIn(minHeight = 48.dp)
                                     .testTag("test_biometric_button")
                             ) {
-                                Icon(Icons.Default.Fingerprint, contentDescription = null)
+                                Icon(AppIcons.Fingerprint, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
                                 Text("اختبار التحقق بالبصمة الآن")
                             }
@@ -559,12 +544,12 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .testTag("switch_family_button")
                         ) {
-                            Icon(Icons.Default.Group, contentDescription = null)
+                            Icon(AppIcons.Group, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text("تبديل الدور / العائلة")
                         }
                         OutlinedButton(onClick = { vm.signOut(context) }, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.Logout, contentDescription = null)
+                            Icon(AppIcons.Logout, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text("تسجيل الخروج")
                         }
@@ -648,7 +633,7 @@ fun SettingsScreen(
                                 .sizeIn(minHeight = 48.dp)
                                 .testTag("check_update_button")
                         ) {
-                            Icon(Icons.Default.SystemUpdate, contentDescription = null)
+                            Icon(AppIcons.SystemUpdate, contentDescription = null)
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(R.string.update_check_button))
                         }
@@ -667,7 +652,7 @@ fun SettingsScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = AppThemes.DangerRed),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Default.DeleteForever, contentDescription = null)
+                                Icon(AppIcons.DeleteForever, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
                                 Text("حذف جميع البيانات بالكامل")
                             }
@@ -736,7 +721,7 @@ private fun DisplayScaleControlRow(
                     label = { Text(if (locked) "مقفل" else "إقفال") },
                     leadingIcon = {
                         Icon(
-                            imageVector = if (locked) Icons.Default.Lock else Icons.Default.LockOpen,
+                            imageVector = if (locked) Icons.Default.Lock else AppIcons.LockOpen,
                             contentDescription = if (locked) "فتح قفل $title" else "إقفال $title",
                             modifier = Modifier.size(16.dp)
                         )

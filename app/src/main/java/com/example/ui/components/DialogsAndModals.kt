@@ -15,13 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -76,6 +70,7 @@ import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.AppThemes
 import kotlinx.coroutines.delay
 import org.json.JSONObject
+import com.example.ui.icons.AppIcons
 
 @Composable
 fun SecurityStatementDialog(
@@ -124,7 +119,7 @@ fun SecurityStatementDialog(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(AppIcons.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = stringResource(R.string.security_title),
@@ -246,7 +241,7 @@ fun SyncReminderDialog(
     ModalSoundEffect()
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Sync, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+        icon = { Icon(AppIcons.Sync, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
         title = { Text("تذكير بالمزامنة") },
         text = { Text("لم يتم جلب آخر بيانات العائلة من السحابة بعد. هل ترغب بالمزامنة الآن؟") },
         confirmButton = {
@@ -284,7 +279,7 @@ fun ViewerRatingDialog(
                             sound?.play(SoundEvent.forStar(idx))
                         }) {
                             Icon(
-                                imageVector = if (idx <= stars) Icons.Default.Star else Icons.Default.StarBorder,
+                                imageVector = if (idx <= stars) Icons.Default.Star else AppIcons.StarBorder,
                                 contentDescription = "$idx نجوم",
                                 tint = AppThemes.WarnAmber
                             )
@@ -579,7 +574,7 @@ fun AppUpdateDialog(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Default.SystemUpdate,
+                                imageVector = AppIcons.SystemUpdate,
                                 contentDescription = "تحديث التطبيق",
                                 tint = MaterialTheme.colorScheme.primary
                             )
@@ -624,7 +619,7 @@ fun AppUpdateDialog(
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(
-                                            imageVector = Icons.Default.VerifiedUser,
+                                            imageVector = AppIcons.VerifiedUser,
                                             contentDescription = null,
                                             tint = AppThemes.SafeGreen
                                         )
@@ -738,7 +733,7 @@ fun AppUpdateDialog(
                                             .sizeIn(minHeight = 48.dp)
                                             .testTag("update_now_button")
                                     ) {
-                                        Icon(Icons.Default.CloudDownload, contentDescription = null)
+                                        Icon(AppIcons.CloudDownload, contentDescription = null)
                                         Spacer(Modifier.width(6.dp))
                                         Text(stringResource(R.string.update_now_button))
                                     }

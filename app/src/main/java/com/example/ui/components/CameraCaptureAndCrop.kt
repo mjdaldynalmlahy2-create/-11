@@ -24,10 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material3.Button
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -66,6 +64,7 @@ import com.example.core.audio.ModalSoundEffect
 import com.example.core.audio.SoundEvent
 import com.example.core.database.AttachmentEntity
 import java.io.File
+import com.example.ui.icons.AppIcons
 
 @Composable
 fun CameraCaptureDialog(
@@ -156,7 +155,7 @@ fun CameraCaptureDialog(
                     .padding(bottom = 32.dp)
                     .testTag("camerax_capture_button")
             ) {
-                Icon(Icons.Default.CameraAlt, contentDescription = "التقاط صورة")
+                Icon(AppIcons.CameraAlt, contentDescription = "التقاط صورة")
             }
         }
     }
@@ -199,7 +198,7 @@ fun ImageZoomAndCropDialog(
                     if (canEdit) {
                         Row {
                             TextButton(onClick = { cropMode = !cropMode }) {
-                                Icon(Icons.Default.Crop, contentDescription = null, tint = Color.White)
+                                Icon(AppIcons.Crop, contentDescription = null, tint = Color.White)
                                 Spacer(Modifier.width(4.dp))
                                 Text(if (cropMode) "إلغاء القص" else "قص الصورة", color = Color.White)
                             }

@@ -33,12 +33,8 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -104,6 +100,7 @@ import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.MotionTokens
 import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.viewmodel.UiEvent
+import com.example.ui.icons.AppIcons
 
 enum class MainTab(val index: Int) {
     HOME(0),
@@ -518,9 +515,9 @@ internal fun AuthenticatedMainContent(
     } else {
         val navItems = listOf(
             Triple(MainTab.HOME, stringResource(R.string.nav_home), Icons.Default.Home),
-            Triple(MainTab.EXPENSES, stringResource(R.string.nav_expenses), Icons.Default.ReceiptLong),
-            Triple(MainTab.CATEGORIES, stringResource(R.string.nav_categories), Icons.Default.Category),
-            Triple(MainTab.REPORTS, stringResource(R.string.nav_reports), Icons.Default.BarChart),
+            Triple(MainTab.EXPENSES, stringResource(R.string.nav_expenses), AppIcons.ReceiptLong),
+            Triple(MainTab.CATEGORIES, stringResource(R.string.nav_categories), AppIcons.Category),
+            Triple(MainTab.REPORTS, stringResource(R.string.nav_reports), AppIcons.BarChart),
             Triple(MainTab.MORE, stringResource(R.string.nav_more), Icons.Default.Menu)
         )
 
@@ -554,7 +551,7 @@ internal fun AuthenticatedMainContent(
                                         .testTag("fab_ai_assistant")
                                 ) {
                                     Icon(
-                                        Icons.Default.AutoAwesome,
+                                        AppIcons.AutoAwesome,
                                         contentDescription = "المساعد الذكي لتخصيص التطبيق"
                                     )
                                 }

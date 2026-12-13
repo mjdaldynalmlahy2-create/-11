@@ -22,12 +22,16 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.example.core.ai.configureAppCheck
 import com.example.core.audio.LocalSoundManager
 import com.example.core.common.OrientationLock
 import com.example.ui.screens.MainAppRoot
 import com.example.ui.theme.FamilyExpensesTheme
 import com.example.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class MainActivity : FragmentActivity() {
@@ -162,52 +166,65 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun launchUpdateInstaller(apkFile: File): Boolean {
-        var sessionId = -1
-        return try {
-            val installer = packageManager.packageInstaller
-            val params = PackageInstaller.SessionParams(
-                PackageInstaller.SessionParams.MODE_FULL_INSTALL
-            ).apply {
-                setAppPackageName(packageName)
-            }
-            sessionId = installer.createSession(params)
-            installer.openSession(sessionId).use { session ->
-                session.openWrite("base.apk", 0, apkFile.length()).use { output ->
-                    apkFile.inputStream().use { input -> input.copyTo(output) }
-                    session.fsync(output)
-                }
-
-                val callbackIntent = Intent(this, MainActivity::class.java).apply {
-                    action = ACTION_INSTALL_SESSION_STATUS
-                    putExtra(PackageInstaller.EXTRA_SESSION_ID, sessionId)
-                    addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                }
-                val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        PendingIntent.FLAG_MUTABLE
-                    } else {
-                        0
+        lifecycleScope.launch {
+            var sessionId = -1
+            val error = withContext(Dispatchers.IO) {
+                runCatching {
+                    val installer = packageManager.packageInstaller
+                    val apkLength = apkFile.length()
+                    val params = PackageInstaller.SessionParams(
+                        PackageInstaller.SessionParams.MODE_FULL_INSTALL
+                    ).apply {
+                        setAppPackageName(packageName)
+                        if (apkLength > 0L) setSize(apkLength)
                     }
-                val callback = PendingIntent.getActivity(
-                    this,
-                    sessionId,
-                    callbackIntent,
-                    pendingFlags
-                )
-                session.commit(callback.intentSender)
+                    sessionId = installer.createSession(params)
+                    installer.openSession(sessionId).use { session ->
+                        session.openWrite("base.apk", 0, apkLength).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            apkFile.inputStream().buffered(64 * 1024).use { input ->
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read <= 0) break
+                                    output.write(buffer, 0, read)
+                                }
+                            }
+                            session.fsync(output)
+                        }
+
+                        val callbackIntent = Intent(this@MainActivity, MainActivity::class.java).apply {
+                            action = ACTION_INSTALL_SESSION_STATUS
+                            putExtra(PackageInstaller.EXTRA_SESSION_ID, sessionId)
+                            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        }
+                        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                PendingIntent.FLAG_MUTABLE
+                            } else {
+                                0
+                            }
+                        val callback = PendingIntent.getActivity(
+                            this@MainActivity,
+                            sessionId,
+                            callbackIntent,
+                            pendingFlags
+                        )
+                        session.commit(callback.intentSender)
+                    }
+                }.exceptionOrNull()
             }
-            true
-        } catch (error: Exception) {
-            if (sessionId >= 0) {
-                runCatching { packageManager.packageInstaller.abandonSession(sessionId) }
+            if (error != null) {
+                if (sessionId >= 0) {
+                    runCatching { packageManager.packageInstaller.abandonSession(sessionId) }
+                }
+                Toast.makeText(
+                    this@MainActivity,
+                    "تعذر بدء تثبيت التحديث: ${error.message ?: "خطأ غير معروف"}",
+                    Toast.LENGTH_LONG
+                ).show()
             }
-            Toast.makeText(
-                this,
-                "تعذر بدء تثبيت التحديث: ${error.message ?: "خطأ غير معروف"}",
-                Toast.LENGTH_LONG
-            ).show()
-            false
         }
+        return true
     }
 
     @Suppress("DEPRECATION")

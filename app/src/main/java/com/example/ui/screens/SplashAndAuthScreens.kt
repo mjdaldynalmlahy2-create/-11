@@ -35,16 +35,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.AddBusiness
-import androidx.compose.material.icons.filled.Fingerprint
-import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -95,6 +88,7 @@ import com.example.ui.components.staggeredReveal
 import com.example.ui.theme.AppThemes
 import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.viewmodel.AuthSessionState
+import com.example.ui.icons.AppIcons
 
 @Composable
 fun SplashScreen() {
@@ -474,7 +468,7 @@ fun AuthAndJoinScreen(
                             enabled = !authState.isSigningIn,
                             modifier = Modifier.testTag("sign_out_button")
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(AppIcons.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("تغيير الحساب")
                         }
@@ -542,7 +536,7 @@ fun AuthAndJoinScreen(
                             trailingIcon = {
                                 IconButton(onClick = { managerPasswordVisible = !managerPasswordVisible }) {
                                     Icon(
-                                        imageVector = if (managerPasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        imageVector = if (managerPasswordVisible) AppIcons.VisibilityOff else AppIcons.Visibility,
                                         contentDescription = if (managerPasswordVisible) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
                                     )
                                 }
@@ -568,7 +562,7 @@ fun AuthAndJoinScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text("جاري التحقق والدخول...")
                             } else {
-                                Icon(Icons.Default.AddBusiness, contentDescription = null)
+                                Icon(AppIcons.AddBusiness, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
                                 Text("دخول كمدير العائلة", fontWeight = FontWeight.Bold)
                             }
@@ -619,7 +613,7 @@ fun AuthAndJoinScreen(
                             trailingIcon = {
                                 IconButton(onClick = { viewerPasswordVisible = !viewerPasswordVisible }) {
                                     Icon(
-                                        imageVector = if (viewerPasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        imageVector = if (viewerPasswordVisible) AppIcons.VisibilityOff else AppIcons.Visibility,
                                         contentDescription = if (viewerPasswordVisible) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
                                     )
                                 }
@@ -636,7 +630,7 @@ fun AuthAndJoinScreen(
                                 .height(48.dp)
                                 .testTag("viewer_login_button")
                         ) {
-                            Icon(Icons.Default.GroupAdd, contentDescription = null)
+                            Icon(AppIcons.GroupAdd, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("دخول كمشاهد / زائر", fontWeight = FontWeight.Bold)
                         }
@@ -684,7 +678,7 @@ fun AuthAndJoinScreen(
                             trailingIcon = {
                                 IconButton(onClick = { offlinePasswordVisible = !offlinePasswordVisible }) {
                                     Icon(
-                                        imageVector = if (offlinePasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        imageVector = if (offlinePasswordVisible) AppIcons.VisibilityOff else AppIcons.Visibility,
                                         contentDescription = if (offlinePasswordVisible) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
                                     )
                                 }
@@ -701,7 +695,7 @@ fun AuthAndJoinScreen(
                                 .height(48.dp)
                                 .testTag("offline_mode_button")
                         ) {
-                            Icon(Icons.Default.PhoneAndroid, contentDescription = null)
+                            Icon(AppIcons.PhoneAndroid, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("بدء العمل محلياً دون اتصال")
                         }
@@ -788,7 +782,7 @@ private fun SecretSinglePersonLoginDialog(
                         trailingIcon = {
                             IconButton(onClick = { passwordVisible = !passwordVisible }) {
                                 Icon(
-                                    imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    imageVector = if (passwordVisible) AppIcons.VisibilityOff else AppIcons.Visibility,
                                     contentDescription = if (passwordVisible) "إخفاء كلمة المرور" else "إظهار كلمة المرور"
                                 )
                             }
@@ -892,7 +886,7 @@ fun AppLockOverlayScreen(
                             .height(48.dp)
                             .testTag("app_lock_biometric_button")
                     ) {
-                        Icon(Icons.Default.Fingerprint, contentDescription = null)
+                        Icon(AppIcons.Fingerprint, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
                         Text("الفتح بالبصمة", fontWeight = FontWeight.Bold)
                     }

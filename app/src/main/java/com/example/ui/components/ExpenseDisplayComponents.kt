@@ -29,13 +29,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.NoteAlt
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -74,6 +69,7 @@ import com.example.core.database.SyncState
 import com.example.ui.theme.AppThemes
 import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.MotionTokens
+import com.example.ui.icons.AppIcons
 
 @Composable
 fun ExpenseDisplayModeBar(
@@ -84,9 +80,9 @@ fun ExpenseDisplayModeBar(
     compactIconOnly: Boolean = false
 ) {
     val items = listOf(
-        Triple(ExpenseDisplayMode.GRID, Icons.Default.GridView, "view_mode_grid"),
-        Triple(ExpenseDisplayMode.MEDIUM_GRID, Icons.Default.ViewModule, "view_mode_medium_grid"),
-        Triple(ExpenseDisplayMode.DETAILED_LIST, Icons.AutoMirrored.Filled.ViewList, "view_mode_detailed_list")
+        Triple(ExpenseDisplayMode.GRID, AppIcons.GridView, "view_mode_grid"),
+        Triple(ExpenseDisplayMode.MEDIUM_GRID, AppIcons.ViewModule, "view_mode_medium_grid"),
+        Triple(ExpenseDisplayMode.DETAILED_LIST, AppIcons.ViewList, "view_mode_detailed_list")
     )
 
     Surface(
@@ -395,7 +391,7 @@ fun ExpenseMediumGridCard(
                 }
                 if (expense.notes.isNotBlank()) {
                     Icon(
-                        Icons.Default.NoteAlt,
+                        AppIcons.NoteAlt,
                         contentDescription = "يحتوي ملاحظة",
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(14.dp)
@@ -585,7 +581,7 @@ fun ExpenseDetailedListCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            Icons.Default.Schedule,
+                            AppIcons.Schedule,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(14.dp)

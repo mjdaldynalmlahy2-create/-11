@@ -25,12 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Payments
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Reply
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.TableView
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -88,6 +83,7 @@ import com.example.ui.components.MonthlyBarsComparisonView
 import com.example.ui.theme.AppThemes
 import com.example.ui.viewmodel.ChartKind
 import com.example.ui.viewmodel.DateRangeFilter
+import com.example.ui.icons.AppIcons
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -183,12 +179,12 @@ fun ReportsScreen(
                                 Text("واتساب")
                             }
                             OutlinedButton(onClick = onExportExcel, modifier = Modifier.weight(1f).testTag("export_excel_button")) {
-                                Icon(Icons.Default.TableView, contentDescription = null)
+                                Icon(AppIcons.TableView, contentDescription = null)
                                 Spacer(Modifier.width(4.dp))
                                 Text("Excel")
                             }
                             OutlinedButton(onClick = onExportPdf, modifier = Modifier.weight(1f).testTag("export_pdf_button")) {
-                                Icon(Icons.Default.PictureAsPdf, contentDescription = null)
+                                Icon(AppIcons.PictureAsPdf, contentDescription = null)
                                 Spacer(Modifier.width(4.dp))
                                 Text("PDF")
                             }
@@ -285,7 +281,7 @@ fun ReportsScreen(
                             }
                             if (canManageBudgets) {
                                 OutlinedButton(onClick = { showPasteLinkDialog = true }, modifier = Modifier.weight(1f)) {
-                                    Icon(Icons.Default.Link, contentDescription = null)
+                                    Icon(AppIcons.Link, contentDescription = null)
                                     Spacer(Modifier.width(4.dp))
                                     Text("استيراد رابط")
                                 }
@@ -470,7 +466,7 @@ fun ReceivablesScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (canEdit && !rec.paid && remaining > 0L) {
                                     OutlinedButton(onClick = { payingTarget = rec }) {
-                                        Icon(Icons.Default.Payments, contentDescription = null)
+                                        Icon(AppIcons.Payments, contentDescription = null)
                                         Spacer(Modifier.width(4.dp))
                                         Text("تسجيل دفعة")
                                     }
@@ -653,7 +649,7 @@ fun NotesScreen(
                             if (isOwner) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TextButton(onClick = { replyingTo = n }) {
-                                        Icon(Icons.Default.Reply, contentDescription = null)
+                                        Icon(AppIcons.Reply, contentDescription = null)
                                         Spacer(Modifier.width(4.dp))
                                         Text("رد")
                                     }

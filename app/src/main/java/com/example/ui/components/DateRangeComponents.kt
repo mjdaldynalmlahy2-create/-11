@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.AlertDialog
@@ -45,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.audio.ModalSoundEffect
 import com.example.core.common.DateTimeUtils
 import com.example.ui.viewmodel.DateRangeFilter
+import com.example.ui.icons.AppIcons
 
 @Composable
 fun DateRangeScopeChip(
@@ -264,7 +264,7 @@ fun DateRangeFilterDialog(
                                 onClick = { pickingForStart = true },
                                 modifier = Modifier.testTag("date_range_from_calendar")
                             ) {
-                                Icon(Icons.Default.CalendarToday, contentDescription = "اختيار من التقويم")
+                                Icon(AppIcons.CalendarToday, contentDescription = "اختيار من التقويم")
                             }
                         }
                     },
@@ -306,7 +306,7 @@ fun DateRangeFilterDialog(
                                 onClick = { pickingForStart = false },
                                 modifier = Modifier.testTag("date_range_to_calendar")
                             ) {
-                                Icon(Icons.Default.CalendarToday, contentDescription = "اختيار من التقويم")
+                                Icon(AppIcons.CalendarToday, contentDescription = "اختيار من التقويم")
                             }
                         }
                     },

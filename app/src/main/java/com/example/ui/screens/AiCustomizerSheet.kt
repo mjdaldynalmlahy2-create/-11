@@ -22,12 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -68,6 +64,7 @@ import com.example.ui.theme.AppThemes
 import com.example.ui.theme.LocalFamilyColors
 import com.example.ui.viewmodel.AiChatMessage
 import com.example.ui.viewmodel.AiUiState
+import com.example.ui.icons.AppIcons
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -138,14 +135,14 @@ fun AiCustomizerSheet(
                     actions = {
                         if (canUndo) {
                             TextButton(onClick = onUndoLast, modifier = Modifier.testTag("ai_undo_button")) {
-                                Icon(Icons.Default.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(AppIcons.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("تراجع")
                             }
                         }
                         if (messages.isNotEmpty()) {
                             IconButton(onClick = onClearChat) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = "مسح المحادثة")
+                                Icon(AppIcons.DeleteOutline, contentDescription = "مسح المحادثة")
                             }
                         }
                     }
@@ -169,7 +166,7 @@ fun AiCustomizerSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            Icons.Default.AutoAwesome,
+                            AppIcons.AutoAwesome,
                             contentDescription = null,
                             tint = androidx.compose.ui.graphics.Color.White
                         )
@@ -297,7 +294,7 @@ fun AiCustomizerSheet(
                                                     },
                                                     modifier = Modifier.align(Alignment.End)
                                                 ) {
-                                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Icon(AppIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                                     Spacer(Modifier.width(6.dp))
                                                     Text("نسخ الأمر")
                                                 }

@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.sync.SyncProgressState
 import com.example.ui.theme.AppThemes
 import com.example.ui.theme.LocalReduceMotion
+import com.example.ui.icons.AppIcons
 
 @Composable
 fun SyncProgressBanner(
@@ -75,7 +74,7 @@ fun SyncProgressBanner(
                 Column(modifier = Modifier.padding(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            Icons.Default.Sync,
+                            AppIcons.Sync,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.graphicsLayer { rotationZ = syncRotation }
@@ -112,7 +111,7 @@ fun SyncProgressBanner(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.CloudDone, contentDescription = null, tint = AppThemes.SafeGreen)
+                        Icon(AppIcons.CloudDone, contentDescription = null, tint = AppThemes.SafeGreen)
                         Spacer(Modifier.width(8.dp))
                         Text(state.summaryBanner.orEmpty(), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                     }

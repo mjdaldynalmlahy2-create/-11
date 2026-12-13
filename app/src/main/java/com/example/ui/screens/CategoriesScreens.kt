@@ -19,8 +19,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -67,6 +65,7 @@ import com.example.ui.components.renderExpensesByDisplayMode
 import com.example.ui.theme.AppThemes
 import com.example.ui.viewmodel.CategoryAggregation
 import com.example.ui.viewmodel.DateRangeFilter
+import com.example.ui.icons.AppIcons
 
 @Composable
 fun CategoriesScreen(
@@ -133,7 +132,7 @@ fun CategoriesScreen(
                 if (isOwner) {
                     IconButton(onClick = onToggleShowHidden) {
                         Icon(
-                            imageVector = if (showHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                            imageVector = if (showHidden) AppIcons.Visibility else AppIcons.VisibilityOff,
                             contentDescription = if (showHidden) "إخفاء المخفية" else "عرض المخفية"
                         )
                     }
@@ -226,7 +225,7 @@ fun CategoriesScreen(
                                     if (isOwner) {
                                         IconButton(onClick = { onToggleHideCategory(cat.itemKey) }) {
                                             Icon(
-                                                imageVector = if (cat.isHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                                imageVector = if (cat.isHidden) AppIcons.Visibility else AppIcons.VisibilityOff,
                                                 contentDescription = "إخفاء أو إظهار الصنف"
                                             )
                                         }

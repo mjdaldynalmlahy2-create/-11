@@ -17,15 +17,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Spa
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,6 +53,7 @@ import com.example.core.common.MoneyUtils
 import com.example.core.common.SoundProfile
 import com.example.ui.viewmodel.MainViewModel
 import kotlin.math.roundToInt
+import com.example.ui.icons.AppIcons
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -125,7 +119,7 @@ fun SoundSettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            Icons.Default.GraphicEq,
+                            AppIcons.GraphicEq,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(32.dp)
@@ -151,7 +145,7 @@ fun SoundSettingsScreen(
                 Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(AppIcons.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text("إعدادات الصوت والاهتزاز", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         }
 
@@ -221,7 +215,7 @@ fun SoundSettingsScreen(
                             label = "الاهتزاز الخفيف (Haptics)",
                             subtitle = "يعمل حتى في الوضع الصامت أثناء الإجراءات المهمة",
                             checked = settings.hapticsEnabled,
-                            icon = Icons.Default.Vibration,
+                            icon = AppIcons.Vibration,
                             tag = "sound_haptics_switch",
                             onCheckedChange = {
                                 sound?.play(if (it) SoundEvent.TOGGLE_ON else SoundEvent.TOGGLE_OFF)
@@ -237,7 +231,7 @@ fun SoundSettingsScreen(
                 Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.Spa, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            Icon(AppIcons.Spa, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                             Text("الأجواء الهادئة (اختيارية)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         }
                         SoundSwitchRow(
@@ -270,7 +264,7 @@ fun SoundSettingsScreen(
                 Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Default.Bedtime, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                            Icon(AppIcons.Bedtime, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                             Text("الوضع الليلي الذكي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         }
                         SoundSwitchRow(
@@ -349,7 +343,7 @@ fun SoundSettingsScreen(
                                     .testTag("preview_ambient_calm_loop")
                             ) {
                                 Icon(
-                                    imageVector = if (isPreviewingAmbient) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                    imageVector = if (isPreviewingAmbient) AppIcons.Stop else Icons.Default.PlayArrow,
                                     contentDescription = if (isPreviewingAmbient) "إيقاف الأجواء" else "تشغيل الأجواء"
                                 )
                             }
@@ -451,7 +445,7 @@ private fun HourStepper(
                 onClick = { onChange((hour + 23) % 24) },
                 modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             ) {
-                Icon(Icons.Default.Remove, contentDescription = "إنقاص ساعة")
+                Icon(AppIcons.Remove, contentDescription = "إنقاص ساعة")
             }
             Text(
                 text = String.format(java.util.Locale.US, "%02d:00", hour),

@@ -25,12 +25,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudQueue
-import androidx.compose.material.icons.filled.EmojiEvents
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -83,6 +78,7 @@ import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.MotionTokens
 import com.example.ui.viewmodel.DateRangeFilter
 import java.util.Calendar
+import com.example.ui.icons.AppIcons
 
 @Composable
 fun DashboardScreen(
@@ -211,7 +207,7 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = if (pendingSyncCount > 0) Icons.Default.CloudQueue else Icons.Default.CloudDone,
+                            imageVector = if (pendingSyncCount > 0) AppIcons.CloudQueue else AppIcons.CloudDone,
                             contentDescription = "حالة المزامنة",
                             tint = if (pendingSyncCount > 0) AppThemes.WarnAmber else AppThemes.SafeGreen,
                             modifier = Modifier.size(18.dp)
@@ -221,7 +217,7 @@ fun DashboardScreen(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(AppIcons.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -245,7 +241,7 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            Icons.Default.AutoAwesome,
+                            AppIcons.AutoAwesome,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSecondaryContainer
                         )
@@ -373,7 +369,7 @@ fun DashboardScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
-                                    Icons.Default.AutoAwesome,
+                                    AppIcons.AutoAwesome,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary
                                 )
@@ -561,7 +557,7 @@ fun DashboardScreen(
                                     }
                                 }
                                 TextButton(onClick = onOpenTop10Report) {
-                                    Icon(Icons.Default.EmojiEvents, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Icon(AppIcons.EmojiEvents, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("أعلى 10")
                                 }
