@@ -62,7 +62,25 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Run Android unit tests and assemble debug APK
-        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+        run: |
+          set +e
+          gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+          result=$?
+          if [ "$result" -ne 0 ]; then
+            echo "::group::JUnit failure details"
+            find app/build/test-results/testDebugUnitTest -type f -name "*.xml" -print -exec cat {} \;
+            echo "::endgroup::"
+          fi
+          exit "$result"
+
+      - name: Upload Android unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-unit-test-reports
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
