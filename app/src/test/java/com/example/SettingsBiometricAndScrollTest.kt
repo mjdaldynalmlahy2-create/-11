@@ -2,6 +2,7 @@ package com.example
 
 import android.content.ContextWrapper
 import android.os.Looper
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -215,12 +216,12 @@ class SettingsBiometricAndScrollTest {
 
         var capturedMoreIndex = 0
         var capturedSettingsIndex = 0
+        val settingsListState = LazyListState()
 
         composeRule.setContent {
             FamilyExpensesTheme {
                 var subRoute by remember { mutableStateOf(MoreSubRoute.MENU) }
                 val moreMenuListState = rememberLazyListState()
-                val settingsListState = rememberLazyListState()
                 capturedMoreIndex = moreMenuListState.firstVisibleItemIndex
                 capturedSettingsIndex = settingsListState.firstVisibleItemIndex
 
