@@ -216,8 +216,11 @@ class SyncEngine(
                         "PAYMENT" -> {
                             val docRef = famRef.collection("payments").document(op.entityId)
                             if (op.op == SyncOpType.PURGE) {
-                                batch.delete(docRef)
-                                deletedCount++
+                                // Only delete a remote payment document that is actually visible to this owner.
+                                if (op.entityId in existingPaymentIds) {
+                                    batch.delete(docRef)
+                                    deletedCount++
+                                }
                             } else {
                                 val p = db.receivableDao().observeAllPayments().first().firstOrNull { it.id == op.entityId }
                                 if (p != null && p.id !in existingPaymentIds) {
@@ -243,8 +246,11 @@ class SyncEngine(
                         "NOTE" -> {
                             val docRef = famRef.collection("notes").document(op.entityId)
                             if (op.op == SyncOpType.PURGE) {
-                                batch.delete(docRef)
-                                deletedCount++
+                                // A local-only demo note may never have been uploaded.
+                                if (op.entityId in existingNoteIds) {
+                                    batch.delete(docRef)
+                                    deletedCount++
+                                }
                             } else {
                                 val n = db.noteDao().getById(op.entityId)
                                 if (n != null) {
