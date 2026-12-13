@@ -420,7 +420,7 @@ fun ReceivablesScreen(
                             Text(MoneyUtils.formatAmount(totalReceivable, useArabicDigits), color = AppThemes.SafeGreen, fontWeight = FontWeight.ExtraBold)
                         }
                     }
-                    Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f)) {
+                    MoreCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f)) {
                         Column(Modifier.padding(14.dp)) {
                             Text("التزامات (علينا)", style = MaterialTheme.typography.labelMedium)
                             Text(MoneyUtils.formatAmount(totalDebt, useArabicDigits), color = AppThemes.DangerRed, fontWeight = FontWeight.ExtraBold)
@@ -440,7 +440,7 @@ fun ReceivablesScreen(
             items(filtered, key = { it.id }) { rec ->
                 val paidMinor = paymentsByRec[rec.id]?.sumOf { it.amountMinor } ?: 0L
                 val remaining = (rec.totalMinor - paidMinor).coerceAtLeast(0L)
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                MoreCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -591,7 +591,7 @@ fun NotesScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            MoreTopAppBar(
                 title = { Text("الملاحظات والتواصل العائلي") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -634,7 +634,7 @@ fun NotesScreen(
 
             LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(filtered, key = { it.id }) { n ->
-                    Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                    MoreCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("${n.authorName} (${n.type.name})", fontWeight = FontWeight.Bold)
