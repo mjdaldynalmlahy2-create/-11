@@ -386,7 +386,7 @@ fun ReceivablesScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            MoreTopAppBar(
                 title = { Text("الذمم والمستحقات والديون") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -414,7 +414,7 @@ fun ReceivablesScreen(
         ) {
             item {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f)) {
+                    MoreCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.weight(1f)) {
                         Column(Modifier.padding(14.dp)) {
                             Text("مستحق لنا (لنا)", style = MaterialTheme.typography.labelMedium)
                             Text(MoneyUtils.formatAmount(totalReceivable, useArabicDigits), color = AppThemes.SafeGreen, fontWeight = FontWeight.ExtraBold)
