@@ -112,7 +112,6 @@ class SyncWorker(
     override suspend fun doWork(): Result {
         val prefs = AppPreferences(applicationContext)
         val settings = prefs.settingsFlow.first()
-        if (settings.syncMode != SyncMode.AUTO) return Result.success()
         val db = AppDatabase.getInstance(applicationContext)
         val remote = FirestoreRemoteDataSource(applicationContext)
         val engine = SyncEngine(db, remote, prefs)
@@ -120,6 +119,9 @@ class SyncWorker(
         // Purge trash older than 30 days
         val thirtyDaysAgo = System.currentTimeMillis() - 30L * 86_400_000L
         db.expenseDao().purgeOlderThan(thirtyDaysAgo)
+
+        // Keep local housekeeping active in MANUAL/OFFLINE modes, but never sync remotely.
+        if (settings.syncMode != SyncMode.AUTO) return Result.success()
 
         return if (engine.runSyncNow(isManual = false).isSuccess) Result.success() else Result.retry()
     }
