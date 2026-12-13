@@ -88,7 +88,17 @@ android {
       )
     }
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        // Robolectric's default repo1.maven.org endpoint intermittently returns 404
+        // for checksum sidecars. Use Maven Central's canonical Apache endpoint.
+        it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        it.systemProperty("robolectric.dependency.repo.id", "mavenCentral")
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
