@@ -49,9 +49,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.audio.LocalSoundManager
 import com.example.core.audio.SoundEvent
 import com.example.core.common.AppUserSettings
-import com.example.core.common.MoneyUtils
 import com.example.core.common.SoundProfile
 import com.example.ui.viewmodel.MainViewModel
+import com.example.ui.theme.LocalFamilyColors
+import androidx.compose.ui.graphics.Color
 import kotlin.math.roundToInt
 import com.example.ui.icons.AppIcons
 
@@ -63,6 +64,7 @@ fun SoundSettingsScreen(
     onBack: () -> Unit
 ) {
     val sound = LocalSoundManager.current
+    val familyColors = LocalFamilyColors.current
     val isPreviewingAmbient by (sound?.isPreviewingAmbient?.collectAsStateWithLifecycle()
         ?: remember { androidx.compose.runtime.mutableStateOf(false) })
     var galleryFilter by remember { mutableIntStateOf(0) } // 0=الكل, 1=هادئ, 2=كامل
@@ -107,33 +109,33 @@ fun SoundSettingsScreen(
             // Identity Header Card
             item {
                 Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                    ),
+                    shape = RoundedCornerShape(24.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.background(familyColors.primaryGradient).padding(20.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
                             AppIcons.GraphicEq,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(32.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp)
                         )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 "الهوية السمعية — مقام البيات (D)",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
                             )
                             Text(
                                 "نغمات دافئة متناغمة دون نشاز، تحترم الوضع الصامت وعدم الإزعاج والمكالمات والموسيقى.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = Color.White.copy(alpha = 0.90f)
                             )
                         }
                     }
@@ -142,8 +144,8 @@ fun SoundSettingsScreen(
 
             // 1-5: Master Sound, Profile, Volume Slider with preview, Startup Sound, Haptics
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Card(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(AppIcons.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text("إعدادات الصوت والاهتزاز", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -228,7 +230,7 @@ fun SoundSettingsScreen(
 
             // 6: Ambient Loop
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                Card(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(AppIcons.Spa, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
@@ -261,8 +263,8 @@ fun SoundSettingsScreen(
 
             // 7: Smart Night Mode
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Card(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(AppIcons.Bedtime, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                             Text("الوضع الليلي الذكي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -303,12 +305,12 @@ fun SoundSettingsScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "استمع للأصوات (31 مؤثراً)",
+                        "استمع للأصوات (${SoundEvent.entries.size + 1} مؤثراً)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = galleryFilter == 0, onClick = { galleryFilter = 0 }, label = { Text("الكل (31)") })
+                        FilterChip(selected = galleryFilter == 0, onClick = { galleryFilter = 0 }, label = { Text("الكل (${SoundEvent.entries.size + 1})") })
                         FilterChip(selected = galleryFilter == 1, onClick = { galleryFilter = 1 }, label = { Text("هادئ") })
                         FilterChip(selected = galleryFilter == 2, onClick = { galleryFilter = 2 }, label = { Text("كامل") })
                     }
@@ -317,7 +319,7 @@ fun SoundSettingsScreen(
 
             if (galleryFilter == 0) {
                 item(key = "ambient_calm_loop_preview") {
-                    Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Card(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -353,13 +355,12 @@ fun SoundSettingsScreen(
             }
 
             items(filteredEvents, key = { it.name }) { event ->
-                val durStr = MoneyUtils.formatCount((event.durationSec * 100f).roundToInt(), settings.useArabicDigits)
                 val formattedSec = if (settings.useArabicDigits) {
                     "${event.durationSec} ث"
                 } else {
                     "${String.format(java.util.Locale.US, "%.2f", event.durationSec)} ث"
                 }
-                Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Card(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
