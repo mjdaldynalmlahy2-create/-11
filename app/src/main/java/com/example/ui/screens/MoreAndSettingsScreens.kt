@@ -3,6 +3,11 @@ package com.example.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.CardElevation
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +18,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -131,6 +137,59 @@ enum class MoreSubRoute {
     ABOUT
 }
 
+private data class MoreMenuEntry(
+    val route: MoreSubRoute,
+    val title: String,
+    val description: String,
+    val icon: ImageVector,
+    val badge: String? = null
+)
+
+private data class MoreMenuGroup(
+    val title: String,
+    val subtitle: String,
+    val entries: List<MoreMenuEntry>
+)
+
+/** Consistent, lightly elevated surface used by every page inside the More hub. */
+@Composable
+internal fun MoreCard(
+    shape: Shape = RoundedCornerShape(22.dp),
+    elevation: CardElevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Card(
+        modifier = modifier,
+        shape = shape,
+        elevation = elevation,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
+        content = content
+    )
+}
+
+/** Shared top bar treatment for More sub-pages. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MoreTopAppBar(
+    title: @Composable () -> Unit,
+    navigationIcon: @Composable () -> Unit,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    TopAppBar(
+        title = title,
+        navigationIcon = navigationIcon,
+        actions = actions,
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.background,
+            scrolledContainerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onBackground,
+            navigationIconContentColor = MaterialTheme.colorScheme.onBackground
+        )
+    )
+}
+
 @Composable
 fun MoreMenuScreen(
     settings: AppUserSettings,
@@ -142,84 +201,254 @@ fun MoreMenuScreen(
     onSyncNow: () -> Unit
 ) {
     val isOwner = settings.activeRole == "OWNER"
-    val items = buildList {
-        add(Triple(MoreSubRoute.RECEIVABLES, "الذمم والمستحقات والديون", AppIcons.AccountBalanceWallet))
-        add(Triple(MoreSubRoute.NOTES, "الملاحظات والتواصل العائلي", AppIcons.SpeakerNotes))
-        add(Triple(MoreSubRoute.THEMES, "المظاهر (${AppThemes.all.size} مظهرًا ليليًا ونهاريًا)", AppIcons.Palette))
-        add(Triple(MoreSubRoute.SOUND, "الصوت والاهتزاز (المؤثرات والليل الذكي)", AppIcons.GraphicEq))
-        if (isOwner || settings.activeRole == "EDITOR") {
-            add(Triple(MoreSubRoute.CLEANUP, "التنظيف الذكي ودمج المكررات", AppIcons.AutoFixHigh))
-            add(Triple(MoreSubRoute.IMPORT_EXPORT, "الاستيراد والتصدير والترحيل والنسخ", AppIcons.Backup))
-            add(Triple(MoreSubRoute.TRASH, "سلة المحذوفات ($deletedCount)", AppIcons.RestoreFromTrash))
-            add(Triple(MoreSubRoute.RECURRING, "المصاريف المتكررة وأسعار الصرف", AppIcons.Repeat))
-        }
-        if (isOwner) {
-            add(Triple(MoreSubRoute.MEMBERS, "الأعضاء ورموز الدعوة", AppIcons.Group))
-            add(Triple(MoreSubRoute.LOGS, "سجل الزوار والمراجعة", AppIcons.Group))
-        }
-        add(Triple(MoreSubRoute.DIAGNOSTICS, "تشخيص النظام وسجل الأخطاء", AppIcons.BugReport))
-        add(Triple(MoreSubRoute.SETTINGS, "الإعدادات الشاملة والأمان", Icons.Default.Settings))
-        add(Triple(MoreSubRoute.ABOUT, "عن التطبيق والمطور", Icons.Default.Info))
+    val canManageData = isOwner || settings.activeRole == "EDITOR"
+    val roleLabel = when (settings.activeRole) {
+        "OWNER" -> "مالك العائلة"
+        "EDITOR" -> "محرر"
+        "VIEWER" -> "مشاهد"
+        else -> settings.activeRole
     }
+    val syncLabel = when (settings.syncMode) {
+        SyncMode.AUTO -> "مزامنة تلقائية"
+        SyncMode.MANUAL -> "مزامنة يدوية"
+        SyncMode.OFFLINE_FROZEN -> "وضع دون اتصال"
+    }
+
+    val groups = buildList {
+        val familyEntries = buildList {
+            add(MoreMenuEntry(
+                MoreSubRoute.RECEIVABLES,
+                "الذمم والمستحقات",
+                "تابع الديون والمبالغ المسجلة والمدفوعات.",
+                AppIcons.AccountBalanceWallet
+            ))
+            add(MoreMenuEntry(
+                MoreSubRoute.NOTES,
+                "الملاحظات والتواصل",
+                "رسائل وملاحظات العائلة والردود.",
+                AppIcons.SpeakerNotes
+            ))
+            if (canManageData) {
+                add(MoreMenuEntry(
+                    MoreSubRoute.RECURRING,
+                    "المصاريف المتكررة",
+                    "قوالب المصاريف ومواعيد تسجيلها.",
+                    AppIcons.Repeat
+                ))
+            }
+            if (isOwner) {
+                add(MoreMenuEntry(
+                    MoreSubRoute.MEMBERS,
+                    "الأعضاء ورموز الدعوة",
+                    "إدارة الأدوار وصلاحيات الانضمام.",
+                    AppIcons.Group
+                ))
+                add(MoreMenuEntry(
+                    MoreSubRoute.LOGS,
+                    "سجل الزوار والنشاط",
+                    "مراجعة عمليات الدخول وسجل العائلة.",
+                    AppIcons.Group
+                ))
+            }
+        }
+        add(MoreMenuGroup("الأسرة والالتزامات", "إدارة التعاملات اليومية والتواصل.", familyEntries))
+
+        if (canManageData) {
+            add(MoreMenuGroup(
+                "إدارة البيانات",
+                "أدوات المحافظة على بياناتك وتنظيمها.",
+                listOf(
+                    MoreMenuEntry(MoreSubRoute.CLEANUP, "التنظيف الذكي", "اكتشاف التكرار وتوحيد أسماء الأصناف.", AppIcons.AutoFixHigh),
+                    MoreMenuEntry(MoreSubRoute.IMPORT_EXPORT, "النسخ والاستيراد والتصدير", "إنشاء نسخة احتياطية أو استعادة ملفاتك.", AppIcons.Backup),
+                    MoreMenuEntry(MoreSubRoute.TRASH, "سلة المحذوفات", "استعادة العناصر المحذوفة أو حذفها نهائيًا.", AppIcons.RestoreFromTrash, deletedCount.takeIf { it > 0 }?.toString())
+                )
+            ))
+        }
+
+        add(MoreMenuGroup(
+            "تخصيص التطبيق",
+            "اضبط المظهر والصوت وتجربة الاستخدام.",
+            listOf(
+                MoreMenuEntry(MoreSubRoute.THEMES, "المظاهر والألوان", "${AppThemes.all.size} مظهرًا بتنسيقات نهارية وليلية.", AppIcons.Palette),
+                MoreMenuEntry(MoreSubRoute.SOUND, "الصوت والاهتزاز", "تحكم بالمؤثرات والصوت الليلي الذكي.", AppIcons.GraphicEq),
+                MoreMenuEntry(MoreSubRoute.SETTINGS, "الإعدادات الشاملة", "العرض والمزامنة والإشعارات والحماية.", Icons.Default.Settings)
+            )
+        ))
+
+        add(MoreMenuGroup(
+            "المتابعة والمساعدة",
+            "أدوات فحص التطبيق ومعلوماته.",
+            listOf(
+                MoreMenuEntry(MoreSubRoute.DIAGNOSTICS, "تشخيص النظام", "فحص الخدمات ومراجعة سجل الأخطاء.", AppIcons.BugReport),
+                MoreMenuEntry(MoreSubRoute.ABOUT, "عن التطبيق والمطور", "معلومات الإصدار وحقوق التطوير.", Icons.Default.Info)
+            )
+        ))
+    }
+
+    val familyName = settings.activeFamilyName.ifBlank { "المساحة المحلية" }
+    val visitorName = settings.visitorName.ifBlank { "المالك" }
 
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().testTag("more_menu_screen"),
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Card(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(settings.activeFamilyName.ifBlank { "الوضع المحلي" }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("الصفة: ${settings.activeRole} • ${settings.visitorName.ifBlank { "المالك" }}", style = MaterialTheme.typography.bodySmall)
-                    }
-                    Button(onClick = onSyncNow) {
-                        Icon(AppIcons.Sync, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text("مزامنة")
-                    }
-                }
-            }
-        }
-        if (conflictCount > 0) {
-            item {
-                Button(
-                    onClick = onOpenConflicts,
-                    colors = ButtonDefaults.buttonColors(containerColor = AppThemes.WarnAmber),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("⚠️ حل تعارضات المزامنة ($conflictCount)")
-                }
-            }
-        }
-        items(items, key = { it.first.name }) { (route, label, icon) ->
-            Card(
-                shape = RoundedCornerShape(14.dp),
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onNavigate(route) }
-                    .testTag("more_item_${route.name.lowercase()}")
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(LocalFamilyColors.current.primaryGradient)
+                    .padding(20.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(12.dp))
-                    Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                "مركز الخدمات",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                "كل أدوات إدارة العائلة والمصاريف في مكان واحد.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.9f)
+                            )
+                        }
+                        Surface(
+                            color = Color.White.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.size(54.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Settings, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.22f))
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(familyName, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("$roleLabel • $visitorName", color = Color.White.copy(alpha = 0.86f), style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(color = Color.White.copy(alpha = 0.15f), shape = RoundedCornerShape(50)) {
+                            Text(
+                                syncLabel,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Button(
+                            onClick = onSyncNow,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = MaterialTheme.colorScheme.primary
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+                        ) {
+                            Icon(AppIcons.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(7.dp))
+                            Text("مزامنة الآن", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }
-        item { Spacer(Modifier.height(72.dp)) }
+
+        if (conflictCount > 0) {
+            item {
+                MoreCard(
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenConflicts)
+                        .testTag("more_sync_conflicts")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(15.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(color = AppThemes.WarnAmber.copy(alpha = 0.14f), shape = CircleShape, modifier = Modifier.size(42.dp)) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(AppIcons.Sync, contentDescription = null, tint = AppThemes.WarnAmber)
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("تعارضات تحتاج إلى مراجعة", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                            Text("عدد التعارضات: $conflictCount", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text("›", fontSize = 28.sp, color = AppThemes.WarnAmber)
+                    }
+                }
+            }
+        }
+
+        groups.forEach { group ->
+            item(key = "more_group_${group.title}") {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 3.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(group.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onBackground)
+                    Text(group.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            items(group.entries, key = { it.route.name }) { entry ->
+                MoreCard(
+                    shape = RoundedCornerShape(20.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onNavigate(entry.route) }
+                        .testTag("more_item_${entry.route.name.lowercase()}")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(13.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(15.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(entry.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(23.dp))
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(entry.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                            Text(entry.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (entry.badge != null) {
+                            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.errorContainer) {
+                                Text(entry.badge, modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Text("›", color = MaterialTheme.colorScheme.primary, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
     }
 }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThemesGalleryScreen(
@@ -231,7 +460,7 @@ fun ThemesGalleryScreen(
 ) {
     Scaffold(
         topBar = {
-            TopAppBar(
+            MoreTopAppBar(
                 title = { Text("المظاهر (${AppThemes.all.size} مظهرًا)") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") } }
             )
@@ -243,7 +472,7 @@ fun ThemesGalleryScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
-                Card(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
+                MoreCard(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
                     val sound = LocalSoundManager.current
                     Column(Modifier.padding(14.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -265,7 +494,7 @@ fun ThemesGalleryScreen(
             }
             items(AppThemes.all, key = { it.id }) { spec ->
                 val selected = settings.themeId == spec.id
-                Card(
+                MoreCard(
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -323,7 +552,7 @@ fun SettingsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            MoreTopAppBar(
                 title = { Text("مركز التحكم والإعدادات") },
                 navigationIcon = {
                     IconButton(
@@ -414,7 +643,7 @@ fun SettingsScreen(
 
             // 1. General & Budgets
             item {
-                Card(
+                MoreCard(
                     shape = RoundedCornerShape(24.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -455,7 +684,7 @@ fun SettingsScreen(
 
             // 2. Display & Accessibility
             item {
-                Card(
+                MoreCard(
                     shape = RoundedCornerShape(24.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -512,7 +741,7 @@ fun SettingsScreen(
 
             // 3. Sync & Notifications
             item {
-                Card(
+                MoreCard(
                     shape = RoundedCornerShape(24.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -547,7 +776,7 @@ fun SettingsScreen(
 
             // 4. Security & Privacy
             item {
-                Card(
+                MoreCard(
                     shape = RoundedCornerShape(24.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -674,7 +903,7 @@ fun SettingsScreen(
             // 5. Demo Data (12 months)
             if (settings.activeRole != "VIEWER") {
                 item {
-                    Card(
+                    MoreCard(
                     shape = RoundedCornerShape(24.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -709,7 +938,7 @@ fun SettingsScreen(
 
             // 6. App Updates (GitHub Releases)
             item {
-                Card(
+                MoreCard(
                     shape = RoundedCornerShape(24.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -766,7 +995,7 @@ fun SettingsScreen(
             // 7. Danger Zone
             if (settings.activeRole == "OWNER") {
                 item {
-                    Card(
+                    MoreCard(
                     shape = RoundedCornerShape(24.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -927,7 +1156,7 @@ fun SmartCleanupScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            MoreTopAppBar(
                 title = { Text("التنظيف الذكي ودمج الأصناف") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") } }
             )
@@ -944,7 +1173,7 @@ fun SmartCleanupScreen(
             } else {
                 items(duplicateGroups, key = { it.key }) { grp ->
                     val keep = grp.items.first()
-                    Card(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
+                    MoreCard(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("${grp.level.labelArabic}: ${keep.itemName} (${grp.items.size} نسخ)", fontWeight = FontWeight.Bold)
                             Text("المبلغ: ${MoneyUtils.formatAmount(keep.amountMinor, useArabicDigits)}")
@@ -958,7 +1187,7 @@ fun SmartCleanupScreen(
 
             item { HorizontalDivider(); Text("🧠 اقتراحات الدمج الإملائي (${suggestions.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             items(suggestions, key = { it.pairKey }) { sug ->
-                Card(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
+                MoreCard(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("دمج «${sug.olderOrMinorName}» (${sug.countA}) ← «${sug.targetCanonicalName}» (${sug.countB})", fontWeight = FontWeight.Bold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1034,7 +1263,7 @@ fun ImportExportBackupScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            MoreTopAppBar(
                 title = { Text("الاستيراد والتصدير والترحيل") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") } }
             )
@@ -1046,7 +1275,7 @@ fun ImportExportBackupScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                MoreCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("📤 التصدير والمشاركة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         DateRangeScopeChip(
@@ -1081,7 +1310,7 @@ fun ImportExportBackupScreen(
             }
 
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                MoreCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("📥 الاستيراد والاستعادة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         OutlinedButton(
@@ -1097,7 +1326,7 @@ fun ImportExportBackupScreen(
             }
 
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                MoreCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("🔄 الترحيل المباشر من الإصدار القديم (RTDB HTTPS)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         OutlinedTextField(
@@ -1137,7 +1366,7 @@ fun ImportExportBackupScreen(
                 item { Text("لا توجد نسخ محفوظة بعد", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             } else {
                 items(autoBackups, key = { it.absolutePath }) { f ->
-                    Card(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    MoreCard(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1171,7 +1400,7 @@ fun TrashScreen(
 ) {
     Scaffold(
         topBar = {
-            TopAppBar(
+            MoreTopAppBar(
                 title = { Text("سلة المحذوفات (${deletedExpenses.size})") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") } },
                 actions = {
@@ -1224,7 +1453,7 @@ fun TrashScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 rowItems.forEach { exp ->
-                                    Card(
+                                    MoreCard(
                                         shape = RoundedCornerShape(16.dp),
                                         modifier = Modifier
                                             .weight(1f)
@@ -1289,7 +1518,7 @@ fun TrashScreen(
 
                     ExpenseDisplayMode.DETAILED_LIST -> {
                         items(deletedExpenses, key = { it.id }) { exp ->
-                            Card(
+                            MoreCard(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1330,7 +1559,7 @@ fun MembersAndInvitesScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            MoreTopAppBar(
                 title = { Text("الأعضاء ورموز الدعوة") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") } }
             )
@@ -1342,7 +1571,7 @@ fun MembersAndInvitesScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                MoreCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("إنشاء رمز دعوة جديد", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1359,7 +1588,7 @@ fun MembersAndInvitesScreen(
 
             item { Text("الدعوات (${invites.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             items(invites, key = { it.id }) { inv ->
-                Card(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
+                MoreCard(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column {
                             Text("🔑 ${inv.id} (${inv.role})", fontWeight = FontWeight.ExtraBold)
@@ -1374,7 +1603,7 @@ fun MembersAndInvitesScreen(
 
             item { Text("الأعضاء (${members.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             items(members, key = { it.uid }) { m ->
-                Card(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
+                MoreCard(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("${m.displayName} (${m.role})", fontWeight = FontWeight.Bold)
@@ -1410,7 +1639,7 @@ fun LogsAndDiagnosticsScreen(
 ) {
     Scaffold(
         topBar = {
-            TopAppBar(
+            MoreTopAppBar(
                 title = { Text(if (mode == "DIAGNOSTICS") "تشخيص النظام وسجل الأخطاء" else "سجل الزوار والنشاط") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") } }
             )
@@ -1433,7 +1662,7 @@ fun LogsAndDiagnosticsScreen(
                         DiagnosticStatus.WARN -> "🟡"
                         DiagnosticStatus.FAIL -> "🔴"
                     }
-                    Card(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
+                    MoreCard(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp)) {
                             Text("$statusEmoji ${d.id}. ${d.title}", fontWeight = FontWeight.Bold)
                             Text(d.detail, style = MaterialTheme.typography.bodySmall)
@@ -1447,7 +1676,7 @@ fun LogsAndDiagnosticsScreen(
                     }
                 }
                 items(errorLogs, key = { it.id }) { err ->
-                    Card(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    MoreCard(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(10.dp)) {
                             Text("${err.level.name}: ${err.message}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                             Text(DateTimeUtils.formatTime12Hour(err.at), style = MaterialTheme.typography.labelSmall)
@@ -1462,7 +1691,7 @@ fun LogsAndDiagnosticsScreen(
                     }
                 }
                 items(activityLogs, key = { it.id }) { act ->
-                    Card(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
+                    MoreCard(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp)) {
                             Text("👤 ${act.displayName} (${act.role})", fontWeight = FontWeight.Bold)
                             Text("${act.deviceLabel} • ${DateTimeUtils.formatOfficialArabicDate(act.at)}", style = MaterialTheme.typography.bodySmall)
@@ -1492,7 +1721,7 @@ fun RecurringExpensesScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            MoreTopAppBar(
                 title = { Text("المصروفات المتكررة") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") } }
             )
@@ -1504,7 +1733,7 @@ fun RecurringExpensesScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                MoreCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("🔁 إضافة مصروف متكرر", fontWeight = FontWeight.Bold)
                         OutlinedTextField(value = item, onValueChange = { item = it }, label = { Text("البند (مثال: إيجار، إنترنت)") }, modifier = Modifier.fillMaxWidth())
@@ -1528,7 +1757,7 @@ fun RecurringExpensesScreen(
                 }
             }
             items(templates, key = { it.id }) { t ->
-                Card(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
+                MoreCard(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -1565,7 +1794,7 @@ fun RecurringExpensesScreen(
 fun AboutAppScreen(onBack: () -> Unit) {
     Scaffold(
         topBar = {
-            TopAppBar(
+            MoreTopAppBar(
                 title = { Text("عن التطبيق") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") } }
             )

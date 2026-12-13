@@ -87,7 +87,7 @@ fun SoundSettingsScreen(
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
-            TopAppBar(
+            MoreTopAppBar(
                 title = { Text("الصوت والاهتزاز") },
                 navigationIcon = {
                     IconButton(
@@ -146,7 +146,7 @@ fun SoundSettingsScreen(
 
             // 1-5: Master Sound, Profile, Volume Slider with preview, Startup Sound, Haptics
             item {
-                Card(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp), modifier = Modifier.fillMaxWidth()) {
+                MoreCard(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(AppIcons.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -232,7 +232,7 @@ fun SoundSettingsScreen(
 
             // 6: Ambient Loop
             item {
-                Card(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp), modifier = Modifier.fillMaxWidth()) {
+                MoreCard(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(AppIcons.Spa, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
@@ -265,7 +265,7 @@ fun SoundSettingsScreen(
 
             // 7: Smart Night Mode
             item {
-                Card(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp), modifier = Modifier.fillMaxWidth()) {
+                MoreCard(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(AppIcons.Bedtime, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
@@ -321,7 +321,7 @@ fun SoundSettingsScreen(
 
             if (galleryFilter == 0) {
                 item(key = "ambient_calm_loop_preview") {
-                    Card(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
+                    MoreCard(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -362,7 +362,7 @@ fun SoundSettingsScreen(
                 } else {
                     "${String.format(java.util.Locale.US, "%.2f", event.durationSec)} ث"
                 }
-                Card(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
+                MoreCard(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
