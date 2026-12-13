@@ -57,6 +57,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -120,6 +121,7 @@ import com.example.domain.SmartCorrectionSuggestion
 import com.example.ui.components.DeleteAllCountdownDialog
 import com.example.ui.components.ExpenseDisplayModeBar
 import com.example.ui.theme.AppThemes
+import com.example.ui.theme.LocalFamilyColors
 import com.example.ui.viewmodel.CategoryAggregation
 import com.example.ui.viewmodel.MainViewModel
 import java.io.File
@@ -156,7 +158,7 @@ fun MoreMenuScreen(
     val items = buildList {
         add(Triple(MoreSubRoute.RECEIVABLES, "الذمم والمستحقات والديون", Icons.Default.AccountBalanceWallet))
         add(Triple(MoreSubRoute.NOTES, "الملاحظات والتواصل العائلي", Icons.Default.SpeakerNotes))
-        add(Triple(MoreSubRoute.THEMES, "المظاهر (10 ثيمات ليلية ونهارية)", Icons.Default.Palette))
+        add(Triple(MoreSubRoute.THEMES, "المظاهر (${AppThemes.all.size} مظهرًا ليليًا ونهاريًا)", Icons.Default.Palette))
         add(Triple(MoreSubRoute.SOUND, "الصوت والاهتزاز (المؤثرات والليل الذكي)", Icons.Default.GraphicEq))
         if (isOwner || settings.activeRole == "EDITOR") {
             add(Triple(MoreSubRoute.CLEANUP, "التنظيف الذكي ودمج المكررات", Icons.Default.AutoFixHigh))
@@ -180,7 +182,7 @@ fun MoreMenuScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+            Card(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp), modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -243,7 +245,7 @@ fun ThemesGalleryScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("المظاهر (10 ثيمات)") },
+                title = { Text("المظاهر (${AppThemes.all.size} مظهرًا)") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") } }
             )
         }
@@ -277,7 +279,8 @@ fun ThemesGalleryScreen(
             items(AppThemes.all, key = { it.id }) { spec ->
                 val selected = settings.themeId == spec.id
                 Card(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(if (selected) 2.dp else 0.dp, if (selected) spec.primary else Color.Transparent, RoundedCornerShape(16.dp))
@@ -319,6 +322,7 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val familyColors = LocalFamilyColors.current
     val fragActivity = remember(context) { context.findFragmentActivity() }
     val hasLocalPin by vm.hasLocalPin.collectAsStateWithLifecycle()
     val updateState by vm.updateState.collectAsStateWithLifecycle()
@@ -334,7 +338,7 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("الإعدادات الشاملة والأمان") },
+                title = { Text("مركز التحكم والإعدادات") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") } }
             )
         }
@@ -348,10 +352,81 @@ fun SettingsScreen(
             contentPadding = PaddingValues(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    shadowElevation = 5.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(familyColors.primaryGradient)
+                            .padding(20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Text(
+                                "كل إعدادات تطبيقك في مكان واحد",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White
+                            )
+                            Text(
+                                "خصص شكل التطبيق، واضبط المزامنة والتنبيهات، واحمِ بيانات عائلتك.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.90f)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(
+                                        settings.activeFamilyName.ifBlank { "المساحة المحلية" },
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(
+                                        if (hasLocalPin || (biometricEnabled && vm.isBiometricAvailable())) "الحماية مهيأة" else "الحماية تحتاج إعدادًا",
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.95f),
+                            modifier = Modifier.size(44.dp)
+                        )
+                    }
+                }
+            }
+
             // 1. General & Budgets
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("💰 الميزانية والشريط", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
@@ -361,7 +436,16 @@ fun SettingsScreen(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.weight(1f)
                             )
-                            Button(onClick = { vm.setMonthlyBudgetMajor(monthlyBudgetStr.toLongOrNull() ?: 0L) }) { Text("حفظ") }
+                            Button(onClick = {
+                                val raw = monthlyBudgetStr.trim()
+                                val amount = if (raw.isEmpty()) 0L else raw.toLongOrNull()
+                                when {
+                                    amount == null -> vm.emitSnackbar("⚠️ أدخل مبلغًا صحيحًا للميزانية")
+                                    amount < 0L -> vm.emitSnackbar("⚠️ لا يمكن أن تكون الميزانية سالبة")
+                                    amount > Long.MAX_VALUE / 100L -> vm.emitSnackbar("⚠️ المبلغ أكبر من الحد المسموح")
+                                    else -> vm.setMonthlyBudgetMajor(amount)
+                                }
+                            }) { Text("حفظ") }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
@@ -378,8 +462,12 @@ fun SettingsScreen(
 
             // 2. Display & Accessibility
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("🎨 العرض والتخصيص", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         DisplayScaleControlRow(
                             title = "حجم الخط",
@@ -431,8 +519,12 @@ fun SettingsScreen(
 
             // 3. Sync & Notifications
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("☁️ المزامنة والإشعارات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(SyncMode.AUTO to "تلقائي", SyncMode.MANUAL to "يدوي", SyncMode.OFFLINE_FROZEN to "وضع القطع").forEach { (m, lbl) ->
@@ -462,14 +554,31 @@ fun SettingsScreen(
 
             // 4. Security & Privacy
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("🔐 الأمان والخصوصية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         SettingSwitchRow(
-                            label = "قفل التطبيق عند الفتح والعودة (>30ث)",
+                            label = "قفل التطبيق عند الفتح والعودة (بعد 30 ثانية)",
                             checked = appLockEnabled,
                             switchTestTag = "app_lock_switch"
-                        ) { vm.setAppLockEnabled(it) }
+                        ) { enabled ->
+                            if (enabled && !hasLocalPin && !(biometricEnabled && vm.isBiometricAvailable())) {
+                                vm.emitSnackbar("🔐 أعد إعداد PIN أو فعّل البصمة قبل تشغيل قفل التطبيق")
+                            } else {
+                                vm.setAppLockEnabled(enabled)
+                            }
+                        }
+                        if (!hasLocalPin && !(biometricEnabled && vm.isBiometricAvailable())) {
+                            Text(
+                                "لحماية التطبيق دون خطر فقدان الوصول، أعد إعداد رمز PIN من 4 إلى 12 رقمًا أو فعّل البصمة أولاً.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppThemes.WarnAmber
+                            )
+                        }
                         SettingSwitchRow(
                             label = "تفعيل البصمة للفتح والعمليات الحساسة",
                             checked = biometricEnabled,
@@ -573,8 +682,12 @@ fun SettingsScreen(
             // 5. Demo Data (12 months)
             if (settings.activeRole != "VIEWER") {
                 item {
-                    Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Card(
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("📊 البيانات التجريبية (سنة كاملة)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
                                 "إضافة مصاريف وميزانيات وذمم وملاحظات واقعية تغطي 12 شهراً بالريال اليمني لتجربة التقارير والرسوم البيانية.",
@@ -604,8 +717,12 @@ fun SettingsScreen(
 
             // 6. App Updates (GitHub Releases)
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
                             text = "🔄 ${stringResource(R.string.update_section_title)}",
                             style = MaterialTheme.typography.titleMedium,
@@ -657,11 +774,23 @@ fun SettingsScreen(
             // 7. Danger Zone
             if (settings.activeRole == "OWNER") {
                 item {
-                    Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Card(
+                    shape = RoundedCornerShape(22.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("⚠️ منطقة الخطر", color = AppThemes.DangerRed, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            if (!hasLocalPin && !(biometricEnabled && vm.isBiometricAvailable())) {
+                                Text(
+                                    "أعد إعداد PIN أو فعّل البصمة قبل السماح بالحذف النهائي.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             Button(
                                 onClick = { showDeleteAllDialog = true },
+                                enabled = hasLocalPin || (biometricEnabled && vm.isBiometricAvailable()),
                                 colors = ButtonDefaults.buttonColors(containerColor = AppThemes.DangerRed),
                                 modifier = Modifier.fillMaxWidth()
                             ) {

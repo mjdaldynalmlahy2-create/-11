@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -113,7 +114,8 @@ fun SoundSettingsScreen(
             // Identity Header Card
             item {
                 Card(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
                     ),
@@ -148,8 +150,8 @@ fun SoundSettingsScreen(
 
             // 1-5: Master Sound, Profile, Volume Slider with preview, Startup Sound, Haptics
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Card(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text("إعدادات الصوت والاهتزاز", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -234,7 +236,7 @@ fun SoundSettingsScreen(
 
             // 6: Ambient Loop
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                Card(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Default.Spa, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
@@ -267,8 +269,8 @@ fun SoundSettingsScreen(
 
             // 7: Smart Night Mode
             item {
-                Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Card(shape = RoundedCornerShape(22.dp), elevation = CardDefaults.cardElevation(defaultElevation = 2.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Default.Bedtime, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                             Text("الوضع الليلي الذكي", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -309,12 +311,12 @@ fun SoundSettingsScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "استمع للأصوات (31 مؤثراً)",
+                        "استمع للأصوات (${SoundEvent.entries.size + 1} مؤثراً)",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = galleryFilter == 0, onClick = { galleryFilter = 0 }, label = { Text("الكل (31)") })
+                        FilterChip(selected = galleryFilter == 0, onClick = { galleryFilter = 0 }, label = { Text("الكل (${SoundEvent.entries.size + 1})") })
                         FilterChip(selected = galleryFilter == 1, onClick = { galleryFilter = 1 }, label = { Text("هادئ") })
                         FilterChip(selected = galleryFilter == 2, onClick = { galleryFilter = 2 }, label = { Text("كامل") })
                     }
@@ -323,7 +325,7 @@ fun SoundSettingsScreen(
 
             if (galleryFilter == 0) {
                 item(key = "ambient_calm_loop_preview") {
-                    Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Card(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -359,13 +361,12 @@ fun SoundSettingsScreen(
             }
 
             items(filteredEvents, key = { it.name }) { event ->
-                val durStr = MoneyUtils.formatCount((event.durationSec * 100f).roundToInt(), settings.useArabicDigits)
                 val formattedSec = if (settings.useArabicDigits) {
                     "${event.durationSec} ث"
                 } else {
                     "${String.format(java.util.Locale.US, "%.2f", event.durationSec)} ث"
                 }
-                Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Card(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
