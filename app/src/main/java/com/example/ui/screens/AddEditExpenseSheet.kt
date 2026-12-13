@@ -17,7 +17,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,6 +65,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -94,7 +94,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
@@ -108,14 +107,16 @@ import com.example.core.common.CustomQuickButton
 import com.example.core.common.DateTimeUtils
 import com.example.core.common.MoneyUtils
 import com.example.core.common.QuickExpenseParser
+import com.example.core.common.SmartExpenseMemory
 import com.example.core.database.ExpenseEntity
 import com.example.domain.ConsumptionTracker
 import com.example.ui.components.CameraCaptureDialog
+import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.IslamicGeometricWatermark
 import com.example.ui.components.LivingMeshGradientBox
+import com.example.ui.icons.AppIcons
 import com.example.ui.theme.AppThemes
 import kotlinx.coroutines.launch
-import com.example.ui.icons.AppIcons
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -133,7 +134,8 @@ fun AddEditExpenseSheet(
         fxRate: Double?,
         notes: String,
         spentAtMillis: Long,
-        attachmentUris: List<Uri>
+        attachmentUris: List<Uri>,
+        categoryGroup: String
     ) -> Unit,
     onDismiss: () -> Unit,
     onMessage: (String) -> Unit
@@ -144,11 +146,25 @@ fun AddEditExpenseSheet(
     ModalSoundEffect()
 
     var quickSentence by remember { mutableStateOf("") }
+    var categoryGroup by remember(editingExpense, prefillQuickButton) {
+        mutableStateOf(
+            editingExpense?.categoryGroup?.takeIf { it.isNotBlank() }
+                ?: editingExpense?.itemName?.let { CategoryIconMapper.inferCategoryGroup(it) }
+                ?: prefillQuickButton?.itemName?.let { CategoryIconMapper.inferCategoryGroup(it) }
+                ?: ""
+        )
+    }
+    var categoryManuallyEdited by remember(editingExpense) {
+        mutableStateOf(editingExpense != null && editingExpense.categoryGroup.isNotBlank())
+    }
     var itemName by remember(editingExpense, prefillQuickButton) {
         mutableStateOf(editingExpense?.itemName ?: prefillQuickButton?.itemName ?: "")
     }
     var beneficiary by remember(editingExpense, prefillQuickButton) {
         mutableStateOf(editingExpense?.beneficiary ?: prefillQuickButton?.beneficiary ?: "المنزل")
+    }
+    var beneficiaryManuallyEdited by remember(editingExpense, prefillQuickButton) {
+        mutableStateOf(editingExpense != null || prefillQuickButton != null)
     }
     var amountText by remember(editingExpense) {
         mutableStateOf(
@@ -166,32 +182,87 @@ fun AddEditExpenseSheet(
     var showCameraDialog by remember { mutableStateOf(false) }
     var pendingSimilarConfirm by remember { mutableStateOf<Pair<ExpenseEntity, Long>?>(null) }
 
+    val categoryFocus = remember { FocusRequester() }
     val itemFocus = remember { FocusRequester() }
     val amountFocus = remember { FocusRequester() }
     val beneficiaryFocus = remember { FocusRequester() }
     val dateFocus = remember { FocusRequester() }
     val notesFocus = remember { FocusRequester() }
 
+    val categoryBringIntoView = remember { BringIntoViewRequester() }
     val itemBringIntoView = remember { BringIntoViewRequester() }
     val amountBringIntoView = remember { BringIntoViewRequester() }
     val beneficiaryBringIntoView = remember { BringIntoViewRequester() }
     val dateBringIntoView = remember { BringIntoViewRequester() }
     val notesBringIntoView = remember { BringIntoViewRequester() }
 
+    val distinctCategories = remember(existingExpenses) {
+        SmartExpenseMemory.collectDistinctCategories(existingExpenses)
+    }
+    val knownBeneficiariesSet = remember(existingExpenses) {
+        (existingExpenses.map { it.beneficiary } + SmartExpenseMemory.DEFAULT_BENEFICIARIES)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+    }
+    val knownItemsSet = remember(existingExpenses) {
+        existingExpenses.map { it.itemName.trim() }.filter { it.isNotBlank() }.toSet()
+    }
+
+    val liveQuickPreview = remember(quickSentence, distinctCategories, knownBeneficiariesSet, knownItemsSet) {
+        if (quickSentence.isBlank()) null
+        else QuickExpenseParser.parse(
+            rawInput = quickSentence,
+            knownCategories = distinctCategories.toSet(),
+            knownBeneficiaries = knownBeneficiariesSet,
+            knownItems = knownItemsSet
+        )
+    }
+
     val parsedAmountMinor = remember(amountText) { MoneyUtils.parseAmountToMinor(amountText) }
     val amountInWords = remember(parsedAmountMinor) {
         parsedAmountMinor?.takeIf { it > 0L }?.let { MoneyUtils.amountToArabicWords(it) }.orEmpty()
     }
 
-    val top5Items = remember(existingExpenses) {
-        existingExpenses.groupingBy { it.itemName }.eachCount()
-            .entries.sortedByDescending { it.value }.take(6).map { it.key }
+    val topFrequentItems = remember(existingExpenses, categoryGroup) {
+        SmartExpenseMemory.rankItemSuggestions(
+            query = "",
+            existingExpenses = existingExpenses,
+            selectedCategory = categoryGroup,
+            limit = 6
+        )
     }
-    val itemSuggestions = remember(existingExpenses, itemName) {
-        val q = ArabicTextUtils.normalizeArabic(itemName)
-        existingExpenses.map { it.itemName }.distinct()
-            .filter { q.isNotBlank() && ArabicTextUtils.normalizeArabic(it).contains(q) && it != itemName }
-            .take(5)
+
+    val itemSuggestions = remember(existingExpenses, itemName, categoryGroup) {
+        if (itemName.isEmpty()) emptyList()
+        else SmartExpenseMemory.rankItemSuggestions(
+            query = itemName,
+            existingExpenses = existingExpenses,
+            selectedCategory = categoryGroup,
+            limit = 8
+        )
+    }
+
+    val contextPrediction = remember(itemName, categoryGroup, existingExpenses) {
+        SmartExpenseMemory.predictContextForEntry(itemName, categoryGroup, existingExpenses)
+    }
+
+    // Smart predictive autofill when typing/selecting recurring item or category
+    LaunchedEffect(
+        contextPrediction.recommendedBeneficiary,
+        contextPrediction.suggestedCategoryGroup,
+        editingExpense
+    ) {
+        if (editingExpense == null) {
+            if (!beneficiaryManuallyEdited) {
+                beneficiary = contextPrediction.recommendedBeneficiary
+                    ?: prefillQuickButton?.beneficiary
+                    ?: "المنزل"
+            }
+            if (!categoryManuallyEdited && contextPrediction.suggestedCategoryGroup.isNotBlank()) {
+                categoryGroup = contextPrediction.suggestedCategoryGroup
+            }
+        }
     }
 
     val repeatDays = remember(itemName, spentAtMillis, existingExpenses) {
@@ -199,12 +270,26 @@ fun AddEditExpenseSheet(
         else ConsumptionTracker.findPreviousPurchaseInSameMonth(itemName, spentAtMillis, existingExpenses)
     }
 
-    val beneficiaryPresets = listOf("المنزل", "الأب", "الأم", "الأولاد", "السيارة", "مشترك")
     val quickAmountIncrements = listOf(500L, 1_000L, 5_000L, 10_000L)
 
     fun applyQuickParse() {
-        val p = QuickExpenseParser.parse(quickSentence)
-        if (p.itemName.isNotBlank()) itemName = p.itemName
+        val p = QuickExpenseParser.parse(
+            rawInput = quickSentence,
+            knownCategories = distinctCategories.toSet(),
+            knownBeneficiaries = knownBeneficiariesSet,
+            knownItems = knownItemsSet
+        )
+        if (p.categoryGroup.isNotBlank()) {
+            categoryGroup = p.categoryGroup
+            categoryManuallyEdited = true
+        }
+        if (p.itemName.isNotBlank()) {
+            itemName = p.itemName
+        }
+        if (p.beneficiary.isNotBlank()) {
+            beneficiary = p.beneficiary
+            beneficiaryManuallyEdited = true
+        }
         p.amountMinor?.let {
             amountText = MoneyUtils.toMajorDouble(it).toString().removeSuffix(".0")
         }
@@ -212,6 +297,18 @@ fun AddEditExpenseSheet(
             spentAtMillis = it
             dateInput = DateTimeUtils.formatIsoDate(it)
         }
+    }
+
+    fun findFieldSeparatorDotIndex(text: String): Int {
+        for (i in text.indices) {
+            if (text[i] == '.') {
+                val prev = text.getOrNull(i - 1)
+                val next = text.getOrNull(i + 1)
+                val isDecimal = prev?.isDigit() == true && next?.isDigit() == true
+                if (!isDecimal && i > 0) return i
+            }
+        }
+        return -1
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -241,7 +338,7 @@ fun AddEditExpenseSheet(
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-YE")
-                putExtra(RecognizerIntent.EXTRA_PROMPT, "تحدث بمصروفك (مثال: اشتريت غاز 3000 ريال)")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "تحدث بمصروفك (مثال: المدير . بنزين 5000)")
             }
             runCatching { speechLauncher.launch(intent) }
                 .onFailure { onMessage("الإملاء الصوتي غير متوفر على هذا الجهاز") }
@@ -275,7 +372,20 @@ fun AddEditExpenseSheet(
                 return
             }
         }
-        onSave(editingExpense?.id, itemName, beneficiary, minor, "YER", null, notes, resolvedMillis, pickedUris.toList())
+        val finalCategoryGroup = categoryGroup.trim()
+            .ifBlank { CategoryIconMapper.inferCategoryGroup(itemName) }
+        onSave(
+            editingExpense?.id,
+            itemName,
+            beneficiary,
+            minor,
+            "YER",
+            null,
+            notes,
+            resolvedMillis,
+            pickedUris.toList(),
+            finalCategoryGroup
+        )
     }
 
     fun Modifier.advanceOnEnter(target: FocusRequester): Modifier = this.onPreviewKeyEvent { evt ->
@@ -301,7 +411,7 @@ fun AddEditExpenseSheet(
             tonalElevation = 12.dp
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Hero header with mesh gradient, live category avatar, and live YER receipt preview.
+                // Hero header with semantic layered badge and live YER receipt preview
                 LivingMeshGradientBox(
                     shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -322,19 +432,14 @@ fun AddEditExpenseSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Surface(
+                            CategoryIconBadge(
+                                itemName = itemName.ifBlank { categoryGroup.ifBlank { "مصروف" } },
+                                categoryGroup = categoryGroup,
+                                size = 54.dp,
                                 shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.22f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                                modifier = Modifier.size(52.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = CategoryIconMapper.iconFor(itemName.ifBlank { "مصروف" }),
-                                        fontSize = 26.sp
-                                    )
-                                }
-                            }
+                                showEmojiCorner = true,
+                                onDarkSurface = true
+                            )
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -345,11 +450,15 @@ fun AddEditExpenseSheet(
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color.White
                                 )
+                                val subtitleParts = listOfNotNull(
+                                    categoryGroup.takeIf { it.isNotBlank() },
+                                    itemName.ifBlank { "أدخل بيانات المصروف" },
+                                    beneficiary.ifBlank { "المنزل" }
+                                ).joinToString(" • ")
                                 Text(
-                                    text = itemName.ifBlank { "أدخل بيانات المصروف بالترتيب" } +
-                                        " • ${beneficiary.ifBlank { "المنزل" }}",
+                                    text = subtitleParts,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.88f),
+                                    color = Color.White.copy(alpha = 0.9f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -363,21 +472,13 @@ fun AddEditExpenseSheet(
                                     .size(48.dp)
                                     .testTag("save_expense_top_button")
                             ) {
-                                Icon(
-                                    Icons.Default.Check,
-                                    contentDescription = "حفظ",
-                                    tint = Color.White
-                                )
+                                Icon(Icons.Default.Check, contentDescription = "حفظ", tint = Color.White)
                             }
                             IconButton(
                                 onClick = onDismiss,
                                 modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "إغلاق",
-                                    tint = Color.White
-                                )
+                                Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = Color.White)
                             }
                         }
 
@@ -418,6 +519,7 @@ fun AddEditExpenseSheet(
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    // 0. Smart & Voice Entry Card
                     if (editingExpense == null) {
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
@@ -432,7 +534,7 @@ fun AddEditExpenseSheet(
                                 SectionBadgeHeader(
                                     icon = AppIcons.AutoAwesome,
                                     title = "الإدخال الذكي والصوتي",
-                                    subtitle = "اكتب جملة كاملة أو سجّل صوتياً للملء التلقائي"
+                                    subtitle = "استخدم (.) للفصل بين خانتين — والمبلغ يُقرأ تلقائياً بدون نقطة"
                                 )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -441,7 +543,7 @@ fun AddEditExpenseSheet(
                                     OutlinedTextField(
                                         value = quickSentence,
                                         onValueChange = { quickSentence = it },
-                                        placeholder = { Text("مثال: اشتريت غاز 3000 أمس") },
+                                        placeholder = { Text("مثال: المدير . بنزين 5000") },
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                                         keyboardActions = KeyboardActions(
@@ -510,11 +612,134 @@ fun AddEditExpenseSheet(
                                         }
                                     }
                                 }
+
+                                // Live parsed breakdown preview
+                                AnimatedVisibility(visible = liveQuickPreview != null) {
+                                    liveQuickPreview?.let { p ->
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            if (p.categoryGroup.isNotBlank()) {
+                                                PreviewPill("الصنف: ${p.categoryGroup}")
+                                            }
+                                            if (p.itemName.isNotBlank()) {
+                                                PreviewPill("البند: ${p.itemName}")
+                                            }
+                                            if (p.beneficiary.isNotBlank()) {
+                                                PreviewPill("المستفيد: ${p.beneficiary}")
+                                            }
+                                            p.amountMinor?.let { amt ->
+                                                PreviewPill("المبلغ: ${MoneyUtils.formatAmount(amt, useArabicDigits)}")
+                                            }
+                                            p.spentAtMillis?.let { dt ->
+                                                PreviewPill("التاريخ: ${DateTimeUtils.formatIsoDate(dt)}")
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // 1. Item & Category Card
+                    // 1. Separate Category Card (الصنف - مستقل ومنظم)
+                    Card(
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .bringIntoViewRequester(categoryBringIntoView)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SectionBadgeHeader(
+                                icon = AppIcons.Category,
+                                title = "1. الصنف (الفئة العامة)",
+                                subtitle = "مفصول عن البند لترتيب مصاريفك — أو اكتب نقطة (.) للانتقال للبند"
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CategoryIconMapper.CATEGORY_GROUPS.forEach { preset ->
+                                    val isSelected = ArabicTextUtils.normalizeArabic(categoryGroup) ==
+                                        ArabicTextUtils.normalizeArabic(preset.name)
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = {
+                                            if (isSelected) {
+                                                categoryGroup = ""
+                                                categoryManuallyEdited = false
+                                            } else {
+                                                categoryGroup = preset.name
+                                                categoryManuallyEdited = true
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = preset.vector,
+                                                contentDescription = null,
+                                                tint = if (isSelected) MaterialTheme.colorScheme.primary else preset.accentColor,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = { Text(preset.name) }
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = categoryGroup,
+                                onValueChange = { raw ->
+                                    val dotIdx = findFieldSeparatorDotIndex(raw)
+                                    if (dotIdx >= 0) {
+                                        val before = raw.substring(0, dotIdx).trim()
+                                        val after = raw.substring(dotIdx + 1).trimStart()
+                                        categoryGroup = before
+                                        categoryManuallyEdited = true
+                                        if (after.isNotEmpty()) {
+                                            itemName = after
+                                        }
+                                        itemFocus.requestFocus()
+                                    } else {
+                                        categoryGroup = raw
+                                        categoryManuallyEdited = raw.isNotBlank()
+                                    }
+                                },
+                                label = { Text("الصنف (اختياري)") },
+                                placeholder = { Text("مثال: مواد غذائية، وقود وطاقة، صحة...") },
+                                leadingIcon = {
+                                    CategoryIconBadge(
+                                        itemName = categoryGroup.ifBlank { "عام" },
+                                        categoryGroup = categoryGroup,
+                                        size = 32.dp,
+                                        showEmojiCorner = false
+                                    )
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                keyboardActions = KeyboardActions(onNext = { itemFocus.requestFocus() }),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(categoryFocus)
+                                    .onFocusChanged {
+                                        if (it.isFocused) scope.launch { categoryBringIntoView.bringIntoView() }
+                                    }
+                                    .advanceOnEnter(itemFocus)
+                                    .testTag("expense_category_input")
+                            )
+                        }
+                    }
+
+                    // 2. Item Card (البند - مستقل مع إكمال تلقائي فوري من أول حرف مرتب بالبدايات والأكثر استخداماً)
                     Card(
                         shape = RoundedCornerShape(22.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -530,21 +755,30 @@ fun AddEditExpenseSheet(
                         ) {
                             SectionBadgeHeader(
                                 icon = AppIcons.ShoppingBag,
-                                title = "1. البند والصنف",
-                                subtitle = "اضغط التالي (Enter) للانتقال إلى المبلغ"
+                                title = "2. البند *",
+                                subtitle = "تظهر المطابقات من أول حرف (البدايات والأكثر استخداماً أولاً)"
                             )
 
-                            if (top5Items.isNotEmpty() && editingExpense == null) {
+                            if (topFrequentItems.isNotEmpty() && editingExpense == null && itemName.isBlank()) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    top5Items.forEach { preset ->
+                                    topFrequentItems.forEach { preset ->
                                         AssistChip(
-                                            onClick = { itemName = preset },
-                                            label = { Text("${CategoryIconMapper.iconFor(preset)} $preset") }
+                                            onClick = {
+                                                itemName = preset.itemName
+                                                if (!categoryManuallyEdited && preset.categoryGroup.isNotBlank()) {
+                                                    categoryGroup = preset.categoryGroup
+                                                }
+                                            },
+                                            label = {
+                                                Text(
+                                                    "${CategoryIconMapper.iconFor(preset.itemName, preset.categoryGroup)} ${preset.itemName}"
+                                                )
+                                            }
                                         )
                                     }
                                 }
@@ -552,10 +786,41 @@ fun AddEditExpenseSheet(
 
                             OutlinedTextField(
                                 value = itemName,
-                                onValueChange = { itemName = it },
-                                label = { Text("البند / الصنف *") },
-                                placeholder = { Text("مثال: غاز منزلي، خضار، دواء...") },
-                                leadingIcon = { Text(CategoryIconMapper.iconFor(itemName), fontSize = 20.sp) },
+                                onValueChange = { raw ->
+                                    val dotIdx = findFieldSeparatorDotIndex(raw)
+                                    if (dotIdx >= 0) {
+                                        val before = raw.substring(0, dotIdx).trim()
+                                        val after = raw.substring(dotIdx + 1).trimStart()
+                                        val normBefore = ArabicTextUtils.normalizeArabic(before)
+                                        val beforeIsKnownBeneficiary = knownBeneficiariesSet.any {
+                                            ArabicTextUtils.normalizeArabic(it) == normBefore
+                                        }
+                                        if (beforeIsKnownBeneficiary) {
+                                            beneficiary = before
+                                            beneficiaryManuallyEdited = true
+                                            itemName = after
+                                        } else {
+                                            itemName = before
+                                            if (after.isNotEmpty()) {
+                                                beneficiary = after
+                                                beneficiaryManuallyEdited = true
+                                            }
+                                            beneficiaryFocus.requestFocus()
+                                        }
+                                    } else {
+                                        itemName = raw
+                                    }
+                                },
+                                label = { Text("البند *") },
+                                placeholder = { Text("مثال: خبز، غاز منزلي، بنزين، دواء...") },
+                                leadingIcon = {
+                                    CategoryIconBadge(
+                                        itemName = itemName.ifBlank { categoryGroup },
+                                        categoryGroup = categoryGroup,
+                                        size = 34.dp,
+                                        showEmojiCorner = false
+                                    )
+                                },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                                 keyboardActions = KeyboardActions(onNext = { amountFocus.requestFocus() }),
@@ -571,9 +836,25 @@ fun AddEditExpenseSheet(
                             )
 
                             if (itemSuggestions.isNotEmpty()) {
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.testTag("item_suggestions_row")
+                                ) {
                                     itemSuggestions.forEach { sug ->
-                                        AssistChip(onClick = { itemName = sug }, label = { Text(sug) })
+                                        AssistChip(
+                                            onClick = {
+                                                itemName = sug.itemName
+                                                if (!categoryManuallyEdited && sug.categoryGroup.isNotBlank()) {
+                                                    categoryGroup = sug.categoryGroup
+                                                }
+                                            },
+                                            label = {
+                                                Text(
+                                                    "${CategoryIconMapper.iconFor(sug.itemName, sug.categoryGroup)} ${sug.itemName} (${MoneyUtils.formatCount(sug.usageCount, useArabicDigits)})"
+                                                )
+                                            }
+                                        )
                                     }
                                 }
                             }
@@ -596,7 +877,7 @@ fun AddEditExpenseSheet(
                         }
                     }
 
-                    // 2. Amount Card with Live Arabic Words (تفقيط المبلغ) during entry only
+                    // 3. Amount Card with Quick Shortcuts & Live Arabic Words
                     Card(
                         shape = RoundedCornerShape(22.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -612,9 +893,39 @@ fun AddEditExpenseSheet(
                         ) {
                             SectionBadgeHeader(
                                 icon = AppIcons.Payments,
-                                title = "2. المبلغ بالريال اليمني",
-                                subtitle = "يظهر تفقيط المبلغ كتابةً أثناء الإدخال فقط"
+                                title = "3. المبلغ بالريال اليمني",
+                                subtitle = "اختصارات سريعة ومبالغ معتادة بضغطة واحدة"
                             )
+
+                            // Contextual quick amounts remembered for this item/category
+                            if (contextPrediction.quickAmountsMinor.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .testTag("quick_history_amounts_row"),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "المعتاد:",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    contextPrediction.quickAmountsMinor.forEachIndexed { idx, amtMinor ->
+                                        val majorStr = MoneyUtils.toMajorDouble(amtMinor).toString().removeSuffix(".0")
+                                        val prefix = if (idx == 0) "آخر: " else ""
+                                        FilterChip(
+                                            selected = parsedAmountMinor == amtMinor,
+                                            onClick = { amountText = majorStr },
+                                            label = {
+                                                Text(prefix + MoneyUtils.formatNumber(amtMinor, useArabicDigits))
+                                            }
+                                        )
+                                    }
+                                }
+                            }
 
                             OutlinedTextField(
                                 value = amountText,
@@ -686,22 +997,31 @@ fun AddEditExpenseSheet(
                                 }
                             }
 
+                            // Universal quick tap / increment pills
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                quickAmountIncrements.forEach { stepMajor ->
-                                    AssistChip(
-                                        onClick = {
-                                            val curMajor = MoneyUtils.parseAmountToMinor(amountText)?.let { it / 100L } ?: 0L
-                                            amountText = (curMajor + stepMajor).toString()
-                                        },
-                                        label = { Text("+${MoneyUtils.formatNumber(stepMajor * 100L, useArabicDigits)}") }
-                                    )
-                                }
-                                if (amountText.isNotBlank()) {
+                                if (amountText.isBlank()) {
+                                    SmartExpenseMemory.UNIVERSAL_QUICK_AMOUNTS_MINOR.forEach { presetMinor ->
+                                        val majorStr = (presetMinor / 100L).toString()
+                                        AssistChip(
+                                            onClick = { amountText = majorStr },
+                                            label = { Text(MoneyUtils.formatNumber(presetMinor, useArabicDigits)) }
+                                        )
+                                    }
+                                } else {
+                                    quickAmountIncrements.forEach { stepMajor ->
+                                        AssistChip(
+                                            onClick = {
+                                                val curMajor = MoneyUtils.parseAmountToMinor(amountText)?.let { it / 100L } ?: 0L
+                                                amountText = (curMajor + stepMajor).toString()
+                                            },
+                                            label = { Text("+${MoneyUtils.formatNumber(stepMajor * 100L, useArabicDigits)}") }
+                                        )
+                                    }
                                     AssistChip(
                                         onClick = { amountText = "" },
                                         label = { Text("مسح") }
@@ -711,7 +1031,7 @@ fun AddEditExpenseSheet(
                         }
                     }
 
-                    // 3 & 4. Beneficiary & Date Card
+                    // 4. Beneficiary & Date Card (with smart context memory)
                     Card(
                         shape = RoundedCornerShape(22.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -725,13 +1045,34 @@ fun AddEditExpenseSheet(
                         ) {
                             SectionBadgeHeader(
                                 icon = Icons.Default.Person,
-                                title = "3. المستفيد والتاريخ",
-                                subtitle = "استمر بـ التالي (Enter) للتنقل السريع"
+                                title = "4. المستفيد والتاريخ",
+                                subtitle = "يتذكر آخر مستفيد لهذا البند والصنف تلقائياً"
                             )
+
+                            if (editingExpense == null && contextPrediction.recommendedBeneficiary != null) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("smart_beneficiary_hint")
+                                ) {
+                                    Text(
+                                        text = "✨ آخر مستفيد مسجل لهذا الاختيار: ${contextPrediction.recommendedBeneficiary}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
 
                             OutlinedTextField(
                                 value = beneficiary,
-                                onValueChange = { beneficiary = it },
+                                onValueChange = {
+                                    beneficiary = it
+                                    beneficiaryManuallyEdited = true
+                                },
                                 label = { Text("المستفيد") },
                                 placeholder = { Text("لمن هذا المصروف؟") },
                                 singleLine = true,
@@ -743,18 +1084,29 @@ fun AddEditExpenseSheet(
                                     .bringIntoViewRequester(beneficiaryBringIntoView)
                                     .focusRequester(beneficiaryFocus)
                                     .onFocusChanged {
-                                        if (it.isFocused) scope.launch { beneficiaryBringIntoView.bringIntoView() }
+                                        if (it.isFocused) {
+                                            scope.launch { beneficiaryBringIntoView.bringIntoView() }
+                                            if (editingExpense == null && !beneficiaryManuallyEdited) {
+                                                contextPrediction.recommendedBeneficiary?.let { rec ->
+                                                    beneficiary = rec
+                                                }
+                                            }
+                                        }
                                     }
                                     .advanceOnEnter(dateFocus)
                                     .testTag("expense_beneficiary_input")
                             )
 
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                beneficiaryPresets.forEach { b ->
+                                contextPrediction.beneficiaryOptions.forEach { b ->
+                                    val isRec = b == contextPrediction.recommendedBeneficiary
                                     FilterChip(
                                         selected = beneficiary == b,
-                                        onClick = { beneficiary = b },
-                                        label = { Text(b) }
+                                        onClick = {
+                                            beneficiary = b
+                                            beneficiaryManuallyEdited = true
+                                        },
+                                        label = { Text(if (isRec) "★ $b" else b) }
                                     )
                                 }
                             }
@@ -824,7 +1176,7 @@ fun AddEditExpenseSheet(
                         ) {
                             SectionBadgeHeader(
                                 icon = AppIcons.EditNote,
-                                title = "4. الملاحظات (الخانة الأخيرة)",
+                                title = "5. الملاحظات (الخانة الأخيرة)",
                                 subtitle = "اضغط تم / Enter هنا لحفظ المصروف فوراً بدون تأكيد"
                             )
                             OutlinedTextField(
@@ -1046,7 +1398,7 @@ fun AddEditExpenseSheet(
             onDismissRequest = { pendingSimilarConfirm = null },
             title = { Text("مصروف مشابه مسجل اليوم!") },
             text = {
-                Text("يوجد مصروف مسجل اليوم بنفس الصنف «${existing.itemName}» بمبلغ ${MoneyUtils.formatAmount(existing.amountMinor, useArabicDigits)}. هل تريد إضافة هذا المصروف أيضاً؟")
+                Text("يوجد مصروف مسجل اليوم بنفس البند «${existing.itemName}» بمبلغ ${MoneyUtils.formatAmount(existing.amountMinor, useArabicDigits)}. هل تريد إضافة هذا المصروف أيضاً؟")
             },
             confirmButton = {
                 Button(onClick = {
@@ -1057,6 +1409,23 @@ fun AddEditExpenseSheet(
             dismissButton = {
                 TextButton(onClick = { pendingSimilarConfirm = null }) { Text("إلغاء") }
             }
+        )
+    }
+}
+
+@Composable
+private fun PreviewPill(text: String) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
     }
 }

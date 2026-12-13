@@ -61,6 +61,7 @@ import com.example.core.database.ExpenseEntity
 import com.example.domain.BudgetCalculator
 import com.example.domain.BudgetHealthStatus
 import com.example.domain.CategoryRankItem
+import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.CircularBudgetRing
 import com.example.ui.components.DateRangeScopeChip
 import com.example.ui.components.ExpenseDetailedListCard
@@ -549,7 +550,11 @@ fun DashboardScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                    Text(CategoryIconMapper.iconFor(topCat.displayName), fontSize = 26.sp)
+                                    CategoryIconBadge(
+                                        itemName = topCat.displayName,
+                                        size = 44.dp,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
                                     Spacer(Modifier.width(10.dp))
                                     Column {
                                         Text("أعلى صنف صرفاً", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

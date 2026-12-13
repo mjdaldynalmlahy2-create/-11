@@ -390,7 +390,7 @@ class AuthAndDashboardUiTest {
             editingExpense = null,
             existingExpenses = emptyList(),
             useArabicDigits = false,
-            onSave = { _, itemName, beneficiary, amountMinor, _, _, notes, _, _ ->
+            onSave = { _, itemName, beneficiary, amountMinor, _, _, notes, _, _, _ ->
               savedItem = itemName
               savedBeneficiary = beneficiary
               savedAmountMinor = amountMinor
@@ -446,7 +446,7 @@ class AuthAndDashboardUiTest {
             editingExpense = null,
             existingExpenses = listOf(duplicateToday),
             useArabicDigits = false,
-            onSave = { _, itemName, _, amountMinor, _, _, notes, _, _ ->
+            onSave = { _, itemName, _, amountMinor, _, _, notes, _, _, _ ->
               savedCount++
               savedItem = itemName
               savedAmountMinor = amountMinor
@@ -728,5 +728,120 @@ class AuthAndDashboardUiTest {
 
     composeRule.onNodeWithTag("expenses_lazy_list").performScrollToNode(hasTestTag("expense_detailed_card_exp_out"))
     composeRule.onNodeWithTag("expense_detailed_card_exp_out").assertIsDisplayed()
+  }
+
+  @Test
+  fun `add expense sheet smart dot parse, separate category, first-char prefix ranking, and predictive beneficiary work end to end`() {
+    val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
+    val now = System.currentTimeMillis()
+    val history = listOf(
+      ExpenseEntity(
+        id = "h1",
+        itemName = "قهوة",
+        itemKey = "قهوه",
+        categoryGroup = "مطاعم وضيافة",
+        beneficiary = "المدير",
+        amountMinor = 150_000L,
+        spentAt = now - 86_400_000L,
+        createdAt = now - 86_400_000L,
+        createdBy = "uid-1",
+        createdByName = "المدير",
+        updatedAt = now,
+        updatedBy = "uid-1",
+        contentSig = "h1"
+      ),
+      ExpenseEntity(
+        id = "h2",
+        itemName = "قهوة",
+        itemKey = "قهوه",
+        categoryGroup = "مطاعم وضيافة",
+        beneficiary = "المدير",
+        amountMinor = 150_000L,
+        spentAt = now,
+        createdAt = now,
+        createdBy = "uid-1",
+        createdByName = "المدير",
+        updatedAt = now,
+        updatedBy = "uid-1",
+        contentSig = "h2"
+      ),
+      ExpenseEntity(
+        id = "h3",
+        itemName = "قهوة تركي",
+        itemKey = "قهوه تركي",
+        categoryGroup = "مطاعم وضيافة",
+        beneficiary = "الأب",
+        amountMinor = 200_000L,
+        spentAt = now,
+        createdAt = now,
+        createdBy = "uid-1",
+        createdByName = "المدير",
+        updatedAt = now,
+        updatedBy = "uid-1",
+        contentSig = "h3"
+      ),
+      ExpenseEntity(
+        id = "h4",
+        itemName = "مقهى",
+        itemKey = "مقهى",
+        categoryGroup = "مطاعم وضيافة",
+        beneficiary = "مشترك",
+        amountMinor = 300_000L,
+        spentAt = now,
+        createdAt = now,
+        createdBy = "uid-1",
+        createdByName = "المدير",
+        updatedAt = now,
+        updatedBy = "uid-1",
+        contentSig = "h4"
+      )
+    )
+
+    var savedItem = ""
+    var savedBeneficiary = ""
+    var savedAmountMinor = 0L
+    var savedCategory = ""
+
+    composeRule.setContent {
+      CompositionLocalProvider(LocalSoundManager provides app.soundManager) {
+        FamilyExpensesTheme {
+          AddEditExpenseSheet(
+            editingExpense = null,
+            existingExpenses = history,
+            useArabicDigits = false,
+            onSave = { _, itemName, beneficiary, amountMinor, _, _, _, _, _, categoryGroup ->
+              savedItem = itemName
+              savedBeneficiary = beneficiary
+              savedAmountMinor = amountMinor
+              savedCategory = categoryGroup
+            },
+            onDismiss = {},
+            onMessage = {}
+          )
+        }
+      }
+    }
+    composeRule.waitForIdle()
+
+    // 1. Typing a single char "ق" immediately reveals prefix-ranked suggestions ("قهوة (2)")
+    composeRule.onNodeWithTag("expense_item_input").performScrollTo().performTextInput("ق")
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("item_suggestions_row").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithText("☕ قهوة (2)").assertIsDisplayed()
+
+    // 2. Smart dot parsing in quick_parse_input: "المدير . بنزين 5000" -> beneficiary=المدير, item=بنزين, amount=5000
+    composeRule.onNodeWithTag("quick_parse_input").performScrollTo().performTextInput("المدير . بنزين 5000")
+    composeRule.onNodeWithTag("quick_parse_apply").performClick()
+    composeRule.waitForIdle()
+
+    // 3. Separate category field is also independently editable
+    composeRule.onNodeWithTag("expense_category_input").performScrollTo().performTextReplacement("وقود خاصة")
+    composeRule.onNodeWithTag("save_expense_submit_button").performClick()
+    composeRule.waitForIdle()
+
+    assertEquals("بنزين", savedItem)
+    assertEquals("المدير", savedBeneficiary)
+    assertEquals(500_000L, savedAmountMinor)
+    assertEquals("وقود خاصة", savedCategory)
   }
 }

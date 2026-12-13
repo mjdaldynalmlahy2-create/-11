@@ -69,4 +69,13 @@ object AppIcons {
     val Visibility: ImageVector get() = buildVisibility()
     val VisibilityOff: ImageVector get() = buildVisibilityOff()
     val VolumeUp: ImageVector get() = buildVolumeUp()
+    val Bolt: ImageVector get() = buildBolt()
+    val DirectionsCar: ImageVector get() = buildDirectionsCar()
+    val LocalCafe: ImageVector get() = buildLocalCafe()
+    val LocalGasStation: ImageVector get() = buildLocalGasStation()
+    val LocalPharmacy: ImageVector get() = buildLocalPharmacy()
+    val Restaurant: ImageVector get() = buildRestaurant()
+    val School: ImageVector get() = buildSchool()
+    val WaterDrop: ImageVector get() = buildWaterDrop()
+    val Wifi: ImageVector get() = buildWifi()
 }

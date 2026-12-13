@@ -83,6 +83,7 @@ import com.example.core.database.AttachmentEntity
 import com.example.core.database.ExpenseEntity
 import com.example.core.database.NoteType
 import com.example.domain.ConsumptionTracker
+import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.DateRangeScopeChip
 import com.example.ui.components.ExpenseDisplayModeBar
 import com.example.ui.components.ImageZoomAndCropDialog
@@ -759,10 +760,24 @@ fun ExpenseDetailScreen(
             Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(CategoryIconMapper.iconFor(expense.itemName), fontSize = 32.sp)
-                        Spacer(Modifier.width(10.dp))
-                        Column {
+                        CategoryIconBadge(
+                            itemName = expense.itemName,
+                            categoryGroup = expense.categoryGroup,
+                            size = 52.dp,
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(expense.itemName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                            if (expense.categoryGroup.isNotBlank()) {
+                                val catColor = CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup).accentColor
+                                Text(
+                                    text = "الصنف: ${expense.categoryGroup}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = catColor,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                             Text("المستفيد: ${expense.beneficiary}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }

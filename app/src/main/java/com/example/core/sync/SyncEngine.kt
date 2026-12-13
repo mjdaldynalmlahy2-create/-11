@@ -552,6 +552,7 @@ class SyncEngine(
             "beneficiary" to exp.beneficiary.take(120),
             "amountMinor" to exp.amountMinor,
             "currency" to "YER",
+            "categoryGroup" to exp.categoryGroup.take(80),
             "notes" to exp.notes.take(2000),
             "spentAtMillis" to exp.spentAt,
             "createdAtMillis" to exp.createdAt,
@@ -589,6 +590,7 @@ class SyncEngine(
         }
 
         val coreIdentical = local.itemName == remote.itemName &&
+            local.categoryGroup == remote.categoryGroup &&
             local.beneficiary == remote.beneficiary &&
             local.amountMinor == remote.amountMinor &&
             local.spentAt == remote.spentAtMillis &&
@@ -629,6 +631,7 @@ class SyncEngine(
             amountMinor = amountMinor,
             currency = "YER",
             fxRate = null,
+            categoryGroup = categoryGroup,
             notes = notes,
             dateText = DateTimeUtils.formatOfficialArabicDate(spentAtMillis),
             amountText = MoneyUtils.formatNumber(amountMinor),

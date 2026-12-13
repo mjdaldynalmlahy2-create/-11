@@ -97,6 +97,7 @@ data class ExpenseDoc(
     val amountMinor: Long = 0L,
     val currency: String = "YER",
     val fxRate: Double? = null,
+    val categoryGroup: String = "",
     val notes: String = "",
     val spentAtMillis: Long = 0L,
     val createdAtMillis: Long = 0L,

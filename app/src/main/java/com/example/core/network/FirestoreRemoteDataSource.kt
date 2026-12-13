@@ -3,6 +3,7 @@ package com.example.core.network
 import android.content.Context
 import android.os.Build
 import java.security.SecureRandom
+import com.example.BuildConfig
 import com.example.R
 import com.example.core.common.UuidGenerator
 import com.google.firebase.Firebase
@@ -608,7 +609,7 @@ class FirestoreRemoteDataSource private constructor(
                     "rating" to rating.coerceIn(1, 5),
                     "comment" to comment.take(1000),
                     "atMillis" to System.currentTimeMillis(),
-                    "appVersion" to "2.0.0",
+                    "appVersion" to BuildConfig.VERSION_NAME,
                     "androidVersion" to Build.VERSION.RELEASE.orEmpty().take(30),
                     "locale" to "ar",
                     "createdAt" to FieldValue.serverTimestamp()

@@ -11,7 +11,7 @@
     <string name="author_phone">781415102</string>
     <string name="splash_rights">جميع الحقوق محفوظة لدى مجد الدين الملاهي مع تحيات مجد الدين الملاهي</string>
     <string name="splash_loading">جاري تحميل البيانات...</string>
-    <string name="splash_version">الإصدار 2.0.0</string>
+    <string name="splash_version">الإصدار 2.0.3</string>
 
     <string name="nav_home">الرئيسية</string>
     <string name="nav_expenses">المصاريف</string>

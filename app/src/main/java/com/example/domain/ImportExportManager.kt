@@ -9,6 +9,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Base64
 import android.util.Xml
+import com.example.BuildConfig
 import com.example.core.common.ArabicTextUtils
 import com.example.core.common.DateTimeUtils
 import com.example.core.common.MoneyUtils
@@ -604,6 +605,7 @@ object ImportExportManager {
                 put("uuid", e.id)
                 put("id", e.id)
                 put("item", e.itemName)
+                put("categoryGroup", e.categoryGroup)
                 put("beneficiary", e.beneficiary)
                 put("amount", MoneyUtils.toMajorDouble(e.amountMinor))
                 put("notes", e.notes)
@@ -673,7 +675,7 @@ object ImportExportManager {
             put("totalItems", expenses.size)
             put("systemInfo", JSONObject().apply {
                 put("appName", "Family Expenses App")
-                put("appVersion", "2.0.0")
+                put("appVersion", BuildConfig.VERSION_NAME)
             })
             put("items", itemsArr)
             put("receivables", recArr)
@@ -782,6 +784,7 @@ object ImportExportManager {
 
                 val itemName = ArabicTextUtils.sanitizeText(itemRaw, 120)
                 val itemKey = ArabicTextUtils.normalizeArabic(itemName)
+                val catGroup = ArabicTextUtils.sanitizeText(o.optString("categoryGroup", ""), 80)
                 val ben = ArabicTextUtils.sanitizeText(o.optString("beneficiary", "غير محدد").ifBlank { "غير محدد" }, 120)
                 val cleanNotes = ArabicTextUtils.stripInjectedRepeatText(ArabicTextUtils.sanitizeText(o.optString("notes", ""), 2000))
                 val spentAt = o.optLong("spentAt", 0L).takeIf { it > 0L }
@@ -801,6 +804,7 @@ object ImportExportManager {
                         itemKey = itemKey,
                         beneficiary = ben,
                         amountMinor = amountMinor,
+                        categoryGroup = catGroup,
                         notes = cleanNotes,
                         dateText = DateTimeUtils.formatOfficialArabicDate(spentAt),
                         amountText = MoneyUtils.formatNumber(amountMinor),
@@ -1025,7 +1029,7 @@ object ImportExportManager {
             lines.add("${idx + 1}. ${e.itemName} (${e.beneficiary}) — ${MoneyUtils.formatAmount(e.amountMinor, useArabicDigits)} — ${DateTimeUtils.formatOfficialArabicDate(e.spentAt)}")
         }
         lines.add("────────────────────────────────────────")
-        lines.add("إعداد: مجد الدين الملاهي — تطبيق مصاريف العائلة v2.0.0")
+        lines.add("إعداد: مجد الدين الملاهي — تطبيق مصاريف العائلة v${BuildConfig.VERSION_NAME}")
 
         var pageNum = 1
         var y = margin

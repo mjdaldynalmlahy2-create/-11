@@ -930,8 +930,8 @@ internal fun AuthenticatedMainContent(
             existingExpenses = allActive,
             useArabicDigits = settings.useArabicDigits,
             prefillQuickButton = prefillQuickButton,
-            onSave = { editId, item, ben, minor, cur, fx, notesStr, spentAt, uris ->
-                vm.saveExpense(editId, item, ben, minor, cur, fx, notesStr, spentAt, uris) {
+            onSave = { editId, item, ben, minor, cur, fx, notesStr, spentAt, uris, catGroup ->
+                vm.saveExpense(editId, item, ben, minor, cur, fx, notesStr, spentAt, uris, categoryGroup = catGroup) {
                     showAddSheet = false
                     editingExpense = null
                     prefillQuickButton = null

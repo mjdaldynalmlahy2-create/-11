@@ -57,6 +57,7 @@ import com.example.core.database.ItemBudgetEntity
 import com.example.core.database.NoteType
 import com.example.domain.BudgetCalculator
 import com.example.domain.ReportsEngine
+import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.DateRangeScopeChip
 import com.example.ui.components.ExpenseDisplayModeBar
 import com.example.ui.components.LiquidBudgetCell
@@ -194,7 +195,11 @@ fun CategoriesScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Text(CategoryIconMapper.iconFor(cat.displayName), fontSize = 26.sp)
+                                CategoryIconBadge(
+                                    itemName = cat.displayName,
+                                    size = 44.dp,
+                                    shape = RoundedCornerShape(14.dp)
+                                )
                                 Spacer(Modifier.width(10.dp))
                                 Column {
                                     Text(
@@ -318,7 +323,20 @@ fun CategoryDetailScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("${CategoryIconMapper.iconFor(displayName)} $displayName") },
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CategoryIconBadge(
+                            itemName = displayName,
+                            size = 34.dp,
+                            shape = RoundedCornerShape(10.dp),
+                            showEmojiCorner = false
+                        )
+                        Text(displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")

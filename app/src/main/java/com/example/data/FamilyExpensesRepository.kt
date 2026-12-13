@@ -136,7 +136,8 @@ class FamilyExpensesRepository(
         notes: String,
         spentAtMillis: Long,
         attachmentUris: List<Uri>,
-        hidden: Boolean = false
+        hidden: Boolean = false,
+        categoryGroup: String = ""
     ): Result<ExpenseEntity> = withContext(Dispatchers.IO) {
         val cleanItem = ArabicTextUtils.sanitizeText(itemName, 120)
         if (cleanItem.isBlank()) return@withContext Result.failure(IllegalArgumentException("يرجى إدخال اسم البند"))
@@ -144,6 +145,7 @@ class FamilyExpensesRepository(
 
         val settings = prefs.settingsFlow.first()
         val cleanBen = ArabicTextUtils.sanitizeText(beneficiary.ifBlank { "غير محدد" }, 120)
+        val cleanCat = ArabicTextUtils.sanitizeText(categoryGroup, 80)
         val cleanNotes = ArabicTextUtils.stripInjectedRepeatText(ArabicTextUtils.sanitizeText(notes, 2000))
         val itemKey = ArabicTextUtils.normalizeArabic(cleanItem)
         val uid = remote.currentUserId() ?: "local_owner"
@@ -161,6 +163,7 @@ class FamilyExpensesRepository(
             amountMinor = baseMinor,
             currency = "YER",
             fxRate = null,
+            categoryGroup = cleanCat,
             notes = cleanNotes,
             dateText = DateTimeUtils.formatOfficialArabicDate(spentAtMillis),
             amountText = MoneyUtils.formatNumber(baseMinor),
@@ -201,7 +204,8 @@ class FamilyExpensesRepository(
         fxRate: Double? = null,
         notes: String,
         spentAtMillis: Long,
-        newAttachmentUris: List<Uri> = emptyList()
+        newAttachmentUris: List<Uri> = emptyList(),
+        categoryGroup: String = ""
     ): Result<ExpenseEntity> = withContext(Dispatchers.IO) {
         val existing = expenseDao.getById(expenseId)
             ?: return@withContext Result.failure(IllegalArgumentException("المصروف غير موجود"))
@@ -211,6 +215,7 @@ class FamilyExpensesRepository(
 
         val settings = prefs.settingsFlow.first()
         val cleanBen = ArabicTextUtils.sanitizeText(beneficiary.ifBlank { "غير محدد" }, 120)
+        val cleanCat = ArabicTextUtils.sanitizeText(categoryGroup, 80)
         val cleanNotes = ArabicTextUtils.stripInjectedRepeatText(ArabicTextUtils.sanitizeText(notes, 2000))
         val itemKey = ArabicTextUtils.normalizeArabic(cleanItem)
         val uid = remote.currentUserId() ?: existing.createdBy
@@ -226,6 +231,7 @@ class FamilyExpensesRepository(
             amountMinor = baseMinor,
             currency = "YER",
             fxRate = null,
+            categoryGroup = cleanCat,
             notes = cleanNotes,
             dateText = DateTimeUtils.formatOfficialArabicDate(spentAtMillis),
             amountText = MoneyUtils.formatNumber(baseMinor),

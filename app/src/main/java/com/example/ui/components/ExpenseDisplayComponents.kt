@@ -226,15 +226,12 @@ fun ExpenseGridTileCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(CategoryIconMapper.iconFor(expense.itemName), fontSize = 20.sp)
-                    }
-                }
+                CategoryIconBadge(
+                    itemName = expense.itemName,
+                    categoryGroup = expense.categoryGroup,
+                    size = 40.dp,
+                    shape = CircleShape
+                )
                 if (multiSelectMode && onCheckedChange != null) {
                     Checkbox(checked = isSelected, onCheckedChange = onCheckedChange)
                 } else if (expense.syncState != SyncState.SYNCED) {
@@ -254,6 +251,16 @@ fun ExpenseGridTileCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (expense.categoryGroup.isNotBlank()) {
+                Text(
+                    text = expense.categoryGroup,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup).accentColor,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             Surface(
                 shape = RoundedCornerShape(10.dp),
@@ -324,15 +331,12 @@ fun ExpenseMediumGridCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                    modifier = Modifier.size(42.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(CategoryIconMapper.iconFor(expense.itemName), fontSize = 22.sp)
-                    }
-                }
+                CategoryIconBadge(
+                    itemName = expense.itemName,
+                    categoryGroup = expense.categoryGroup,
+                    size = 42.dp,
+                    shape = RoundedCornerShape(12.dp)
+                )
                 when {
                     multiSelectMode && onCheckedChange != null -> {
                         Checkbox(checked = isSelected, onCheckedChange = onCheckedChange)
@@ -376,6 +380,23 @@ fun ExpenseMediumGridCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (expense.categoryGroup.isNotBlank()) {
+                    val catColor = CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup).accentColor
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = catColor.copy(alpha = 0.12f)
+                    ) {
+                        Text(
+                            text = expense.categoryGroup,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = catColor,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
@@ -491,15 +512,12 @@ fun ExpenseDetailedListCard(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                            modifier = Modifier.size(46.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(CategoryIconMapper.iconFor(expense.itemName), fontSize = 24.sp)
-                            }
-                        }
+                        CategoryIconBadge(
+                            itemName = expense.itemName,
+                            categoryGroup = expense.categoryGroup,
+                            size = 46.dp,
+                            shape = RoundedCornerShape(14.dp)
+                        )
                         Spacer(Modifier.width(12.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
@@ -513,6 +531,23 @@ fun ExpenseDetailedListCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                if (expense.categoryGroup.isNotBlank()) {
+                                    val catColor = CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup).accentColor
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = catColor.copy(alpha = 0.12f)
+                                    ) {
+                                        Text(
+                                            text = expense.categoryGroup,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = catColor,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
                                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)

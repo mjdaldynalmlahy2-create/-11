@@ -1556,13 +1556,14 @@ class MainViewModel(
         notes: String,
         spentAtMillis: Long,
         attachmentUris: List<Uri>,
+        categoryGroup: String = "",
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
             val res = if (editingId == null) {
-                repo.addExpense(itemName, beneficiary, amountMinor, "YER", null, notes, spentAtMillis, attachmentUris)
+                repo.addExpense(itemName, beneficiary, amountMinor, "YER", null, notes, spentAtMillis, attachmentUris, categoryGroup = categoryGroup)
             } else {
-                repo.updateExpense(editingId, itemName, beneficiary, amountMinor, "YER", null, notes, spentAtMillis, attachmentUris)
+                repo.updateExpense(editingId, itemName, beneficiary, amountMinor, "YER", null, notes, spentAtMillis, attachmentUris, categoryGroup = categoryGroup)
             }
             res.onSuccess {
                 soundManager?.play(if (editingId == null) SoundEvent.EXPENSE_ADDED else SoundEvent.EXPENSE_EDITED)

@@ -3,10 +3,12 @@ package com.example
 import com.example.core.ai.QuickButtonSpec
 import com.example.core.ai.mergeNewButton
 import com.example.core.common.ArabicTextUtils
+import com.example.core.common.CategoryIconMapper
 import com.example.core.common.CustomQuickButton
 import com.example.core.common.DateTimeUtils
 import com.example.core.common.MoneyUtils
 import com.example.core.common.QuickExpenseParser
+import com.example.core.common.SmartExpenseMemory
 import com.example.core.common.UuidGenerator
 import com.example.core.database.ExpenseEntity
 import com.example.core.database.SyncState
@@ -348,5 +350,67 @@ class DomainAndSyncTest {
         // Same day label collapses to single date
         val singleDay = DateRangeFilter(startMillis = dec01Morning, endMillis = calMillis(2026, 12, 1, 20, 0))
         assertFalse(singleDay.formatLabel(false).contains("←"))
+    }
+
+    @Test
+    fun `quick expense parser splits fields on non-decimal dot and parses amounts without dot`() {
+        val ref = calMillis(2026, 12, 10)
+
+        val p1 = QuickExpenseParser.parse("المدير . بنزين 5000", ref)
+        assertEquals("المدير", p1.beneficiary)
+        assertEquals("بنزين", p1.itemName)
+        assertEquals(500_000L, p1.amountMinor)
+
+        val p2 = QuickExpenseParser.parse("وقود وطاقة . ديزل 3.5 ألف", ref)
+        assertEquals("وقود وطاقة", p2.categoryGroup)
+        assertEquals("ديزل", p2.itemName)
+        assertEquals(350_000L, p2.amountMinor)
+
+        val p3 = QuickExpenseParser.parse("خبز500", ref)
+        assertEquals("خبز", p3.itemName)
+        assertEquals(50_000L, p3.amountMinor)
+    }
+
+    @Test
+    fun `category icon mapper maps semantic keywords deterministically without random pizza`() {
+        assertEquals("🥖", CategoryIconMapper.iconFor("خبز"))
+        assertEquals("🥖", CategoryIconMapper.iconFor("روتي وعيش"))
+        assertEquals("🍕", CategoryIconMapper.iconFor("بيتزا"))
+        assertEquals("🔥", CategoryIconMapper.iconFor("غاز منزلي"))
+        assertEquals("⛽", CategoryIconMapper.iconFor("بنزين"))
+        assertEquals("💊", CategoryIconMapper.iconFor("دواء"))
+        assertEquals("☕", CategoryIconMapper.iconFor("قهوة"))
+        assertEquals("🧾", CategoryIconMapper.iconFor("شيء غير مصنف"))
+    }
+
+    @Test
+    fun `smart expense memory ranks prefix matches first by highest frequency and predicts beneficiary and quick amounts`() {
+        val t1 = calMillis(2026, 12, 1)
+        val t2 = calMillis(2026, 12, 5)
+        val expenses = listOf(
+            makeExpense(itemName = "مخبز", amountMajor = 1000.0, spentAt = t1),
+            makeExpense(itemName = "مخبز", amountMajor = 1000.0, spentAt = t2),
+            makeExpense(itemName = "مخبز", amountMajor = 1000.0, spentAt = t2),
+            makeExpense(itemName = "خبز طازج", amountMajor = 300.0, spentAt = t1),
+            makeExpense(itemName = "خبز", amountMajor = 500.0, spentAt = t1),
+            makeExpense(itemName = "خبز", amountMajor = 500.0, spentAt = t1),
+            makeExpense(itemName = "خبز", amountMajor = 500.0, spentAt = t2),
+            makeExpense(itemName = "خبز", amountMajor = 500.0, spentAt = t2),
+            makeExpense(itemName = "بنزين", beneficiary = "السيارة", amountMajor = 4000.0, spentAt = t1),
+            makeExpense(itemName = "بنزين", beneficiary = "السيارة", amountMajor = 5000.0, spentAt = t2)
+        )
+
+        val ranked = SmartExpenseMemory.rankItemSuggestions("خ", expenses)
+        assertTrue(ranked.size >= 3)
+        // Starts-with ("خبز" x4, "خبز طازج" x1) must come BEFORE contains ("مخبز" x3)
+        assertEquals("خبز", ranked[0].itemName)
+        assertEquals("خبز طازج", ranked[1].itemName)
+        assertEquals("مخبز", ranked[2].itemName)
+
+        val prediction = SmartExpenseMemory.predictContextForEntry("بنزين", "", expenses)
+        assertEquals("السيارة", prediction.recommendedBeneficiary)
+        assertEquals("وقود وطاقة", prediction.suggestedCategoryGroup)
+        assertTrue(prediction.quickAmountsMinor.contains(500_000L))
+        assertTrue(prediction.quickAmountsMinor.contains(400_000L))
     }
 }
