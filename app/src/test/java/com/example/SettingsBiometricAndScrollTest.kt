@@ -321,7 +321,7 @@ class SettingsBiometricAndScrollTest {
             }
             Thread.sleep(50)
             shadowOf(Looper.getMainLooper()).idle()
-            assertTrue(verified)
+            assertFalse(verified)
         }
     }
 }

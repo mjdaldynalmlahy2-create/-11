@@ -214,57 +214,68 @@ class SyncEngine(
                             }
                         }
                         "PAYMENT" -> {
-                            val p = db.receivableDao().observeAllPayments().first().firstOrNull { it.id == op.entityId }
-                            if (p != null && p.id !in existingPaymentIds) {
-                                batch.set(
-                                    famRef.collection("payments").document(p.id),
-                                    mapOf(
-                                        "familyId" to fid,
-                                        "ownerUid" to ownerUid,
-                                        "readableByUids" to memberUids,
-                                        "receivableId" to p.receivableId,
-                                        "amountMinor" to p.amountMinor,
-                                        "paidAtMillis" to p.paidAtMillis,
-                                        "note" to p.note.take(500),
-                                        "createdBy" to uid,
-                                        "createdAt" to FieldValue.serverTimestamp(),
-                                        "updatedAt" to FieldValue.serverTimestamp()
+                            val docRef = famRef.collection("payments").document(op.entityId)
+                            if (op.op == SyncOpType.PURGE) {
+                                batch.delete(docRef)
+                                deletedCount++
+                            } else {
+                                val p = db.receivableDao().observeAllPayments().first().firstOrNull { it.id == op.entityId }
+                                if (p != null && p.id !in existingPaymentIds) {
+                                    batch.set(
+                                        docRef,
+                                        mapOf(
+                                            "familyId" to fid,
+                                            "ownerUid" to ownerUid,
+                                            "readableByUids" to memberUids,
+                                            "receivableId" to p.receivableId,
+                                            "amountMinor" to p.amountMinor,
+                                            "paidAtMillis" to p.paidAtMillis,
+                                            "note" to p.note.take(500),
+                                            "createdBy" to uid,
+                                            "createdAt" to FieldValue.serverTimestamp(),
+                                            "updatedAt" to FieldValue.serverTimestamp()
+                                        )
                                     )
-                                )
-                                uploadedCount++
+                                    uploadedCount++
+                                }
                             }
                         }
                         "NOTE" -> {
-                            val n = db.noteDao().getById(op.entityId)
-                            if (n != null) {
-                                val docRef = famRef.collection("notes").document(n.id)
-                                val readable = listOf(ownerUid, n.authorUid).distinct()
-                                val map = mutableMapOf<String, Any>(
-                                    "familyId" to fid,
-                                    "ownerUid" to ownerUid,
-                                    "readableByUids" to readable,
-                                    "text" to n.text.take(1000),
-                                    "authorUid" to n.authorUid,
-                                    "authorName" to n.authorName.take(80),
-                                    "authorRole" to n.authorRole,
-                                    "type" to n.type.name,
-                                    "status" to n.status.name,
-                                    "createdAtMillis" to n.createdAt,
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
-                                n.relatedExpenseId?.let { map["relatedExpenseId"] = it }
-                                n.relatedItemKey?.let { map["relatedItemKey"] = it }
-                                n.adminReply?.let { map["adminReply"] = it.take(1000) }
-                                n.repliedByName?.let { map["repliedByName"] = it.take(80) }
-                                n.repliedAtMillis?.let { map["repliedAtMillis"] = it }
-                                n.deletedAt?.let { map["deletedAtMillis"] = it }
-                                if (n.id in existingNoteIds) {
-                                    batch.update(docRef, map)
-                                } else {
-                                    map["createdAt"] = FieldValue.serverTimestamp()
-                                    batch.set(docRef, map)
+                            val docRef = famRef.collection("notes").document(op.entityId)
+                            if (op.op == SyncOpType.PURGE) {
+                                batch.delete(docRef)
+                                deletedCount++
+                            } else {
+                                val n = db.noteDao().getById(op.entityId)
+                                if (n != null) {
+                                    val readable = listOf(ownerUid, n.authorUid).distinct()
+                                    val map = mutableMapOf<String, Any>(
+                                        "familyId" to fid,
+                                        "ownerUid" to ownerUid,
+                                        "readableByUids" to readable,
+                                        "text" to n.text.take(1000),
+                                        "authorUid" to n.authorUid,
+                                        "authorName" to n.authorName.take(80),
+                                        "authorRole" to n.authorRole,
+                                        "type" to n.type.name,
+                                        "status" to n.status.name,
+                                        "createdAtMillis" to n.createdAt,
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                    n.relatedExpenseId?.let { map["relatedExpenseId"] = it }
+                                    n.relatedItemKey?.let { map["relatedItemKey"] = it }
+                                    n.adminReply?.let { map["adminReply"] = it.take(1000) }
+                                    n.repliedByName?.let { map["repliedByName"] = it.take(80) }
+                                    n.repliedAtMillis?.let { map["repliedAtMillis"] = it }
+                                    n.deletedAt?.let { map["deletedAtMillis"] = it }
+                                    if (n.id in existingNoteIds) {
+                                        batch.update(docRef, map)
+                                    } else {
+                                        map["createdAt"] = FieldValue.serverTimestamp()
+                                        batch.set(docRef, map)
+                                    }
+                                    uploadedCount++
                                 }
-                                uploadedCount++
                             }
                         }
                     }

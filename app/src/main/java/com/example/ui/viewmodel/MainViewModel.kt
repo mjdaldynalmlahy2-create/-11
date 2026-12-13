@@ -53,6 +53,7 @@ import com.example.core.network.InviteDoc
 import com.example.core.network.MemberDoc
 import com.example.core.security.LockoutState
 import com.example.core.security.findFragmentActivity
+import com.example.core.sync.NotificationChannels
 import com.example.core.sync.SyncProgressState
 import com.example.core.update.AppUpdateInfo
 import com.example.core.update.AppUpdateManager
@@ -95,6 +96,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -115,6 +117,40 @@ enum class PeriodFilter(val arabicLabel: String) {
     TODAY("اليوم"),
     WEEK("هذا الأسبوع"),
     MONTH("هذا الشهر")
+}
+
+data class DateRangeFilter(
+    val startMillis: Long? = null,
+    val endMillis: Long? = null
+) {
+    val isActive: Boolean get() = startMillis != null || endMillis != null
+
+    fun normalized(): DateRangeFilter {
+        if (startMillis != null && endMillis != null && startMillis > endMillis) {
+            return DateRangeFilter(startMillis = endMillis, endMillis = startMillis)
+        }
+        return this
+    }
+
+    fun matches(spentAtMillis: Long): Boolean {
+        val norm = normalized()
+        val afterStart = norm.startMillis == null || spentAtMillis >= DateTimeUtils.startOfDayMillis(norm.startMillis)
+        val beforeEnd = norm.endMillis == null || spentAtMillis <= DateTimeUtils.endOfDayMillis(norm.endMillis)
+        return afterStart && beforeEnd
+    }
+
+    fun formatLabel(useArabicDigits: Boolean): String {
+        val norm = normalized()
+        val s = norm.startMillis?.let { DateTimeUtils.formatShortArabicDate(it, useArabicDigits) }
+        val e = norm.endMillis?.let { DateTimeUtils.formatShortArabicDate(it, useArabicDigits) }
+        return when {
+            s != null && e != null && DateTimeUtils.isSameDay(norm.startMillis!!, norm.endMillis!!) -> s
+            s != null && e != null -> "من $s إلى $e"
+            s != null -> "من $s"
+            e != null -> "حتى $e"
+            else -> "من - إلى"
+        }
+    }
 }
 
 enum class SortOption(val arabicLabel: String) {
@@ -236,6 +272,9 @@ class MainViewModel(
 
     private val _periodFilter = MutableStateFlow(PeriodFilter.ALL)
     val periodFilter: StateFlow<PeriodFilter> = _periodFilter.asStateFlow()
+
+    private val _dateRangeFilter = MutableStateFlow(DateRangeFilter())
+    val dateRangeFilter: StateFlow<DateRangeFilter> = _dateRangeFilter.asStateFlow()
 
     private val _sortOption = MutableStateFlow(SortOption.NEWEST)
     val sortOption: StateFlow<SortOption> = _sortOption.asStateFlow()
@@ -427,23 +466,29 @@ class MainViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Scoped by selectedMonths + hidden visibility
+    // Scoped by selectedMonths / custom DateRangeFilter + hidden visibility
     val scopedExpenses: StateFlow<List<ExpenseEntity>> = combine(
         allActiveExpenses,
         settings,
-        _showHiddenCategories
-    ) { all, s, showHidden ->
+        _showHiddenCategories,
+        _dateRangeFilter
+    ) { all, s, showHidden, dateRange ->
         val selectedMonths = s.selectedMonthsSet
         val isViewer = s.activeRole == "VIEWER"
         val hiddenKeys = s.hiddenItemsSet
+        val hasCustomRange = dateRange.isActive
         all.filter { exp ->
-            val monthOk = selectedMonths.isEmpty() || DateTimeUtils.yearMonthKey(exp.spentAt) in selectedMonths
+            val dateOk = if (hasCustomRange) {
+                dateRange.matches(exp.spentAt)
+            } else {
+                selectedMonths.isEmpty() || DateTimeUtils.yearMonthKey(exp.spentAt) in selectedMonths
+            }
             val hiddenOk = when {
                 isViewer -> !exp.hidden && exp.itemKey !in hiddenKeys
                 showHidden -> true
                 else -> !exp.hidden && exp.itemKey !in hiddenKeys
             }
-            monthOk && hiddenOk
+            dateOk && hiddenOk
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -517,12 +562,17 @@ class MainViewModel(
     val categoryAggregations: StateFlow<List<CategoryAggregation>> = combine(
         scopedExpenses,
         budgets,
-        settings
-    ) { scoped, budgetList, s ->
+        settings,
+        _dateRangeFilter
+    ) { scoped, budgetList, s, dateRange ->
         val grandTotal = scoped.sumOf { it.amountMinor }.coerceAtLeast(1L)
         val budgetMap = budgetList.associateBy { it.itemKey }
         val hiddenSet = s.hiddenItemsSet
-        val monthsMult = s.selectedMonthsSet.size.coerceAtLeast(1)
+        val monthsMult = if (dateRange.isActive) {
+            scoped.map { DateTimeUtils.yearMonthKey(it.spentAt) }.distinct().size.coerceAtLeast(1)
+        } else {
+            s.selectedMonthsSet.size.coerceAtLeast(1)
+        }
 
         scoped.groupBy { it.itemKey }.map { (key, items) ->
             val latest = items.maxByOrNull { it.spentAt }
@@ -546,9 +596,13 @@ class MainViewModel(
         }.sortedByDescending { it.totalMinor }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val monthlyComparison: StateFlow<MonthlyComparisonResult?> = allActiveExpenses
-        .flatMapLatest { flowOf(ReportsEngine.computeMonthlyComparison(it)) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val monthlyComparison: StateFlow<MonthlyComparisonResult?> = combine(
+        allActiveExpenses,
+        _dateRangeFilter
+    ) { all, dateRange ->
+        val target = if (dateRange.isActive) all.filter { dateRange.matches(it.spentAt) } else all
+        ReportsEngine.computeMonthlyComparison(target)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val top10Categories: StateFlow<List<CategoryRankItem>> = scopedExpenses
         .flatMapLatest { flowOf(ReportsEngine.computeTopCategories(it, 10)) }
@@ -558,9 +612,13 @@ class MainViewModel(
         .flatMapLatest { flowOf(ReportsEngine.buildChartSlices(it)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val budgetPlanRows: StateFlow<List<BudgetPlanRow>> = allActiveExpenses
-        .flatMapLatest { flowOf(BudgetCalculator.calculateMonthlyPlan(it)) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val budgetPlanRows: StateFlow<List<BudgetPlanRow>> = combine(
+        allActiveExpenses,
+        _dateRangeFilter
+    ) { all, dateRange ->
+        val target = if (dateRange.isActive) all.filter { dateRange.matches(it.spentAt) } else all
+        BudgetCalculator.calculateMonthlyPlan(target)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val duplicateGroups: StateFlow<List<DuplicateGroup>> = allActiveExpenses
         .flatMapLatest { flowOf(DuplicateDetector.findDuplicateGroups(it)) }
@@ -671,8 +729,12 @@ class MainViewModel(
 
                 if ((u != null && (s.activeFamilyId.isNotBlank() || s.isOfflineLocalMode)) || s.isSecretSingleUserMode) {
                     if (repo.securityManager.appLockEnabledFlow.first()) {
-                        _lockErrorMessage.value = null
-                        _appLocked.value = true
+                        if (repo.securityManager.hasValidUnlockCredential()) {
+                            _lockErrorMessage.value = null
+                            _appLocked.value = true
+                        } else {
+                            repo.securityManager.setAppLockEnabled(false)
+                        }
                     }
                     if (s.activeRole != "VIEWER") {
                         runCatching { repo.seedFullYearDemoDataIfEligible() }
@@ -761,15 +823,26 @@ class MainViewModel(
 
     private fun observeCloudRealtime() {
         viewModelScope.launch {
-            combine(authState, settings) { a, s -> Triple(a.firebaseUid, s.activeFamilyId, s.syncMode) }
-                .distinctUntilChanged()
-                .collect { (uid, fid, mode) ->
-                    if (!uid.isNullOrBlank() && fid.isNotBlank() && mode != SyncMode.OFFLINE_FROZEN) {
-                        // Sync initial pull silently
-                        repo.syncEngine.runSyncNow(isManual = false)
+            combine(authState, settings) { auth, prefs -> auth.firebaseUid to prefs }
+                .distinctUntilChanged { old, new ->
+                    old.first == new.first &&
+                        old.second.activeFamilyId == new.second.activeFamilyId &&
+                        old.second.syncMode == new.second.syncMode &&
+                        old.second.activeRole == new.second.activeRole &&
+                        old.second.notificationsEnabled == new.second.notificationsEnabled &&
+                        old.second.visitorNotificationsEnabled == new.second.visitorNotificationsEnabled
+                }
+                .collectLatest { (uid, prefs) ->
+                    val familyId = prefs.activeFamilyId
+                    if (!uid.isNullOrBlank() && familyId.isNotBlank() && prefs.syncMode != SyncMode.OFFLINE_FROZEN) {
+                        // Only AUTO performs automatic data sync. MANUAL remains user-triggered.
+                        if (prefs.syncMode == SyncMode.AUTO) {
+                            repo.syncEngine.runSyncNow(isManual = false)
+                        }
+
                         launch {
                             try {
-                                repo.remote.observeSettings(fid).collect { remoteSettings ->
+                                repo.remote.observeSettings(familyId).collect { remoteSettings ->
                                     if (remoteSettings != null) {
                                         repo.prefs.setBlockViewers(remoteSettings.blockViewers)
                                         repo.prefs.setMonthlyBudgetMinor(remoteSettings.monthlyBudgetMinor)
@@ -783,7 +856,48 @@ class MainViewModel(
                                         repo.prefs.setHiddenItems(remoteSettings.hiddenItems.toSet())
                                     }
                                 }
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (_: Exception) {
+                            }
+                        }
+
+                        if (
+                            prefs.activeRole == "OWNER" &&
+                            prefs.notificationsEnabled &&
+                            prefs.visitorNotificationsEnabled
+                        ) {
+                            launch {
+                                var isFirstSnapshot = true
+                                var knownActivityIds = emptySet<String>()
+                                try {
+                                    repo.remote.observeActivity(familyId).collect { activities ->
+                                        val currentIds = activities.map { it.id }.filter { it.isNotBlank() }.toSet()
+                                        if (!isFirstSnapshot) {
+                                            activities
+                                                .filter { activity ->
+                                                    activity.id !in knownActivityIds &&
+                                                        activity.uid != uid &&
+                                                        !activity.role.equals("OWNER", ignoreCase = true)
+                                                }
+                                                .sortedBy { it.atMillis }
+                                                .forEach { activity ->
+                                                    NotificationChannels.postNotification(
+                                                        appContext,
+                                                        NotificationChannels.ACTIVITY,
+                                                        activity.id.hashCode(),
+                                                        "دخول زائر جديد",
+                                                        "${activity.displayName.ifBlank { "زائر" }} دخل إلى العائلة بصفة ${activity.role}"
+                                                    )
+                                                }
+                                        }
+                                        knownActivityIds = currentIds
+                                        isFirstSnapshot = false
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                }
                             }
                         }
                     }
@@ -1168,6 +1282,14 @@ class MainViewModel(
                 repo.prefs.setVisitorName(cleanVisitor)
                 repo.prefs.setLocalSessionFlags(offlineLocal = false, secretSingleUser = false)
                 repo.recordVisitorActivityLocal(uid, cleanVisitor, "VIEWER")
+                launch {
+                    repo.remote.recordActivity(
+                        fam.id,
+                        fam.ownerUid.ifBlank { uid },
+                        cleanVisitor,
+                        "VIEWER"
+                    )
+                }
                 _authState.value = _authState.value.copy(
                     isSigningIn = false,
                     isOfflineLocalMode = false,
@@ -1447,6 +1569,12 @@ class MainViewModel(
 
     fun verifyActionPinOrBiometric(activity: FragmentActivity?, pin: String?, onVerified: () -> Unit) {
         viewModelScope.launch {
+            val lock = repo.securityManager.lockoutFlow.first()
+            if (lock.isLocked()) {
+                emitSnackbar("🔒 المحاولة موقوفة مؤقتًا لمدة ${lock.remainingMinutes()} دقيقة")
+                return@launch
+            }
+
             if (activity != null && repo.securityManager.isBiometricAvailable() && biometricEnabled.value) {
                 isBiometricPromptActive = true
                 repo.securityManager.showBiometricPrompt(
@@ -1455,8 +1583,11 @@ class MainViewModel(
                     subtitle = "تحقق من هويتك قبل حذف جميع البيانات",
                     onSuccess = {
                         isBiometricPromptActive = false
-                        soundManager?.play(SoundEvent.BIOMETRIC_OK)
-                        onVerified()
+                        viewModelScope.launch {
+                            repo.securityManager.resetLockout()
+                            soundManager?.play(SoundEvent.BIOMETRIC_OK)
+                            onVerified()
+                        }
                     },
                     onError = { msg ->
                         isBiometricPromptActive = false
@@ -1470,20 +1601,30 @@ class MainViewModel(
                 )
                 return@launch
             }
-            val hasPin = repo.securityManager.hasLocalPin()
-            if (hasPin) {
-                if (pin.isNullOrBlank()) {
-                    soundManager?.play(SoundEvent.LOGIN_FAIL)
-                    emitSnackbar("❌ يرجى إدخال رمز الأمان PIN أولاً")
-                } else if (repo.securityManager.verifyLocalPin(pin)) {
-                    soundManager?.play(SoundEvent.BIOMETRIC_OK)
-                    onVerified()
-                } else {
-                    soundManager?.play(SoundEvent.LOGIN_FAIL)
-                    emitSnackbar("❌ رمز الأمان غير صحيح")
-                }
-            } else {
+
+            if (!repo.securityManager.hasLocalPin()) {
+                emitSnackbar("🔐 لا يمكن تنفيذ الحذف قبل إعداد PIN أو تفعيل البصمة")
+                return@launch
+            }
+
+            if (pin.isNullOrBlank()) {
+                emitSnackbar("❌ يرجى إدخال رمز الأمان PIN أولاً")
+                return@launch
+            }
+
+            if (repo.securityManager.verifyLocalPin(pin)) {
+                repo.securityManager.resetLockout()
+                soundManager?.play(SoundEvent.BIOMETRIC_OK)
                 onVerified()
+            } else {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                val next = repo.securityManager.recordFailedAttempt()
+                val message = if (next.isLocked()) {
+                    "🔒 تم إيقاف المحاولات لمدة ${next.remainingMinutes()} دقيقة"
+                } else {
+                    "❌ رمز الأمان غير صحيح"
+                }
+                emitSnackbar(message)
             }
         }
     }
@@ -1627,13 +1768,32 @@ class MainViewModel(
     // ---- Filters & Selections ----
 
     fun setSearchQuery(q: String) { _searchQuery.value = q }
-    fun setPeriodFilter(p: PeriodFilter) { _periodFilter.value = p }
+    fun setPeriodFilter(p: PeriodFilter) {
+        if (p != PeriodFilter.ALL && _dateRangeFilter.value.isActive) {
+            _dateRangeFilter.value = DateRangeFilter()
+        }
+        _periodFilter.value = p
+    }
+    fun setDateRangeFilter(startMillis: Long?, endMillis: Long?) {
+        val next = DateRangeFilter(startMillis, endMillis).normalized()
+        _dateRangeFilter.value = next
+        if (next.isActive) {
+            _periodFilter.value = PeriodFilter.ALL
+            if (settings.value.selectedMonthsSet.isNotEmpty()) {
+                viewModelScope.launch { repo.prefs.setSelectedMonths(emptySet()) }
+            }
+        }
+    }
+    fun clearDateRangeFilter() {
+        _dateRangeFilter.value = DateRangeFilter()
+    }
     fun setSortOption(s: SortOption) { _sortOption.value = s }
     fun setBeneficiaryFilter(beneficiary: String?) { _selectedBeneficiary.value = beneficiary }
     fun setAmountFilter(filter: ExpenseAmountFilter) { _amountFilter.value = filter }
     fun resetAllExpenseFilters() {
         _searchQuery.value = ""
         _periodFilter.value = PeriodFilter.ALL
+        _dateRangeFilter.value = DateRangeFilter()
         _selectedCategoryKeys.value = emptySet()
         _selectedBeneficiary.value = null
         _amountFilter.value = ExpenseAmountFilter.ALL
@@ -1653,6 +1813,7 @@ class MainViewModel(
     fun clearCategoryFilters() { _selectedCategoryKeys.value = emptySet() }
 
     fun toggleMonthSelection(ym: String) {
+        _dateRangeFilter.value = DateRangeFilter()
         viewModelScope.launch {
             val cur = settings.value.selectedMonthsSet.toMutableSet()
             if (ym in cur) cur.remove(ym) else cur.add(ym)
@@ -2034,11 +2195,18 @@ class MainViewModel(
             emitSnackbar("👆 تم تفعيل التحقق بالبصمة")
         }
     }
-    fun setAppLockEnabled(enabled: Boolean) = viewModelScope.launch { repo.securityManager.setAppLockEnabled(enabled) }
+    fun setAppLockEnabled(enabled: Boolean) = viewModelScope.launch {
+        if (enabled && !repo.securityManager.hasValidUnlockCredential()) {
+            emitSnackbar("🔐 أعد إعداد PIN من 4 إلى 12 رقمًا أو فعّل البصمة أولاً، ثم فعّل قفل التطبيق")
+            return@launch
+        }
+        repo.securityManager.setAppLockEnabled(enabled)
+        emitSnackbar(if (enabled) "🔒 تم تفعيل قفل التطبيق" else "🔓 تم تعطيل قفل التطبيق")
+    }
     fun setFlagSecureEnabled(enabled: Boolean) = viewModelScope.launch { repo.securityManager.setFlagSecureEnabled(enabled) }
     fun saveLocalPin(pin: String) = viewModelScope.launch {
-        if (pin.length < 4) {
-            emitSnackbar("⚠️ يجب أن يتكون رمز PIN من 4 أرقام على الأقل")
+        if (pin.length !in 4..12 || !pin.all(Char::isDigit)) {
+            emitSnackbar("⚠️ يجب أن يتكون رمز PIN من 4 إلى 12 رقمًا")
             return@launch
         }
         val saved = runCatching { repo.securityManager.saveLocalPin(pin) }.isSuccess
@@ -2068,13 +2236,18 @@ class MainViewModel(
 
     // ---- Exports, Imports, Backups, Migration, Diagnostics ----
 
+    private fun currentScopePeriodLabel(): String {
+        val dr = _dateRangeFilter.value
+        return if (dr.isActive) dr.formatLabel(settings.value.useArabicDigits) else _periodFilter.value.arabicLabel
+    }
+
     fun shareWhatsAppReport() {
         val list = filteredExpenses.value
         if (list.isEmpty()) {
             emitSnackbar("⚠️ لا توجد مصاريف للمشاركة في النطاق الحالي")
             return
         }
-        val period = _periodFilter.value.arabicLabel
+        val period = currentScopePeriodLabel()
         val report = ReportsEngine.buildWhatsAppReport(
             expenses = list,
             periodLabel = period,
@@ -2111,7 +2284,7 @@ class MainViewModel(
             val file = File(dir, "تقرير_مصاريف_${System.currentTimeMillis()}.pdf")
             withContext(kotlinx.coroutines.Dispatchers.IO) {
                 file.outputStream().use { out ->
-                    repo.exportPdfToStream(out, _periodFilter.value.arabicLabel, list, settings.value.useArabicDigits)
+                    repo.exportPdfToStream(out, currentScopePeriodLabel(), list, settings.value.useArabicDigits)
                 }
             }
             _events.trySend(UiEvent.ShareFile(file, "application/pdf", "تصدير PDF"))

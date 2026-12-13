@@ -112,7 +112,7 @@ class SyncWorker(
     override suspend fun doWork(): Result {
         val prefs = AppPreferences(applicationContext)
         val settings = prefs.settingsFlow.first()
-        if (settings.syncMode == SyncMode.OFFLINE_FROZEN) return Result.success()
+        if (settings.syncMode != SyncMode.AUTO) return Result.success()
         val db = AppDatabase.getInstance(applicationContext)
         val remote = FirestoreRemoteDataSource(applicationContext)
         val engine = SyncEngine(db, remote, prefs)
