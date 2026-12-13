@@ -475,6 +475,31 @@ class FirestoreRemoteDataSource private constructor(
         )
     }
 
+    fun observeActivity(familyId: String): Flow<List<ActivityDoc>> = flow {
+        val uid = requireUserId()
+        val path = "families/$familyId/activity"
+        emitAll(
+            db.collection("families").document(familyId).collection("activity")
+                .whereArrayContains("readableByUids", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(ActivityDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.atMillis }
+                        .take(100)
+                }
+                .catch { error ->
+                    val fe = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fe == null && error is CancellationException) throw error
+                    if (authOrNull?.currentUser?.uid == uid) {
+                        FirestoreErrorHandler.handleFirestoreError(fe ?: error, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
     fun observeMembers(familyId: String): Flow<List<MemberDoc>> = flow {
         val uid = requireUserId()
         val path = "families/$familyId/members"

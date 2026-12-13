@@ -2,6 +2,7 @@ package com.example
 
 import android.content.ContextWrapper
 import android.os.Looper
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -215,22 +217,22 @@ class SettingsBiometricAndScrollTest {
 
         var capturedMoreIndex = 0
         var capturedSettingsIndex = 0
+        val settingsListState = LazyListState()
+        val subRoute = mutableStateOf(MoreSubRoute.MENU)
 
         composeRule.setContent {
             FamilyExpensesTheme {
-                var subRoute by remember { mutableStateOf(MoreSubRoute.MENU) }
                 val moreMenuListState = rememberLazyListState()
-                val settingsListState = rememberLazyListState()
                 capturedMoreIndex = moreMenuListState.firstVisibleItemIndex
                 capturedSettingsIndex = settingsListState.firstVisibleItemIndex
 
-                when (subRoute) {
+                when (subRoute.value) {
                     MoreSubRoute.MENU -> MoreMenuScreen(
                         settings = AppUserSettings(activeRole = "OWNER"),
                         deletedCount = 0,
                         conflictCount = 0,
                         listState = moreMenuListState,
-                        onNavigate = { subRoute = it },
+                        onNavigate = { subRoute.value = it },
                         onOpenConflicts = {},
                         onSyncNow = {}
                     )
@@ -241,13 +243,13 @@ class SettingsBiometricAndScrollTest {
                         appLockEnabled = false,
                         flagSecureEnabled = false,
                         listState = settingsListState,
-                        onOpenSoundSettings = { subRoute = MoreSubRoute.SOUND },
-                        onBack = { subRoute = MoreSubRoute.MENU }
+                        onOpenSoundSettings = { subRoute.value = MoreSubRoute.SOUND },
+                        onBack = { subRoute.value = MoreSubRoute.MENU }
                     )
                     MoreSubRoute.SOUND -> SoundSettingsScreen(
                         vm = vm,
                         settings = AppUserSettings(activeRole = "OWNER"),
-                        onBack = { subRoute = MoreSubRoute.SETTINGS }
+                        onBack = { subRoute.value = MoreSubRoute.SETTINGS }
                     )
                     else -> Unit
                 }
@@ -272,20 +274,36 @@ class SettingsBiometricAndScrollTest {
         val settingsIndexBeforeSound = capturedSettingsIndex
         assertTrue("Expected Settings to be scrolled down", settingsIndexBeforeSound > 0)
 
+        // First compose the LazyColumn item, then bring the nested button itself into view.
         composeRule.onNodeWithTag("settings_lazy_list")
             .performScrollToNode(hasTestTag("open_sound_settings_from_settings"))
         composeRule.waitForIdle()
-        val settingsIndexAtSound = capturedSettingsIndex
-        composeRule.onNodeWithTag("open_sound_settings_from_settings").performClick()
+        composeRule.onNodeWithTag("open_sound_settings_from_settings").performScrollTo()
         composeRule.waitForIdle()
+        val settingsIndexAtSound = settingsListState.firstVisibleItemIndex
+        composeRule.onNodeWithTag("open_sound_settings_from_settings")
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals("Sound settings button must navigate to the Sound route", MoreSubRoute.SOUND, subRoute.value)
+
+        // Verify the destination screen is actually composed and visible before testing back navigation.
+        composeRule.onNodeWithTag("sound_settings_screen").assertExists().assertIsDisplayed()
 
         // Go back from Sound to Settings -> Settings scroll position preserved
-        composeRule.onNode(androidx.compose.ui.test.hasContentDescription("رجوع")).performClick()
+        composeRule.onNodeWithTag("sound_settings_back").assertExists().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        assertEquals(settingsIndexAtSound, capturedSettingsIndex)
+        val settingsIndexAfterSound = settingsListState.firstVisibleItemIndex
+        assertEquals(
+            "Settings scroll position changed after returning from Sound: " +
+                "expected index=$settingsIndexAtSound, actual index=$settingsIndexAfterSound, " +
+                "offset=${settingsListState.firstVisibleItemScrollOffset}",
+            settingsIndexAtSound,
+            settingsIndexAfterSound
+        )
 
         // Go back from Settings to MoreMenu -> MoreMenu scroll position preserved
-        composeRule.onNode(androidx.compose.ui.test.hasContentDescription("رجوع")).performClick()
+        composeRule.onNodeWithTag("settings_back_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(moreIndexBeforeOpen, capturedMoreIndex)
     }
@@ -321,7 +339,7 @@ class SettingsBiometricAndScrollTest {
             }
             Thread.sleep(50)
             shadowOf(Looper.getMainLooper()).idle()
-            assertTrue(verified)
+            assertFalse(verified)
         }
     }
 }

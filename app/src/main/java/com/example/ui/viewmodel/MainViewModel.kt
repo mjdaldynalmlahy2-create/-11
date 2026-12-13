@@ -53,6 +53,7 @@ import com.example.core.network.InviteDoc
 import com.example.core.network.MemberDoc
 import com.example.core.security.LockoutState
 import com.example.core.security.findFragmentActivity
+import com.example.core.sync.NotificationChannels
 import com.example.core.sync.SyncProgressState
 import com.example.core.update.AppUpdateInfo
 import com.example.core.update.AppUpdateManager
@@ -85,6 +86,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.NonCancellable
@@ -95,6 +97,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -727,8 +730,12 @@ class MainViewModel(
 
                 if ((u != null && (s.activeFamilyId.isNotBlank() || s.isOfflineLocalMode)) || s.isSecretSingleUserMode) {
                     if (repo.securityManager.appLockEnabledFlow.first()) {
-                        _lockErrorMessage.value = null
-                        _appLocked.value = true
+                        if (repo.securityManager.hasValidUnlockCredential()) {
+                            _lockErrorMessage.value = null
+                            _appLocked.value = true
+                        } else {
+                            repo.securityManager.setAppLockEnabled(false)
+                        }
                     }
                     if (s.activeRole != "VIEWER") {
                         runCatching { repo.seedFullYearDemoDataIfEligible() }
@@ -817,29 +824,85 @@ class MainViewModel(
 
     private fun observeCloudRealtime() {
         viewModelScope.launch {
-            combine(authState, settings) { a, s -> Triple(a.firebaseUid, s.activeFamilyId, s.syncMode) }
-                .distinctUntilChanged()
-                .collect { (uid, fid, mode) ->
-                    if (!uid.isNullOrBlank() && fid.isNotBlank() && mode != SyncMode.OFFLINE_FROZEN) {
-                        // Sync initial pull silently
-                        repo.syncEngine.runSyncNow(isManual = false)
-                        launch {
-                            try {
-                                repo.remote.observeSettings(fid).collect { remoteSettings ->
-                                    if (remoteSettings != null) {
-                                        repo.prefs.setBlockViewers(remoteSettings.blockViewers)
-                                        repo.prefs.setMonthlyBudgetMinor(remoteSettings.monthlyBudgetMinor)
-                                        repo.prefs.setCustomTickerText(remoteSettings.tickerText)
-                                        if (remoteSettings.defaultCurrency.isNotBlank()) {
-                                            repo.prefs.setDefaultCurrency(remoteSettings.defaultCurrency)
+            combine(authState, settings) { auth, prefs -> auth.firebaseUid to prefs }
+                .distinctUntilChanged { old, new ->
+                    old.first == new.first &&
+                        old.second.activeFamilyId == new.second.activeFamilyId &&
+                        old.second.syncMode == new.second.syncMode &&
+                        old.second.activeRole == new.second.activeRole &&
+                        old.second.notificationsEnabled == new.second.notificationsEnabled &&
+                        old.second.visitorNotificationsEnabled == new.second.visitorNotificationsEnabled
+                }
+                .collectLatest { (uid, prefs) ->
+                    val familyId = prefs.activeFamilyId
+                    if (!uid.isNullOrBlank() && familyId.isNotBlank() && prefs.syncMode != SyncMode.OFFLINE_FROZEN) {
+                        // Only AUTO performs automatic data sync. MANUAL remains user-triggered.
+                        if (prefs.syncMode == SyncMode.AUTO) {
+                            repo.syncEngine.runSyncNow(isManual = false)
+                        }
+
+                        // Keep both listeners scoped to this exact account/family/settings state.
+                        // collectLatest cancels this scope when one of the observed settings changes.
+                        coroutineScope {
+                            launch {
+                                try {
+                                    repo.remote.observeSettings(familyId).collect { remoteSettings ->
+                                        if (remoteSettings != null) {
+                                            repo.prefs.setBlockViewers(remoteSettings.blockViewers)
+                                            repo.prefs.setMonthlyBudgetMinor(remoteSettings.monthlyBudgetMinor)
+                                            repo.prefs.setCustomTickerText(remoteSettings.tickerText)
+                                            if (remoteSettings.defaultCurrency.isNotBlank()) {
+                                                repo.prefs.setDefaultCurrency(remoteSettings.defaultCurrency)
+                                            }
+                                            if (remoteSettings.reminderTime.isNotBlank()) {
+                                                repo.prefs.setReminderTime(remoteSettings.reminderTime)
+                                            }
+                                            repo.prefs.setHiddenItems(remoteSettings.hiddenItems.toSet())
                                         }
-                                        if (remoteSettings.reminderTime.isNotBlank()) {
-                                            repo.prefs.setReminderTime(remoteSettings.reminderTime)
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                }
+                            }
+
+                            if (
+                                prefs.activeRole == "OWNER" &&
+                                prefs.notificationsEnabled &&
+                                prefs.visitorNotificationsEnabled
+                            ) {
+                                launch {
+                                    var firstSnapshot = true
+                                    var knownActivityIds = emptySet<String>()
+                                    try {
+                                        repo.remote.observeActivity(familyId).collect { activities ->
+                                            val currentIds = activities.map { it.id }.filter { it.isNotBlank() }.toSet()
+                                            if (!firstSnapshot) {
+                                                activities
+                                                    .filter { activity ->
+                                                        activity.id !in knownActivityIds &&
+                                                            activity.uid != uid &&
+                                                            !activity.role.equals("OWNER", ignoreCase = true)
+                                                    }
+                                                    .sortedBy { it.atMillis }
+                                                    .forEach { activity ->
+                                                        NotificationChannels.postNotification(
+                                                            appContext,
+                                                            NotificationChannels.ACTIVITY,
+                                                            activity.id.hashCode(),
+                                                            "دخول زائر جديد",
+                                                            "${activity.displayName.ifBlank { "زائر" }} دخل إلى العائلة بصفة ${activity.role}"
+                                                        )
+                                                    }
+                                            }
+                                            knownActivityIds = currentIds
+                                            firstSnapshot = false
                                         }
-                                        repo.prefs.setHiddenItems(remoteSettings.hiddenItems.toSet())
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
                                     }
                                 }
-                            } catch (_: Exception) {
                             }
                         }
                     }
@@ -1224,6 +1287,14 @@ class MainViewModel(
                 repo.prefs.setVisitorName(cleanVisitor)
                 repo.prefs.setLocalSessionFlags(offlineLocal = false, secretSingleUser = false)
                 repo.recordVisitorActivityLocal(uid, cleanVisitor, "VIEWER")
+                launch {
+                    repo.remote.recordActivity(
+                        fam.id,
+                        fam.ownerUid.ifBlank { uid },
+                        cleanVisitor,
+                        "VIEWER"
+                    )
+                }
                 _authState.value = _authState.value.copy(
                     isSigningIn = false,
                     isOfflineLocalMode = false,
@@ -1503,6 +1574,12 @@ class MainViewModel(
 
     fun verifyActionPinOrBiometric(activity: FragmentActivity?, pin: String?, onVerified: () -> Unit) {
         viewModelScope.launch {
+            val lock = repo.securityManager.lockoutFlow.first()
+            if (lock.isLocked()) {
+                emitSnackbar("🔒 المحاولة موقوفة مؤقتًا لمدة ${lock.remainingMinutes()} دقيقة")
+                return@launch
+            }
+
             if (activity != null && repo.securityManager.isBiometricAvailable() && biometricEnabled.value) {
                 isBiometricPromptActive = true
                 repo.securityManager.showBiometricPrompt(
@@ -1511,8 +1588,11 @@ class MainViewModel(
                     subtitle = "تحقق من هويتك قبل حذف جميع البيانات",
                     onSuccess = {
                         isBiometricPromptActive = false
-                        soundManager?.play(SoundEvent.BIOMETRIC_OK)
-                        onVerified()
+                        viewModelScope.launch {
+                            repo.securityManager.resetLockout()
+                            soundManager?.play(SoundEvent.BIOMETRIC_OK)
+                            onVerified()
+                        }
                     },
                     onError = { msg ->
                         isBiometricPromptActive = false
@@ -1526,20 +1606,30 @@ class MainViewModel(
                 )
                 return@launch
             }
-            val hasPin = repo.securityManager.hasLocalPin()
-            if (hasPin) {
-                if (pin.isNullOrBlank()) {
-                    soundManager?.play(SoundEvent.LOGIN_FAIL)
-                    emitSnackbar("❌ يرجى إدخال رمز الأمان PIN أولاً")
-                } else if (repo.securityManager.verifyLocalPin(pin)) {
-                    soundManager?.play(SoundEvent.BIOMETRIC_OK)
-                    onVerified()
-                } else {
-                    soundManager?.play(SoundEvent.LOGIN_FAIL)
-                    emitSnackbar("❌ رمز الأمان غير صحيح")
-                }
-            } else {
+
+            if (!repo.securityManager.hasLocalPin()) {
+                emitSnackbar("🔐 لا يمكن تنفيذ الحذف قبل إعداد PIN أو تفعيل البصمة")
+                return@launch
+            }
+
+            if (pin.isNullOrBlank()) {
+                emitSnackbar("❌ يرجى إدخال رمز الأمان PIN أولاً")
+                return@launch
+            }
+
+            if (repo.securityManager.verifyLocalPin(pin)) {
+                repo.securityManager.resetLockout()
+                soundManager?.play(SoundEvent.BIOMETRIC_OK)
                 onVerified()
+            } else {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                val next = repo.securityManager.recordFailedAttempt()
+                val message = if (next.isLocked()) {
+                    "🔒 تم إيقاف المحاولات لمدة ${next.remainingMinutes()} دقيقة"
+                } else {
+                    "❌ رمز الأمان غير صحيح"
+                }
+                emitSnackbar(message)
             }
         }
     }
@@ -2111,11 +2201,18 @@ class MainViewModel(
             emitSnackbar("👆 تم تفعيل التحقق بالبصمة")
         }
     }
-    fun setAppLockEnabled(enabled: Boolean) = viewModelScope.launch { repo.securityManager.setAppLockEnabled(enabled) }
+    fun setAppLockEnabled(enabled: Boolean) = viewModelScope.launch {
+        if (enabled && !repo.securityManager.hasValidUnlockCredential()) {
+            emitSnackbar("🔐 أعد إعداد PIN من 4 إلى 12 رقمًا أو فعّل البصمة أولاً، ثم فعّل قفل التطبيق")
+            return@launch
+        }
+        repo.securityManager.setAppLockEnabled(enabled)
+        emitSnackbar(if (enabled) "🔒 تم تفعيل قفل التطبيق" else "🔓 تم تعطيل قفل التطبيق")
+    }
     fun setFlagSecureEnabled(enabled: Boolean) = viewModelScope.launch { repo.securityManager.setFlagSecureEnabled(enabled) }
     fun saveLocalPin(pin: String) = viewModelScope.launch {
-        if (pin.length < 4) {
-            emitSnackbar("⚠️ يجب أن يتكون رمز PIN من 4 أرقام على الأقل")
+        if (pin.length !in 4..12 || !pin.all(Char::isDigit)) {
+            emitSnackbar("⚠️ يجب أن يتكون رمز PIN من 4 إلى 12 رقمًا")
             return@launch
         }
         val saved = runCatching { repo.securityManager.saveLocalPin(pin) }.isSuccess

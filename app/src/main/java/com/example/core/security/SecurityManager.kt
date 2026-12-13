@@ -119,10 +119,24 @@ class SecurityManager(private val context: Context) {
         context.securityDataStore.edit { it[Keys.LAST_BACKGROUND_MS] = millis }
     }
 
+    suspend fun hasValidUnlockCredential(): Boolean {
+        val prefs = context.securityDataStore.data.first()
+        val encodedPin = prefs[Keys.ENCRYPTED_PIN_HASH]
+        // A stored value is not enough: verify that Android Keystore can still decrypt it.
+        val hasUsablePin = !encodedPin.isNullOrBlank() && decryptWithKeystore(encodedPin) != null
+        val biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false
+        return hasUsablePin || (biometricEnabled && isBiometricAvailable())
+    }
+
     suspend fun shouldPromptAppLock(nowMillis: Long = System.currentTimeMillis()): Boolean {
         val prefs = context.securityDataStore.data.first()
         val enabled = prefs[Keys.APP_LOCK_ENABLED] ?: false
         if (!enabled) return false
+        // Never show an app-lock screen without a working unlock method.
+        if (!hasValidUnlockCredential()) {
+            context.securityDataStore.edit { it[Keys.APP_LOCK_ENABLED] = false }
+            return false
+        }
         val lastBg = prefs[Keys.LAST_BACKGROUND_MS] ?: 0L
         return lastBg > 0L && (nowMillis - lastBg) > 30_000L
     }
