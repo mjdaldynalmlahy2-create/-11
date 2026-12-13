@@ -55,12 +55,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.HttpURLConnection
-import java.security.MessageDigest
+import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
+import javax.net.ssl.HttpsURLConnection
 
 class FamilyExpensesRepository(
     private val context: Context,
@@ -1284,24 +1286,69 @@ class FamilyExpensesRepository(
     }
 
     suspend fun migrateFromLegacyRtdbUrl(rtdbBaseUrl: String): Result<MigrationReconciliationReport> = withContext(Dispatchers.IO) {
+        var conn: HttpsURLConnection? = null
         try {
-            val cleanBase = rtdbBaseUrl.trim().trimEnd('/')
-            require(cleanBase.startsWith("https://")) { "يجب أن يبدأ الرابط بـ https://" }
-            val jsonUrl = if (cleanBase.endsWith(".json")) cleanBase else "$cleanBase/.json"
-            val conn = (URL(jsonUrl).openConnection() as HttpURLConnection).apply {
+            val validatedJsonUrl = validateLegacyRtdbJsonUrl(rtdbBaseUrl)
+            conn = (URL(validatedJsonUrl).openConnection() as? HttpsURLConnection
+                ?: error("اتصال HTTPS مطلوب")).apply {
+                instanceFollowRedirects = false
                 connectTimeout = 15_000
                 readTimeout = 20_000
                 requestMethod = "GET"
             }
             val code = conn.responseCode
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            if (code in 300..399) {
+                return@withContext Result.failure(SecurityException("لا يُسمح بإعادة التوجيه عند الترحيل من رابط قاعدة البيانات"))
+            }
             if (code !in 200..299) {
                 return@withContext Result.failure(IllegalStateException("فشل السحب من الرابط (HTTP $code)"))
             }
+            val text = readUtf8Bounded(conn.inputStream, MAX_RTDB_MIGRATION_BYTES)
             val report = restoreFromJsonOrLegacy(text, null)
             Result.success(report)
         } catch (e: Exception) {
             Result.failure(e)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun readUtf8Bounded(stream: InputStream, maxBytes: Int): String {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        stream.use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) {
+                    throw IllegalStateException("حجم بيانات الترحيل يتجاوز الحد الأقصى المسموح")
+                }
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
+    companion object {
+        private const val MAX_RTDB_MIGRATION_BYTES = 16 * 1024 * 1024
+
+        internal fun validateLegacyRtdbJsonUrl(rtdbBaseUrl: String): String {
+            val cleanBase = rtdbBaseUrl.trim().trimEnd('/')
+            require(cleanBase.isNotEmpty()) { "يرجى إدخال رابط قاعدة البيانات" }
+            val uri = runCatching { URI(cleanBase) }.getOrNull()
+                ?: throw IllegalArgumentException("صيغة الرابط غير صالحة")
+            require(uri.scheme.equals("https", ignoreCase = true)) { "يجب أن يبدأ الرابط بـ https://" }
+            require(uri.userInfo.isNullOrBlank()) { "الرابط غير موثوق" }
+            val host = uri.host?.lowercase()?.trimEnd('.')
+                ?: throw IllegalArgumentException("اسم النطاق غير صالح")
+            val trustedRtdbHost = (host.endsWith(".firebaseio.com") && host.length > ".firebaseio.com".length) ||
+                (host.endsWith(".firebasedatabase.app") && host.length > ".firebasedatabase.app".length)
+            require(trustedRtdbHost) {
+                "يُسمح فقط بروابط Firebase Realtime Database (.firebaseio.com أو .firebasedatabase.app)"
+            }
+            return if (cleanBase.endsWith(".json")) cleanBase else "$cleanBase/.json"
         }
     }
 

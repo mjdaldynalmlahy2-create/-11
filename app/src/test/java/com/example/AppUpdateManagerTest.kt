@@ -418,4 +418,15 @@ class AppUpdateManagerTest {
         composeRule.onNodeWithTag("check_update_button").assertIsDisplayed()
         composeRule.onNodeWithText("التحقق من وجود تحديث").assertIsDisplayed()
     }
+
+    @Test
+    fun `onEnterForeground does not overwrite update dialog state while active`() {
+        val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
+        val vm = MainViewModel(app, app.repository, app.soundManager)
+        vm.openUpdateDialog()
+        assertTrue(vm.showUpdateDialog.value)
+        vm.onEnterForeground()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(vm.updateState.value is AppUpdateState.Checking)
+    }
 }

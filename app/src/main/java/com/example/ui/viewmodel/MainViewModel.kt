@@ -52,6 +52,7 @@ import com.example.core.database.RecurringTemplateEntity
 import com.example.core.network.InviteDoc
 import com.example.core.network.MemberDoc
 import com.example.core.security.LockoutState
+import com.example.core.security.findFragmentActivity
 import com.example.core.sync.SyncProgressState
 import com.example.core.update.AppUpdateInfo
 import com.example.core.update.AppUpdateManager
@@ -1358,10 +1359,14 @@ class MainViewModel(
         if (_splashDone.value) {
             val now = System.currentTimeMillis()
             val checkIntervalMillis = 6 * 60 * 60 * 1000L
-            val updateCheckInProgress = _updateState.value is AppUpdateState.Checking ||
-                _updateState.value is AppUpdateState.Downloading ||
-                _updateState.value is AppUpdateState.Verifying
-            if (!updateCheckInProgress &&
+            val st = _updateState.value
+            val updateFlowActive = st is AppUpdateState.Checking ||
+                st is AppUpdateState.Downloading ||
+                st is AppUpdateState.Verifying ||
+                st is AppUpdateState.ReadyToInstall ||
+                st is AppUpdateState.Available ||
+                _showUpdateDialog.value
+            if (!updateFlowActive &&
                 now - lastAutomaticUpdateCheckAtMillis >= checkIntervalMillis
             ) {
                 lastAutomaticUpdateCheckAtMillis = now
@@ -1465,9 +1470,12 @@ class MainViewModel(
                 )
                 return@launch
             }
-            if (!pin.isNullOrBlank()) {
-                val hasPin = repo.securityManager.hasLocalPin()
-                if (!hasPin || repo.securityManager.verifyLocalPin(pin)) {
+            val hasPin = repo.securityManager.hasLocalPin()
+            if (hasPin) {
+                if (pin.isNullOrBlank()) {
+                    soundManager?.play(SoundEvent.LOGIN_FAIL)
+                    emitSnackbar("❌ يرجى إدخال رمز الأمان PIN أولاً")
+                } else if (repo.securityManager.verifyLocalPin(pin)) {
                     soundManager?.play(SoundEvent.BIOMETRIC_OK)
                     onVerified()
                 } else {
@@ -2153,9 +2161,23 @@ class MainViewModel(
     fun restoreJsonFromUri(uri: Uri, password: String?) {
         viewModelScope.launch {
             runCatching {
-                val raw = appContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    ?: error("تعذر فتح الملف")
-                repo.restoreFromJsonOrLegacy(raw, password)
+                val maxBytes = 16 * 1024 * 1024
+                val rawBytes = appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = stream.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) {
+                            error("حجم ملف النسخة يتجاوز الحد المسموح (16 ميجابايت)")
+                        }
+                        out.write(buf, 0, n)
+                    }
+                    out.toString(Charsets.UTF_8.name())
+                } ?: error("تعذر فتح الملف")
+                repo.restoreFromJsonOrLegacy(rawBytes, password)
             }.onSuccess { report ->
                 _migrationReport.value = report
                 emitSnackbar("✅ تم استعادة ${report.expensesImported} مصروف")
@@ -2543,7 +2565,7 @@ class MainViewModel(
     fun launchApkInstaller(context: Context): Boolean {
         val st = _updateState.value as? AppUpdateState.ReadyToInstall ?: return false
         return try {
-            val hostActivity = context as? MainActivity
+            val hostActivity = context.findFragmentActivity() as? MainActivity
             if (hostActivity != null) {
                 val started = hostActivity.installDownloadedUpdate(st.apkFile)
                 _updateState.value = st.copy(

@@ -153,9 +153,12 @@ object BudgetCalculator {
         return "familyexpenses://budget?d=$encoded"
     }
 
+    private const val MAX_SHARE_LINK_CHARS = 65_536
+    private const val MAX_SHARE_BUDGET_ITEMS = 500
+
     fun decodeShareLink(rawLinkOrToken: String): SharedBudgetPayload? {
         val trimmed = rawLinkOrToken.trim()
-        if (trimmed.isEmpty()) return null
+        if (trimmed.isEmpty() || trimmed.length > MAX_SHARE_LINK_CHARS) return null
         val token = when {
             trimmed.contains("?d=") -> trimmed.substringAfter("?d=").substringBefore("&")
             trimmed.contains("&d=") -> trimmed.substringAfter("&d=").substringBefore("&")
@@ -163,6 +166,7 @@ object BudgetCalculator {
             trimmed.contains("&budget=") -> trimmed.substringAfter("&budget=").substringBefore("&")
             else -> trimmed
         }
+        if (token.isEmpty() || token.length > MAX_SHARE_LINK_CHARS) return null
         return try {
             val decodedBytes = try {
                 Base64.decode(token, Base64.URL_SAFE or Base64.NO_WRAP)
@@ -173,7 +177,7 @@ object BudgetCalculator {
             val bObj = json.optJSONObject("b") ?: return null
             val map = linkedMapOf<String, Long>()
             val keys = bObj.keys()
-            while (keys.hasNext()) {
+            while (keys.hasNext() && map.size < MAX_SHARE_BUDGET_ITEMS) {
                 val k = keys.next()
                 val v = bObj.optLong(k, 0L)
                 if (v >= 0L) map[k] = v

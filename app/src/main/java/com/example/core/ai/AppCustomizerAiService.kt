@@ -5,16 +5,39 @@ import com.example.core.common.AppUserSettings
 import com.example.core.common.CustomQuickButton
 import com.example.ui.theme.AppThemes
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
 private const val TAG = "AppCustomizerAi"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded",
+)
 
 enum class AiResponseMode {
     APP_CUSTOMIZE,
@@ -190,46 +213,104 @@ class AppCustomizerAiService {
         optionalProperties = listOf("aiStudioPrompt", "patch")
     )
 
-    private val model by lazy {
+    private val sharedSystemInstruction by lazy {
+        content {
+            text(
+                """
+                أنت "المساعد الذكي لتخصيص وتطوير تطبيق مصاريف العائلة" (Gemini داخل التطبيق).
+                مهمتك الأساسية مساعدة مدير العائلة أو المحرر في تعديل التطبيق نفسه وتخصيصه أو صياغة أوامر تطوير جديدة.
+
+                لديك مستويان واضحان وصادقان:
+                1) APP_CUSTOMIZE (التعديل والإضافة الحية داخل التطبيق):
+                   يمكنك تعديل الآتي مباشرة عبر حقل `patch`:
+                   - المظهر والألوان: themeId من القائمة (corporate احترافي, neon نيون, nature طبيعي, gold ذهبي, modern عصري, night ليلي, nature-calm طبيعي هادئ, ocean محيطي, royal ملكي, luxury فخامة)، darkMode، useDynamicColor.
+                   - الخط والحجم والأرقام والتاريخ: fontScale (0.85 إلى 1.45)، uiZoom (0.8 إلى 1.25)، useArabicDigits، showHijriDate، fullscreenMode، orientationLock (AUTO/PORTRAIT/LANDSCAPE).
+                   - الشريط المتحرك والختم واللافتة: showTicker، customTickerText، showFloatingStamp، aiCustomBannerText (إضافة أو تعديل أو مسح لافتة مخصصة أعلى الرئيسية).
+                   - العملة والميزانية والتذكير: defaultCurrency (YER/SAR/USD/AED)، monthlyBudgetMajor، reminderTime (HH:mm)، notificationsEnabled.
+                   - تخصيص أقسام الشاشة الرئيسية (إظهار أو إخفاء): month_chips (فلاتر الأشهر), budget_ring (حلقة الميزانية), stats_grid (بطاقات المتوسطات), top_category (أعلى صنف), donut_chart (الرسم البياني), latest_expenses (أحدث العمليات).
+                   - إضافة أزرار اختصار تفاعلية جديدة في الشاشة الرئيسية عبر addQuickButton (مثلاً: زر مصروف قهوة 500 ريال أو زر للغاز أو للتسوق)، أو حذفها عبر removeQuickButtonLabel / clearAllQuickButtons، أو إعادة الضبط عبر resetAllCustomizations.
+
+                2) CODE_FEATURE_PROMPT (ميزات برمجية جديدة تتطلب بناءً جديداً):
+                   تطبيق أندرويد مثبّت لا يستطيع إعادة برمجة نفسه أو ترجمة شاشات Kotlin جديدة أو إضافة أذونات/مكتبات أثناء التشغيل.
+                   إذا طلب المستخدم ميزة برمجية جذرية جديدة (مثل إضافة شاشة جديدة كلياً، تغيير قاعدة البيانات، ربط API خارجي جديد، مسح باركود جديد، إلخ):
+                   - اختر mode = "CODE_FEATURE_PROMPT".
+                   - اشرح بصدق ووضوح في replyArabic أن تعديل الكود المصدري أو إضافة شاشات برمجية جديدة يتم عبر AI Studio، ولا يمكن تفعيله برمجياً من داخل ملف APK مثبت.
+                   - اكتب في aiStudioPrompt أمراً جاهزاً دقيقاً ومفصلاً باللغة العربية ليقوم المستخدم بنسخه ولصقه مباشرة في محادثة AI Studio لتنفيذه.
+
+                قواعد مهمة:
+                - املأ فقط الحقول التي طلب المستخدم تغييرها في `patch` واترك الباقي null.
+                - لا تدّعِ أبداً أنك غيّرت الكود المصدري للتطبيق من الهاتف.
+                - إذا كان المستخدم بصفة EDITOR في عائلة سحابية وطلب تغيير إعدادات العائلة السحابية (الميزانية العامة/الشريط السحابي/العملة السحابية/وقت التذكير)، نبّهه بلطف أن تعديلات المظهر والاختصارات تطبق على جهازه أما إعدادات العائلة السحابية فمحصورة بمدير العائلة.
+                - اكتب دائماً بلغة عربية واضحة ومباشرة ومختصرة.
+                """.trimIndent()
+            )
+        }
+    }
+
+    private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
+            modelName = modelName,
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = this@AppCustomizerAiService.responseSchema
                 temperature = 0.25f
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
             },
-            systemInstruction = content {
-                text(
-                    """
-                    أنت "المساعد الذكي لتخصيص وتطوير تطبيق مصاريف العائلة" (Gemini داخل التطبيق).
-                    مهمتك الأساسية مساعدة مدير العائلة أو المحرر في تعديل التطبيق نفسه وتخصيصه أو صياغة أوامر تطوير جديدة.
-
-                    لديك مستويان واضحان وصادقان:
-                    1) APP_CUSTOMIZE (التعديل والإضافة الحية داخل التطبيق):
-                       يمكنك تعديل الآتي مباشرة عبر حقل `patch`:
-                       - المظهر والألوان: themeId من القائمة (corporate احترافي, neon نيون, nature طبيعي, gold ذهبي, modern عصري, night ليلي, nature-calm طبيعي هادئ, ocean محيطي, royal ملكي, luxury فخامة)، darkMode، useDynamicColor.
-                       - الخط والحجم والأرقام والتاريخ: fontScale (0.85 إلى 1.45)، uiZoom (0.8 إلى 1.25)، useArabicDigits، showHijriDate، fullscreenMode، orientationLock (AUTO/PORTRAIT/LANDSCAPE).
-                       - الشريط المتحرك والختم واللافتة: showTicker، customTickerText، showFloatingStamp، aiCustomBannerText (إضافة أو تعديل أو مسح لافتة مخصصة أعلى الرئيسية).
-                       - العملة والميزانية والتذكير: defaultCurrency (YER/SAR/USD/AED)، monthlyBudgetMajor، reminderTime (HH:mm)، notificationsEnabled.
-                       - تخصيص أقسام الشاشة الرئيسية (إظهار أو إخفاء): month_chips (فلاتر الأشهر), budget_ring (حلقة الميزانية), stats_grid (بطاقات المتوسطات), top_category (أعلى صنف), donut_chart (الرسم البياني), latest_expenses (أحدث العمليات).
-                       - إضافة أزرار اختصار تفاعلية جديدة في الشاشة الرئيسية عبر addQuickButton (مثلاً: زر مصروف قهوة 500 ريال أو زر للغاز أو للتسوق)، أو حذفها عبر removeQuickButtonLabel / clearAllQuickButtons، أو إعادة الضبط عبر resetAllCustomizations.
-
-                    2) CODE_FEATURE_PROMPT (ميزات برمجية جديدة تتطلب بناءً جديداً):
-                       تطبيق أندرويد مثبّت لا يستطيع إعادة برمجة نفسه أو ترجمة شاشات Kotlin جديدة أو إضافة أذونات/مكتبات أثناء التشغيل.
-                       إذا طلب المستخدم ميزة برمجية جذرية جديدة (مثل إضافة شاشة جديدة كلياً، تغيير قاعدة البيانات، ربط API خارجي جديد، مسح باركود جديد، إلخ):
-                       - اختر mode = "CODE_FEATURE_PROMPT".
-                       - اشرح بصدق ووضوح في replyArabic أن تعديل الكود المصدري أو إضافة شاشات برمجية جديدة يتم عبر AI Studio، ولا يمكن تفعيله برمجياً من داخل ملف APK مثبت.
-                       - اكتب في aiStudioPrompt أمراً جاهزاً دقيقاً ومفصلاً باللغة العربية ليقوم المستخدم بنسخه ولصقه مباشرة في محادثة AI Studio لتنفيذه.
-
-                    قواعد مهمة:
-                    - املأ فقط الحقول التي طلب المستخدم تغييرها في `patch` واترك الباقي null.
-                    - لا تدّعِ أبداً أنك غيّرت الكود المصدري للتطبيق من الهاتف.
-                    - إذا كان المستخدم بصفة EDITOR في عائلة سحابية وطلب تغيير إعدادات العائلة السحابية (الميزانية العامة/الشريط السحابي/العملة السحابية/وقت التذكير)، نبّهه بلطف أن تعديلات المظهر والاختصارات تطبق على جهازه أما إعدادات العائلة السحابية فمحصورة بمدير العائلة.
-                    - اكتب دائماً بلغة عربية واضحة ومباشرة ومختصرة.
-                    """.trimIndent()
-                )
-            }
+            systemInstruction = sharedSystemInstruction
         )
+
+    private val primaryModel by lazy {
+        createModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+    }
+
+    private val fallbackModel by lazy {
+        createModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
+    }
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private suspend fun generateStreamedJson(prompt: String): String {
+        val streamBlock: suspend (GenerativeModel) -> String = { model ->
+            val accumulated = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    accumulated.append(delta)
+                }
+            }
+            accumulated.toString()
+        }
+
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { streamBlock(primaryModel) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Primary model hit transient error; falling back", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { streamBlock(fallbackModel) }
     }
 
     suspend fun requestCustomization(
@@ -264,10 +345,7 @@ class AppCustomizerAiService {
         }
 
         return try {
-            val response = withTimeout(60_000L) {
-                model.generateContent(currentContext)
-            }
-            val rawJson = response.text?.trim().orEmpty()
+            val rawJson = generateStreamedJson(currentContext).trim()
             if (rawJson.isBlank()) {
                 return Result.failure(IllegalStateException("لم يُرجع الذكاء الاصطناعي استجابة صالحة. حاول مرة أخرى."))
             }

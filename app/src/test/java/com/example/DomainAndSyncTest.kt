@@ -10,6 +10,7 @@ import com.example.core.common.QuickExpenseParser
 import com.example.core.common.UuidGenerator
 import com.example.core.database.ExpenseEntity
 import com.example.core.database.SyncState
+import com.example.data.FamilyExpensesRepository
 import com.example.domain.BudgetCalculator
 import com.example.domain.BudgetHealthStatus
 import com.example.domain.ConsumptionTracker
@@ -271,5 +272,34 @@ class DomainAndSyncTest {
         assertEquals("قهوة الصباح", decoded.first().label)
         assertEquals(500.0, decoded.first().amountMajor, 0.001)
         assertEquals("YER", decoded.first().currency)
+    }
+
+    @Test
+    fun `legacy RTDB migration URL validator enforces HTTPS and Firebase RTDB host allowlist`() {
+        assertEquals(
+            "https://my-family-app.firebaseio.com/.json",
+            FamilyExpensesRepository.validateLegacyRtdbJsonUrl("https://my-family-app.firebaseio.com")
+        )
+        assertEquals(
+            "https://my-family-app-default-rtdb.europe-west1.firebasedatabase.app/.json",
+            FamilyExpensesRepository.validateLegacyRtdbJsonUrl("https://my-family-app-default-rtdb.europe-west1.firebasedatabase.app/")
+        )
+
+        assertTrue(runCatching { FamilyExpensesRepository.validateLegacyRtdbJsonUrl("http://my-app.firebaseio.com") }.isFailure)
+        assertTrue(runCatching { FamilyExpensesRepository.validateLegacyRtdbJsonUrl("https://evil.com/data.json") }.isFailure)
+        assertTrue(runCatching { FamilyExpensesRepository.validateLegacyRtdbJsonUrl("https://user:pass@my-app.firebaseio.com") }.isFailure)
+        assertTrue(runCatching { FamilyExpensesRepository.validateLegacyRtdbJsonUrl("https://firebaseio.com") }.isFailure)
+        assertTrue(runCatching { FamilyExpensesRepository.validateLegacyRtdbJsonUrl("") }.isFailure)
+    }
+
+    @Test
+    fun `decodeShareLink rejects oversized tokens cleanly`() {
+        val encoded = BudgetCalculator.encodeShareLink(12, 2026, mapOf("غاز" to 3000L))
+        val parsed = BudgetCalculator.decodeShareLink(encoded)
+        assertNotNull(parsed)
+        assertEquals(3000L, parsed?.budgetsMajor?.get("غاز"))
+
+        val oversized = "familyexpenses://budget?d=" + "A".repeat(70_000)
+        assertNull(BudgetCalculator.decodeShareLink(oversized))
     }
 }
