@@ -93,7 +93,7 @@ fun SoundSettingsScreen(
                         onClick = onBack,
                         modifier = Modifier.testTag("sound_settings_back")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع من الصوت")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
                     }
                 }
             )

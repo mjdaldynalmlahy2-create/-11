@@ -280,7 +280,7 @@ class SettingsBiometricAndScrollTest {
         composeRule.waitForIdle()
 
         // Go back from Sound to Settings -> Settings scroll position preserved
-        composeRule.onNode(androidx.compose.ui.test.hasContentDescription("رجوع من الصوت")).assertIsDisplayed().performClick()
+        composeRule.onNode(androidx.compose.ui.test.hasContentDescription("رجوع")).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(settingsIndexAtSound, capturedSettingsIndex)
 
