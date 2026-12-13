@@ -325,7 +325,14 @@ fun SettingsScreen(
         topBar = {
             TopAppBar(
                 title = { Text("مركز التحكم والإعدادات") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") } }
+                navigationIcon = {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("settings_back_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                    }
+                }
             )
         }
     ) { padding ->
