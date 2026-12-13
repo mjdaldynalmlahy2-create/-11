@@ -330,7 +330,7 @@ fun SettingsScreen(
                         onClick = onBack,
                         modifier = Modifier.testTag("settings_back_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع من الإعدادات")
                     }
                 }
             )
