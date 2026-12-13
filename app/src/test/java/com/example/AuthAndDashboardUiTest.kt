@@ -16,20 +16,24 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.audio.LocalSoundManager
 import com.example.core.common.AppPreferences
 import com.example.core.common.AppUserSettings
+import com.example.core.common.DateTimeUtils
 import com.example.core.common.ExpenseDisplayMode
 import com.example.core.database.ExpenseEntity
 import com.example.core.security.LockoutState
 import com.example.core.security.SecurityManager
+import com.example.ui.components.DateRangeFilterDialog
 import com.example.ui.screens.AddEditExpenseSheet
 import com.example.ui.screens.AuthAndJoinScreen
 import com.example.ui.screens.AuthenticatedMainContent
 import com.example.ui.screens.ExpensesListScreen
 import com.example.ui.theme.FamilyExpensesTheme
 import com.example.ui.viewmodel.AuthSessionState
+import com.example.ui.viewmodel.DateRangeFilter
 import com.example.ui.viewmodel.ExpenseAmountFilter
 import com.example.ui.viewmodel.MainViewModel
 import com.example.ui.viewmodel.PeriodFilter
@@ -579,6 +583,7 @@ class AuthAndDashboardUiTest {
     }
     composeRule.waitForIdle()
 
+    composeRule.onNodeWithTag("collapsible_filters_panel").assertDoesNotExist()
     composeRule.onNodeWithTag("expense_detailed_card_exp1").assertIsDisplayed()
     composeRule.onNodeWithTag("expenses_lazy_list").performScrollToNode(hasTestTag("expense_detailed_card_exp2"))
     composeRule.onNodeWithTag("expense_detailed_card_exp2").assertIsDisplayed()
@@ -596,10 +601,132 @@ class AuthAndDashboardUiTest {
 
     composeRule.onNodeWithTag("advanced_filters_toggle").performClick()
     composeRule.waitForIdle()
+    composeRule.onNodeWithTag("collapsible_filters_panel").assertIsDisplayed()
     composeRule.onNodeWithText(ExpenseAmountFilter.AT_LEAST_20K.arabicLabel).performScrollTo().performClick()
     composeRule.waitForIdle()
+    composeRule.onNodeWithText("طي").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("collapsible_filters_panel").assertDoesNotExist()
+    composeRule.onNodeWithText("${ExpenseAmountFilter.AT_LEAST_20K.arabicLabel} ✕").assertIsDisplayed()
     composeRule.onNodeWithTag("expenses_lazy_list").performScrollToNode(hasTestTag("expense_medium_grid_card_exp1"))
     composeRule.onNodeWithTag("expense_medium_grid_card_exp1").assertIsDisplayed()
     composeRule.onNodeWithTag("expense_medium_grid_card_exp2").assertDoesNotExist()
+  }
+
+  @Test
+  fun `date range filter dialog validates dates, applies custom range, and expenses list clears active range`() {
+    var appliedStart: Long? = null
+    var appliedEnd: Long? = null
+    var dismissed = false
+
+    composeRule.setContent {
+      FamilyExpensesTheme {
+        DateRangeFilterDialog(
+          initialRange = DateRangeFilter(),
+          useArabicDigits = false,
+          onApply = { s, e ->
+            appliedStart = s
+            appliedEnd = e
+          },
+          onDismiss = { dismissed = true }
+        )
+      }
+    }
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("date_range_from_input").performTextReplacement("not-a-date")
+    composeRule.onNodeWithTag("date_range_apply_button").performClick()
+    composeRule.waitForIdle()
+    assertFalse(dismissed)
+
+    composeRule.onNodeWithTag("date_range_from_input").performTextReplacement("2026-12-01")
+    composeRule.onNodeWithTag("date_range_to_input").performTextReplacement("2026-12-10")
+    composeRule.onNodeWithTag("date_range_apply_button").performClick()
+    composeRule.waitForIdle()
+
+    assertTrue(dismissed)
+    assertNotNull(appliedStart)
+    assertNotNull(appliedEnd)
+    assertEquals("2026-12-01", DateTimeUtils.formatIsoDate(appliedStart!!))
+    assertEquals("2026-12-10", DateTimeUtils.formatIsoDate(appliedEnd!!))
+  }
+
+  @Test
+  fun `expenses list displays active date range chip and clears it on tap`() {
+    val start = DateTimeUtils.parseSmartDate("2026-12-01")!!
+    val end = DateTimeUtils.parseSmartDate("2026-12-05")!!
+    val dec03 = DateTimeUtils.parseSmartDate("2026-12-03")!!
+    val nov15 = DateTimeUtils.parseSmartDate("2026-11-15")!!
+    val all = listOf(
+      ExpenseEntity(
+        id = "exp_in",
+        itemName = "وقود",
+        itemKey = "وقود",
+        beneficiary = "السيارة",
+        amountMinor = 500_000L,
+        spentAt = dec03,
+        createdAt = dec03,
+        createdBy = "uid-1",
+        createdByName = "المدير",
+        updatedAt = dec03,
+        updatedBy = "uid-1",
+        contentSig = "sig-in"
+      ),
+      ExpenseEntity(
+        id = "exp_out",
+        itemName = "أثاث",
+        itemKey = "اثاث",
+        beneficiary = "المنزل",
+        amountMinor = 900_000L,
+        spentAt = nov15,
+        createdAt = nov15,
+        createdBy = "uid-1",
+        createdByName = "المدير",
+        updatedAt = nov15,
+        updatedBy = "uid-1",
+        contentSig = "sig-out"
+      )
+    )
+
+    composeRule.setContent {
+      FamilyExpensesTheme {
+        var range by remember { mutableStateOf(DateRangeFilter(start, end)) }
+        val filtered = remember(range) {
+          all.filter { !range.isActive || range.matches(it.spentAt) }
+        }
+        ExpensesListScreen(
+          settings = AppUserSettings(expenseDisplayMode = ExpenseDisplayMode.DETAILED_LIST, activeRole = "OWNER"),
+          expenses = filtered,
+          categories = emptyList(),
+          searchQuery = "",
+          periodFilter = PeriodFilter.ALL,
+          sortOption = SortOption.NEWEST,
+          selectedCategoryKeys = emptySet(),
+          dateRangeFilter = range,
+          onClearDateRange = { range = DateRangeFilter() },
+          onDisplayModeChange = {},
+          onSearchChange = {},
+          onPeriodChange = {},
+          onSortChange = {},
+          onToggleCategory = {},
+          onClearCategories = {},
+          onOpenDetail = {},
+          onEditExpense = {},
+          onDeleteExpense = {},
+          onDeleteBatch = {}
+        )
+      }
+    }
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("date_range_chip").assertIsDisplayed()
+    composeRule.onNodeWithTag("expense_detailed_card_exp_in").assertIsDisplayed()
+    composeRule.onNodeWithTag("expense_detailed_card_exp_out").assertDoesNotExist()
+
+    composeRule.onNodeWithTag("date_range_clear_button").performClick()
+    composeRule.waitForIdle()
+
+    composeRule.onNodeWithTag("expenses_lazy_list").performScrollToNode(hasTestTag("expense_detailed_card_exp_out"))
+    composeRule.onNodeWithTag("expense_detailed_card_exp_out").assertIsDisplayed()
   }
 }

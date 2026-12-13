@@ -80,7 +80,8 @@ fun ExpenseDisplayModeBar(
     currentMode: ExpenseDisplayMode,
     onModeChange: (ExpenseDisplayMode) -> Unit,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    compactIconOnly: Boolean = false
 ) {
     val items = listOf(
         Triple(ExpenseDisplayMode.GRID, Icons.Default.GridView, "view_mode_grid"),
@@ -89,60 +90,99 @@ fun ExpenseDisplayModeBar(
     )
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
-        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+        shape = RoundedCornerShape(if (compactIconOnly) 12.dp else 16.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-        modifier = modifier
-            .fillMaxWidth()
+        modifier = (if (compactIconOnly) modifier else modifier.fillMaxWidth())
             .testTag("expense_display_mode_bar")
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            items.forEach { (mode, icon, tag) ->
-                val selected = mode == currentMode
-                val bgColor by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    animationSpec = tween(MotionTokens.FastMs),
-                    label = "displayModeBg"
-                )
-                val fgColor by animateColorAsState(
-                    targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    animationSpec = tween(MotionTokens.FastMs),
-                    label = "displayModeFg"
-                )
-                Surface(
-                    color = bgColor,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .heightIn(min = if (compact) 40.dp else 44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onModeChange(mode) }
-                        .testTag(tag)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = if (compact) 10.dp else 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        if (compactIconOnly) {
+            Row(
+                modifier = Modifier.padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items.forEach { (mode, icon, tag) ->
+                    val selected = mode == currentMode
+                    val bgColor by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                        animationSpec = tween(MotionTokens.FastMs),
+                        label = "displayModeCompactBg"
+                    )
+                    val fgColor by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(MotionTokens.FastMs),
+                        label = "displayModeCompactFg"
+                    )
+                    Surface(
+                        color = bgColor,
+                        shape = RoundedCornerShape(9.dp),
+                        modifier = Modifier
+                            .size(width = 32.dp, height = 32.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable { onModeChange(mode) }
+                            .testTag(tag)
                     ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = mode.arabicLabel,
-                            tint = fgColor,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Text(
-                            text = mode.arabicLabel,
-                            color = fgColor,
-                            style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = mode.arabicLabel,
+                                tint = fgColor,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items.forEach { (mode, icon, tag) ->
+                    val selected = mode == currentMode
+                    val bgColor by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                        animationSpec = tween(MotionTokens.FastMs),
+                        label = "displayModeBg"
+                    )
+                    val fgColor by animateColorAsState(
+                        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(MotionTokens.FastMs),
+                        label = "displayModeFg"
+                    )
+                    Surface(
+                        color = bgColor,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .heightIn(min = if (compact) 40.dp else 44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onModeChange(mode) }
+                            .testTag(tag)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = if (compact) 10.dp else 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = mode.arabicLabel,
+                                tint = fgColor,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = mode.arabicLabel,
+                                color = fgColor,
+                                style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

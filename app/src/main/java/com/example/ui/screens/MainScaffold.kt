@@ -87,6 +87,7 @@ import com.example.core.update.AppUpdateState
 import com.example.domain.BudgetCalculator
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.ConflictResolutionDialog
+import com.example.ui.components.DateRangeFilterDialog
 import com.example.ui.components.FloatingCopyrightStamp
 import com.example.ui.components.ImportPreviewDialog
 import com.example.ui.components.InteractiveIntroDialog
@@ -238,6 +239,7 @@ internal fun AuthenticatedMainContent(
 
     val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
     val periodFilter by vm.periodFilter.collectAsStateWithLifecycle()
+    val dateRangeFilter by vm.dateRangeFilter.collectAsStateWithLifecycle()
     val sortOption by vm.sortOption.collectAsStateWithLifecycle()
     val selectedCategoryKeys by vm.selectedCategoryKeys.collectAsStateWithLifecycle()
     val selectedBeneficiary by vm.selectedBeneficiary.collectAsStateWithLifecycle()
@@ -277,6 +279,7 @@ internal fun AuthenticatedMainContent(
     val moreMenuListState = rememberLazyListState()
     val settingsListState = rememberLazyListState()
     var showConflictsDialog by remember { mutableStateOf(false) }
+    var showDateRangeDialog by remember { mutableStateOf(false) }
     var lastBackPressMs by remember { mutableLongStateOf(0L) }
     var isFabCollapsed by remember { mutableStateOf(false) }
     var showSaveSuccessOverlay by remember { mutableStateOf(false) }
@@ -438,6 +441,9 @@ internal fun AuthenticatedMainContent(
             )
             MoreSubRoute.IMPORT_EXPORT -> ImportExportBackupScreen(
                 vm = vm,
+                dateRangeFilter = dateRangeFilter,
+                onOpenDateRangePicker = { showDateRangeDialog = true },
+                onClearDateRange = vm::clearDateRangeFilter,
                 onBack = { moreSubRoute = MoreSubRoute.MENU }
             )
             MoreSubRoute.TRASH -> TrashScreen(
@@ -703,6 +709,9 @@ internal fun AuthenticatedMainContent(
                                             canUseAi = canEdit,
                                             highlightedExpenseId = latestExpenseId,
                                             gridColumns = gridColumns,
+                                            dateRangeFilter = dateRangeFilter,
+                                            onOpenDateRangePicker = { showDateRangeDialog = true },
+                                            onClearDateRange = vm::clearDateRangeFilter,
                                             onScrollDirectionChanged = { isFabCollapsed = it },
                                             onDisplayModeChange = vm::setExpenseDisplayMode,
                                             onToggleMonth = vm::toggleMonthSelection,
@@ -739,12 +748,15 @@ internal fun AuthenticatedMainContent(
                                             selectedBeneficiary = selectedBeneficiary,
                                             availableBeneficiaries = availableBeneficiaries,
                                             amountFilter = amountFilter,
+                                            dateRangeFilter = dateRangeFilter,
                                             currentUserUid = authState.firebaseUid,
                                             highlightedExpenseId = latestExpenseId,
                                             onScrollDirectionChanged = { isFabCollapsed = it },
                                             onDisplayModeChange = vm::setExpenseDisplayMode,
                                             onSearchChange = vm::setSearchQuery,
                                             onPeriodChange = vm::setPeriodFilter,
+                                            onOpenDateRangePicker = { showDateRangeDialog = true },
+                                            onClearDateRange = vm::clearDateRangeFilter,
                                             onSortChange = vm::setSortOption,
                                             onToggleCategory = vm::toggleCategoryFilter,
                                             onClearCategories = vm::clearCategoryFilters,
@@ -765,6 +777,9 @@ internal fun AuthenticatedMainContent(
                                             scopedExpenses = scopedExpenses,
                                             budgets = budgets,
                                             showHidden = showHidden,
+                                            dateRangeFilter = dateRangeFilter,
+                                            onOpenDateRangePicker = { showDateRangeDialog = true },
+                                            onClearDateRange = vm::clearDateRangeFilter,
                                             onToggleShowHidden = vm::toggleShowHidden,
                                             onToggleHideCategory = vm::toggleHiddenItem,
                                             onSaveBudget = { k, d, m -> vm.saveItemBudget(k, d, m) },
@@ -780,6 +795,9 @@ internal fun AuthenticatedMainContent(
                                             budgetPlanRows = budgetPlanRows,
                                             budgetHistory = budgetHistory,
                                             initialTab = reportsInitialTab,
+                                            dateRangeFilter = dateRangeFilter,
+                                            onOpenDateRangePicker = { showDateRangeDialog = true },
+                                            onClearDateRange = vm::clearDateRangeFilter,
                                             onChartKindChange = vm::setChartKind,
                                             onShareWhatsApp = vm::shareWhatsAppReport,
                                             onExportExcel = vm::exportExcelFileAndShare,
@@ -881,12 +899,15 @@ internal fun AuthenticatedMainContent(
             detailCategoryKey?.let { key ->
                 CategoryDetailScreen(
                     itemKey = key,
-                    allExpenses = allActive,
+                    allExpenses = scopedExpenses,
                     budget = budgets.firstOrNull { it.itemKey == key },
                     canEdit = isOwnerOrLocal,
                     useArabicDigits = settings.useArabicDigits,
                     displayMode = settings.expenseDisplayMode,
                     showHijri = settings.showHijriDate,
+                    dateRangeFilter = dateRangeFilter,
+                    onOpenDateRangePicker = { showDateRangeDialog = true },
+                    onClearDateRange = vm::clearDateRangeFilter,
                     onDisplayModeChange = vm::setExpenseDisplayMode,
                     onBack = { detailCategoryKey = null },
                     onSaveBudget = { k, d, m -> vm.saveItemBudget(k, d, m) },
@@ -987,6 +1008,14 @@ internal fun AuthenticatedMainContent(
             report = rep,
             useArabicDigits = settings.useArabicDigits,
             onDismiss = vm::dismissMigrationReport
+        )
+    }
+    if (showDateRangeDialog) {
+        DateRangeFilterDialog(
+            initialRange = dateRangeFilter,
+            useArabicDigits = settings.useArabicDigits,
+            onApply = vm::setDateRangeFilter,
+            onDismiss = { showDateRangeDialog = false }
         )
     }
 }

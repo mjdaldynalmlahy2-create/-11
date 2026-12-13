@@ -224,6 +224,88 @@ object DateTimeUtils {
         return if (useArabicDigits) MoneyUtils.toArabicDigits(formatted) else formatted
     }
 
+    fun formatShortArabicDate(
+        millis: Long,
+        useArabicDigits: Boolean = false,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): String {
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = millis }
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        val month = ARABIC_MONTHS[cal.get(Calendar.MONTH)]
+        val year = cal.get(Calendar.YEAR)
+        val formatted = "$day $month $year"
+        return if (useArabicDigits) MoneyUtils.toArabicDigits(formatted) else formatted
+    }
+
+    fun utcPickerMillisToLocalNoon(
+        utcMillis: Long,
+        localZone: TimeZone = TimeZone.getDefault()
+    ): Long {
+        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = utcMillis
+        }
+        return noonMillis(
+            year = utcCal.get(Calendar.YEAR),
+            month = utcCal.get(Calendar.MONTH) + 1,
+            day = utcCal.get(Calendar.DAY_OF_MONTH),
+            timeZone = localZone
+        ) ?: utcMillis
+    }
+
+    fun localMillisToUtcPickerMillis(
+        localMillis: Long,
+        localZone: TimeZone = TimeZone.getDefault()
+    ): Long {
+        val localCal = Calendar.getInstance(localZone).apply {
+            timeInMillis = localMillis
+        }
+        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(
+                localCal.get(Calendar.YEAR),
+                localCal.get(Calendar.MONTH),
+                localCal.get(Calendar.DAY_OF_MONTH),
+                0,
+                0,
+                0
+            )
+            set(Calendar.MILLISECOND, 0)
+        }
+        return utcCal.timeInMillis
+    }
+
+    fun startOfMonthMillis(
+        referenceMillis: Long = System.currentTimeMillis(),
+        monthOffset: Int = 0,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Long {
+        return Calendar.getInstance(timeZone).apply {
+            timeInMillis = referenceMillis
+            add(Calendar.MONTH, monthOffset)
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    fun endOfMonthMillis(
+        referenceMillis: Long = System.currentTimeMillis(),
+        monthOffset: Int = 0,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Long {
+        return Calendar.getInstance(timeZone).apply {
+            timeInMillis = referenceMillis
+            add(Calendar.MONTH, monthOffset)
+            set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }.timeInMillis
+    }
+
     fun formatTime12Hour(
         millis: Long,
         useArabicDigits: Boolean = false,

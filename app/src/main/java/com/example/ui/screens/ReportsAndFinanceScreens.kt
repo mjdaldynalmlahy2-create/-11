@@ -82,10 +82,12 @@ import com.example.domain.BudgetPlanRow
 import com.example.domain.CategoryRankItem
 import com.example.domain.MonthlyComparisonResult
 import com.example.domain.TrendDirection
+import com.example.ui.components.DateRangeScopeChip
 import com.example.ui.components.InteractiveExpenseChart
 import com.example.ui.components.MonthlyBarsComparisonView
 import com.example.ui.theme.AppThemes
 import com.example.ui.viewmodel.ChartKind
+import com.example.ui.viewmodel.DateRangeFilter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,6 +100,9 @@ fun ReportsScreen(
     budgetPlanRows: List<BudgetPlanRow>,
     budgetHistory: List<BudgetHistoryEntity>,
     initialTab: Int = 0,
+    dateRangeFilter: DateRangeFilter = DateRangeFilter(),
+    onOpenDateRangePicker: () -> Unit = {},
+    onClearDateRange: () -> Unit = {},
     onChartKindChange: (ChartKind) -> Unit,
     onShareWhatsApp: () -> Unit,
     onExportExcel: () -> Unit,
@@ -133,6 +138,15 @@ fun ReportsScreen(
             contentPadding = PaddingValues(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item {
+                DateRangeScopeChip(
+                    dateRange = dateRangeFilter,
+                    useArabicDigits = useArabic,
+                    onOpenPicker = onOpenDateRangePicker,
+                    onClear = onClearDateRange,
+                    fillWidth = true
+                )
+            }
             when (selectedTab) {
                 0 -> {
                     item {
@@ -185,7 +199,14 @@ fun ReportsScreen(
                     if (monthlyComparison == null) {
                         item {
                             Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                                Text("تحتاج شهرين على الأقل لعرض المقارنة الشهرية", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = if (dateRangeFilter.isActive) {
+                                        "تحتاج شهرين على الأقل ضمن الفترة المحددة لعرض المقارنة الشهرية"
+                                    } else {
+                                        "تحتاج شهرين على الأقل لعرض المقارنة الشهرية"
+                                    },
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     } else {

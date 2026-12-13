@@ -117,6 +117,40 @@ enum class PeriodFilter(val arabicLabel: String) {
     MONTH("هذا الشهر")
 }
 
+data class DateRangeFilter(
+    val startMillis: Long? = null,
+    val endMillis: Long? = null
+) {
+    val isActive: Boolean get() = startMillis != null || endMillis != null
+
+    fun normalized(): DateRangeFilter {
+        if (startMillis != null && endMillis != null && startMillis > endMillis) {
+            return DateRangeFilter(startMillis = endMillis, endMillis = startMillis)
+        }
+        return this
+    }
+
+    fun matches(spentAtMillis: Long): Boolean {
+        val norm = normalized()
+        val afterStart = norm.startMillis == null || spentAtMillis >= DateTimeUtils.startOfDayMillis(norm.startMillis)
+        val beforeEnd = norm.endMillis == null || spentAtMillis <= DateTimeUtils.endOfDayMillis(norm.endMillis)
+        return afterStart && beforeEnd
+    }
+
+    fun formatLabel(useArabicDigits: Boolean): String {
+        val norm = normalized()
+        val s = norm.startMillis?.let { DateTimeUtils.formatShortArabicDate(it, useArabicDigits) }
+        val e = norm.endMillis?.let { DateTimeUtils.formatShortArabicDate(it, useArabicDigits) }
+        return when {
+            s != null && e != null && DateTimeUtils.isSameDay(norm.startMillis!!, norm.endMillis!!) -> s
+            s != null && e != null -> "من $s إلى $e"
+            s != null -> "من $s"
+            e != null -> "حتى $e"
+            else -> "من - إلى"
+        }
+    }
+}
+
 enum class SortOption(val arabicLabel: String) {
     NEWEST("الأحدث"),
     OLDEST("الأقدم"),
@@ -236,6 +270,9 @@ class MainViewModel(
 
     private val _periodFilter = MutableStateFlow(PeriodFilter.ALL)
     val periodFilter: StateFlow<PeriodFilter> = _periodFilter.asStateFlow()
+
+    private val _dateRangeFilter = MutableStateFlow(DateRangeFilter())
+    val dateRangeFilter: StateFlow<DateRangeFilter> = _dateRangeFilter.asStateFlow()
 
     private val _sortOption = MutableStateFlow(SortOption.NEWEST)
     val sortOption: StateFlow<SortOption> = _sortOption.asStateFlow()
@@ -427,23 +464,29 @@ class MainViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Scoped by selectedMonths + hidden visibility
+    // Scoped by selectedMonths / custom DateRangeFilter + hidden visibility
     val scopedExpenses: StateFlow<List<ExpenseEntity>> = combine(
         allActiveExpenses,
         settings,
-        _showHiddenCategories
-    ) { all, s, showHidden ->
+        _showHiddenCategories,
+        _dateRangeFilter
+    ) { all, s, showHidden, dateRange ->
         val selectedMonths = s.selectedMonthsSet
         val isViewer = s.activeRole == "VIEWER"
         val hiddenKeys = s.hiddenItemsSet
+        val hasCustomRange = dateRange.isActive
         all.filter { exp ->
-            val monthOk = selectedMonths.isEmpty() || DateTimeUtils.yearMonthKey(exp.spentAt) in selectedMonths
+            val dateOk = if (hasCustomRange) {
+                dateRange.matches(exp.spentAt)
+            } else {
+                selectedMonths.isEmpty() || DateTimeUtils.yearMonthKey(exp.spentAt) in selectedMonths
+            }
             val hiddenOk = when {
                 isViewer -> !exp.hidden && exp.itemKey !in hiddenKeys
                 showHidden -> true
                 else -> !exp.hidden && exp.itemKey !in hiddenKeys
             }
-            monthOk && hiddenOk
+            dateOk && hiddenOk
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -517,12 +560,17 @@ class MainViewModel(
     val categoryAggregations: StateFlow<List<CategoryAggregation>> = combine(
         scopedExpenses,
         budgets,
-        settings
-    ) { scoped, budgetList, s ->
+        settings,
+        _dateRangeFilter
+    ) { scoped, budgetList, s, dateRange ->
         val grandTotal = scoped.sumOf { it.amountMinor }.coerceAtLeast(1L)
         val budgetMap = budgetList.associateBy { it.itemKey }
         val hiddenSet = s.hiddenItemsSet
-        val monthsMult = s.selectedMonthsSet.size.coerceAtLeast(1)
+        val monthsMult = if (dateRange.isActive) {
+            scoped.map { DateTimeUtils.yearMonthKey(it.spentAt) }.distinct().size.coerceAtLeast(1)
+        } else {
+            s.selectedMonthsSet.size.coerceAtLeast(1)
+        }
 
         scoped.groupBy { it.itemKey }.map { (key, items) ->
             val latest = items.maxByOrNull { it.spentAt }
@@ -546,9 +594,13 @@ class MainViewModel(
         }.sortedByDescending { it.totalMinor }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val monthlyComparison: StateFlow<MonthlyComparisonResult?> = allActiveExpenses
-        .flatMapLatest { flowOf(ReportsEngine.computeMonthlyComparison(it)) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val monthlyComparison: StateFlow<MonthlyComparisonResult?> = combine(
+        allActiveExpenses,
+        _dateRangeFilter
+    ) { all, dateRange ->
+        val target = if (dateRange.isActive) all.filter { dateRange.matches(it.spentAt) } else all
+        ReportsEngine.computeMonthlyComparison(target)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val top10Categories: StateFlow<List<CategoryRankItem>> = scopedExpenses
         .flatMapLatest { flowOf(ReportsEngine.computeTopCategories(it, 10)) }
@@ -558,9 +610,13 @@ class MainViewModel(
         .flatMapLatest { flowOf(ReportsEngine.buildChartSlices(it)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val budgetPlanRows: StateFlow<List<BudgetPlanRow>> = allActiveExpenses
-        .flatMapLatest { flowOf(BudgetCalculator.calculateMonthlyPlan(it)) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val budgetPlanRows: StateFlow<List<BudgetPlanRow>> = combine(
+        allActiveExpenses,
+        _dateRangeFilter
+    ) { all, dateRange ->
+        val target = if (dateRange.isActive) all.filter { dateRange.matches(it.spentAt) } else all
+        BudgetCalculator.calculateMonthlyPlan(target)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val duplicateGroups: StateFlow<List<DuplicateGroup>> = allActiveExpenses
         .flatMapLatest { flowOf(DuplicateDetector.findDuplicateGroups(it)) }
@@ -1627,13 +1683,32 @@ class MainViewModel(
     // ---- Filters & Selections ----
 
     fun setSearchQuery(q: String) { _searchQuery.value = q }
-    fun setPeriodFilter(p: PeriodFilter) { _periodFilter.value = p }
+    fun setPeriodFilter(p: PeriodFilter) {
+        if (p != PeriodFilter.ALL && _dateRangeFilter.value.isActive) {
+            _dateRangeFilter.value = DateRangeFilter()
+        }
+        _periodFilter.value = p
+    }
+    fun setDateRangeFilter(startMillis: Long?, endMillis: Long?) {
+        val next = DateRangeFilter(startMillis, endMillis).normalized()
+        _dateRangeFilter.value = next
+        if (next.isActive) {
+            _periodFilter.value = PeriodFilter.ALL
+            if (settings.value.selectedMonthsSet.isNotEmpty()) {
+                viewModelScope.launch { repo.prefs.setSelectedMonths(emptySet()) }
+            }
+        }
+    }
+    fun clearDateRangeFilter() {
+        _dateRangeFilter.value = DateRangeFilter()
+    }
     fun setSortOption(s: SortOption) { _sortOption.value = s }
     fun setBeneficiaryFilter(beneficiary: String?) { _selectedBeneficiary.value = beneficiary }
     fun setAmountFilter(filter: ExpenseAmountFilter) { _amountFilter.value = filter }
     fun resetAllExpenseFilters() {
         _searchQuery.value = ""
         _periodFilter.value = PeriodFilter.ALL
+        _dateRangeFilter.value = DateRangeFilter()
         _selectedCategoryKeys.value = emptySet()
         _selectedBeneficiary.value = null
         _amountFilter.value = ExpenseAmountFilter.ALL
@@ -1653,6 +1728,7 @@ class MainViewModel(
     fun clearCategoryFilters() { _selectedCategoryKeys.value = emptySet() }
 
     fun toggleMonthSelection(ym: String) {
+        _dateRangeFilter.value = DateRangeFilter()
         viewModelScope.launch {
             val cur = settings.value.selectedMonthsSet.toMutableSet()
             if (ym in cur) cur.remove(ym) else cur.add(ym)
@@ -2068,13 +2144,18 @@ class MainViewModel(
 
     // ---- Exports, Imports, Backups, Migration, Diagnostics ----
 
+    private fun currentScopePeriodLabel(): String {
+        val dr = _dateRangeFilter.value
+        return if (dr.isActive) dr.formatLabel(settings.value.useArabicDigits) else _periodFilter.value.arabicLabel
+    }
+
     fun shareWhatsAppReport() {
         val list = filteredExpenses.value
         if (list.isEmpty()) {
             emitSnackbar("⚠️ لا توجد مصاريف للمشاركة في النطاق الحالي")
             return
         }
-        val period = _periodFilter.value.arabicLabel
+        val period = currentScopePeriodLabel()
         val report = ReportsEngine.buildWhatsAppReport(
             expenses = list,
             periodLabel = period,
@@ -2111,7 +2192,7 @@ class MainViewModel(
             val file = File(dir, "تقرير_مصاريف_${System.currentTimeMillis()}.pdf")
             withContext(kotlinx.coroutines.Dispatchers.IO) {
                 file.outputStream().use { out ->
-                    repo.exportPdfToStream(out, _periodFilter.value.arabicLabel, list, settings.value.useArabicDigits)
+                    repo.exportPdfToStream(out, currentScopePeriodLabel(), list, settings.value.useArabicDigits)
                 }
             }
             _events.trySend(UiEvent.ShareFile(file, "application/pdf", "تصدير PDF"))

@@ -67,6 +67,7 @@ import com.example.domain.BudgetCalculator
 import com.example.domain.BudgetHealthStatus
 import com.example.domain.CategoryRankItem
 import com.example.ui.components.CircularBudgetRing
+import com.example.ui.components.DateRangeScopeChip
 import com.example.ui.components.ExpenseDetailedListCard
 import com.example.ui.components.ExpenseDisplayModeBar
 import com.example.ui.components.LivingMeshGradientBox
@@ -80,6 +81,7 @@ import com.example.ui.theme.AppThemes
 import com.example.ui.theme.LocalFamilyColors
 import com.example.ui.theme.LocalReduceMotion
 import com.example.ui.theme.MotionTokens
+import com.example.ui.viewmodel.DateRangeFilter
 import java.util.Calendar
 
 @Composable
@@ -94,6 +96,9 @@ fun DashboardScreen(
     canUseAi: Boolean = false,
     highlightedExpenseId: String? = null,
     gridColumns: Int = 2,
+    dateRangeFilter: DateRangeFilter = DateRangeFilter(),
+    onOpenDateRangePicker: () -> Unit = {},
+    onClearDateRange: () -> Unit = {},
     onScrollDirectionChanged: (Boolean) -> Unit = {},
     onDisplayModeChange: (ExpenseDisplayMode) -> Unit = {},
     onToggleMonth: (String) -> Unit,
@@ -256,26 +261,39 @@ fun DashboardScreen(
             }
         }
 
-        // Multi-month Filter Chips
-        if (availableMonths.isNotEmpty() && "month_chips" !in hiddenSections) {
+        // Scope Filter Chips (Custom Date Range + Multi-month)
+        if (("month_chips" !in hiddenSections && availableMonths.isNotEmpty()) || dateRangeFilter.isActive || allActiveExpenses.isNotEmpty()) {
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilterChip(
-                        selected = settings.selectedMonthsSet.isEmpty(),
-                        onClick = onClearMonths,
-                        label = { Text("كل الأشهر") }
+                    DateRangeScopeChip(
+                        dateRange = dateRangeFilter,
+                        useArabicDigits = useArabic,
+                        onOpenPicker = onOpenDateRangePicker,
+                        onClear = onClearDateRange,
+                        compact = true
                     )
-                    availableMonths.forEach { ym ->
+                    if ("month_chips" !in hiddenSections && availableMonths.isNotEmpty()) {
                         FilterChip(
-                            selected = ym in settings.selectedMonthsSet,
-                            onClick = { onToggleMonth(ym) },
-                            label = { Text(DateTimeUtils.formatYearMonthLabel(ym)) }
+                            selected = !dateRangeFilter.isActive && settings.selectedMonthsSet.isEmpty(),
+                            onClick = {
+                                onClearDateRange()
+                                onClearMonths()
+                            },
+                            label = { Text("كل الأشهر") }
                         )
+                        availableMonths.forEach { ym ->
+                            FilterChip(
+                                selected = !dateRangeFilter.isActive && ym in settings.selectedMonthsSet,
+                                onClick = { onToggleMonth(ym) },
+                                label = { Text(DateTimeUtils.formatYearMonthLabel(ym)) }
+                            )
+                        }
                     }
                 }
             }
@@ -295,7 +313,11 @@ fun DashboardScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = if (settings.selectedMonthsSet.isEmpty()) "إجمالي المصاريف" else "إجمالي الأشهر المحددة (${settings.selectedMonthsSet.size})",
+                        text = when {
+                            dateRangeFilter.isActive -> "إجمالي الفترة: ${dateRangeFilter.formatLabel(useArabic)}"
+                            settings.selectedMonthsSet.isNotEmpty() -> "إجمالي الأشهر المحددة (${settings.selectedMonthsSet.size})"
+                            else -> "إجمالي المصاريف"
+                        },
                         color = Color.White.copy(alpha = 0.92f),
                         style = MaterialTheme.typography.labelLarge
                     )
@@ -576,25 +598,33 @@ fun DashboardScreen(
             }
         }
 
-        // Latest 5 Expenses Header + Display Mode Switcher
+        // Latest 5 Expenses Header + Inline Display Mode Switcher
         if ("latest_expenses" !in hiddenSections) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("أحدث 5 عمليات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        TextButton(onClick = onOpenAllExpenses) {
-                            Text("عرض الكل")
-                        }
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "أحدث 5 عمليات",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                     ExpenseDisplayModeBar(
                         currentMode = settings.expenseDisplayMode,
                         onModeChange = onDisplayModeChange,
-                        compact = true
+                        compactIconOnly = true
                     )
+                    TextButton(
+                        onClick = onOpenAllExpenses,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                    ) {
+                        Text("عرض الكل")
+                    }
                 }
             }
 

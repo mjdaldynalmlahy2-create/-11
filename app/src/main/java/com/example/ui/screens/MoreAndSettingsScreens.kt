@@ -117,10 +117,12 @@ import com.example.domain.DiagnosticCheckResult
 import com.example.domain.DiagnosticStatus
 import com.example.domain.DuplicateGroup
 import com.example.domain.SmartCorrectionSuggestion
+import com.example.ui.components.DateRangeScopeChip
 import com.example.ui.components.DeleteAllCountdownDialog
 import com.example.ui.components.ExpenseDisplayModeBar
 import com.example.ui.theme.AppThemes
 import com.example.ui.viewmodel.CategoryAggregation
+import com.example.ui.viewmodel.DateRangeFilter
 import com.example.ui.viewmodel.MainViewModel
 import java.io.File
 import kotlin.math.roundToInt
@@ -884,8 +886,14 @@ fun SmartCleanupScreen(
 @Composable
 fun ImportExportBackupScreen(
     vm: MainViewModel,
+    dateRangeFilter: DateRangeFilter = DateRangeFilter(),
+    onOpenDateRangePicker: () -> Unit = {},
+    onClearDateRange: () -> Unit = {},
     onBack: () -> Unit
 ) {
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val filteredExpenses by vm.filteredExpenses.collectAsStateWithLifecycle()
+    val useArabic = settings.useArabicDigits
     var backupPassword by remember { mutableStateOf("") }
     var rtdbUrl by remember { mutableStateOf("") }
     var refreshKey by remember { mutableIntStateOf(0) }
@@ -915,6 +923,18 @@ fun ImportExportBackupScreen(
                 Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("📤 التصدير والمشاركة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        DateRangeScopeChip(
+                            dateRange = dateRangeFilter,
+                            useArabicDigits = useArabic,
+                            onOpenPicker = onOpenDateRangePicker,
+                            onClear = onClearDateRange,
+                            fillWidth = true
+                        )
+                        Text(
+                            text = "نطاق التصدير الحالي: ${MoneyUtils.formatCount(filteredExpenses.size, useArabic)} عملية (${MoneyUtils.formatAmount(filteredExpenses.sumOf { it.amountMinor }, useArabic)})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { vm.exportExcelFileAndShare() }, modifier = Modifier.weight(1f)) { Text("تصدير Excel") }
                             OutlinedButton(onClick = { vm.exportPdfFileAndShare() }, modifier = Modifier.weight(1f)) { Text("تصدير PDF") }
@@ -1043,11 +1063,23 @@ fun TrashScreen(
         ) {
             if (deletedExpenses.isNotEmpty()) {
                 item {
-                    ExpenseDisplayModeBar(
-                        currentMode = displayMode,
-                        onModeChange = onDisplayModeChange,
-                        compact = true
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "العناصر المحذوفة (${MoneyUtils.formatCount(deletedExpenses.size, useArabicDigits)})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold
+                        )
+                        ExpenseDisplayModeBar(
+                            currentMode = displayMode,
+                            onModeChange = onDisplayModeChange,
+                            compactIconOnly = true
+                        )
+                    }
                 }
             }
             if (deletedExpenses.isEmpty()) {

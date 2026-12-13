@@ -1,6 +1,12 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,28 +21,35 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.rememberAsyncImagePainter
@@ -72,11 +86,14 @@ import com.example.core.database.AttachmentEntity
 import com.example.core.database.ExpenseEntity
 import com.example.core.database.NoteType
 import com.example.domain.ConsumptionTracker
+import com.example.ui.components.DateRangeScopeChip
 import com.example.ui.components.ExpenseDisplayModeBar
 import com.example.ui.components.ImageZoomAndCropDialog
 import com.example.ui.components.renderExpensesByDisplayMode
 import com.example.ui.theme.AppThemes
+import com.example.ui.theme.MotionTokens
 import com.example.ui.viewmodel.CategoryAggregation
+import com.example.ui.viewmodel.DateRangeFilter
 import com.example.ui.viewmodel.ExpenseAmountFilter
 import com.example.ui.viewmodel.PeriodFilter
 import com.example.ui.viewmodel.SortOption
@@ -95,12 +112,15 @@ fun ExpensesListScreen(
     selectedBeneficiary: String? = null,
     availableBeneficiaries: List<String> = emptyList(),
     amountFilter: ExpenseAmountFilter = ExpenseAmountFilter.ALL,
+    dateRangeFilter: DateRangeFilter = DateRangeFilter(),
     currentUserUid: String? = null,
     highlightedExpenseId: String? = null,
     onScrollDirectionChanged: (Boolean) -> Unit = {},
     onDisplayModeChange: (ExpenseDisplayMode) -> Unit = {},
     onSearchChange: (String) -> Unit,
     onPeriodChange: (PeriodFilter) -> Unit,
+    onOpenDateRangePicker: () -> Unit = {},
+    onClearDateRange: () -> Unit = {},
     onSortChange: (SortOption) -> Unit,
     onToggleCategory: (String) -> Unit,
     onClearCategories: () -> Unit,
@@ -123,11 +143,13 @@ fun ExpensesListScreen(
     val selectedIds = remember { mutableStateListOf<String>() }
     val listState = rememberLazyListState()
 
-    val hasActiveFilter = searchQuery.isNotBlank() ||
-        periodFilter != PeriodFilter.ALL ||
-        selectedCategoryKeys.isNotEmpty() ||
-        !selectedBeneficiary.isNullOrBlank() ||
-        amountFilter != ExpenseAmountFilter.ALL
+    val activeFilterCount = (if (dateRangeFilter.isActive) 1 else 0) +
+        (if (periodFilter != PeriodFilter.ALL) 1 else 0) +
+        selectedCategoryKeys.size +
+        (if (!selectedBeneficiary.isNullOrBlank()) 1 else 0) +
+        (if (amountFilter != ExpenseAmountFilter.ALL) 1 else 0)
+
+    val hasActiveFilter = searchQuery.isNotBlank() || activeFilterCount > 0
 
     LaunchedEffect(listState) {
         var prevIndex = listState.firstVisibleItemIndex
@@ -151,18 +173,24 @@ fun ExpensesListScreen(
             .fillMaxSize()
             .testTag("expenses_list_screen")
     ) {
-        // Search + Extra Filters + Sort row
+        // 1. Compact Search + Filter Drawer Toggle + Sort Menu
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchChange,
-                placeholder = { Text("بحث في البنود، المستفيد، الملاحظات...") },
+                placeholder = {
+                    Text(
+                        "بحث في البنود أو المستفيد...",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -171,29 +199,97 @@ fun ExpensesListScreen(
                         }
                     }
                 },
+                shape = RoundedCornerShape(14.dp),
                 singleLine = true,
-                modifier = Modifier.weight(1f).testTag("expenses_search_field")
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("expenses_search_field")
             )
-            IconButton(
-                onClick = { showAdvancedFilters = !showAdvancedFilters },
-                modifier = Modifier.testTag("advanced_filters_toggle")
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (showAdvancedFilters || activeFilterCount > 0)
+                    MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { showAdvancedFilters = !showAdvancedFilters }
+                    .testTag("advanced_filters_toggle")
             ) {
-                Icon(
-                    Icons.Default.FilterList,
-                    contentDescription = "فلاتر إضافية",
-                    tint = if (showAdvancedFilters || !selectedBeneficiary.isNullOrBlank() || amountFilter != ExpenseAmountFilter.ALL)
-                        MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "الفلاتر",
+                        tint = if (showAdvancedFilters || activeFilterCount > 0)
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    if (activeFilterCount > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary
+                        ) {
+                            Text(
+                                text = MoneyUtils.formatCount(activeFilterCount, useArabic),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = if (showAdvancedFilters) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = if (showAdvancedFilters || activeFilterCount > 0)
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
+
             Box {
-                IconButton(onClick = { showSortMenu = true }, modifier = Modifier.testTag("sort_button")) {
-                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "ترتيب")
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (sortOption != SortOption.NEWEST)
+                        MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showSortMenu = true }
+                        .testTag("sort_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Sort,
+                            contentDescription = "ترتيب",
+                            tint = if (sortOption != SortOption.NEWEST)
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                     SortOption.entries.forEach { opt ->
+                        val selected = opt == sortOption
                         DropdownMenuItem(
-                            text = { Text(opt.arabicLabel + if (opt == sortOption) " ✓" else "") },
+                            text = {
+                                Text(
+                                    opt.arabicLabel,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            trailingIcon = if (selected) {
+                                { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                            } else null,
                             onClick = {
                                 onSortChange(opt)
                                 showSortMenu = false
@@ -204,29 +300,141 @@ fun ExpensesListScreen(
             }
         }
 
-        // Display Mode Switcher (Grid / Medium Grid / Detailed List)
-        ExpenseDisplayModeBar(
-            currentMode = settings.expenseDisplayMode,
-            onModeChange = onDisplayModeChange,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-        )
-
-        // Period Filter Chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        // 2. Slim Unified Summary + Compact View Mode Switcher + Multi-Select Bar
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            PeriodFilter.entries.forEach { p ->
-                FilterChip(
-                    selected = p == periodFilter,
-                    onClick = { onPeriodChange(p) },
-                    label = { Text(p.arabicLabel) }
-                )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${MoneyUtils.formatCount(expenses.size, useArabic)} • ${MoneyUtils.formatAmount(filteredTotalMinor, useArabic)}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (expenses.isNotEmpty()) {
+                        Text(
+                            text = "متوسط: ${MoneyUtils.formatAmount(filteredAvgMinor, useArabic)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (isOwnerOrLocal && expenses.isNotEmpty() && multiSelectMode) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            enabled = selectedIds.isNotEmpty(),
+                            onClick = {
+                                onDeleteBatch(selectedIds.toList())
+                                selectedIds.clear()
+                                multiSelectMode = false
+                            }
+                        ) {
+                            Text(
+                                "حذف (${selectedIds.size})",
+                                color = if (selectedIds.isNotEmpty()) AppThemes.DangerRed else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = {
+                            selectedIds.clear()
+                            multiSelectMode = false
+                        }) { Text("إلغاء") }
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        ExpenseDisplayModeBar(
+                            currentMode = settings.expenseDisplayMode,
+                            onModeChange = onDisplayModeChange,
+                            compactIconOnly = true
+                        )
+                        if (isOwnerOrLocal && expenses.isNotEmpty()) {
+                            IconButton(
+                                onClick = { multiSelectMode = true },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("multi_select_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Checklist,
+                                    contentDescription = "تحديد متعدد",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
-            if (hasActiveFilter) {
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+        // 3. Slim Active-Filters Summary Chips (only when panel is collapsed and filters are active)
+        AnimatedVisibility(
+            visible = !showAdvancedFilters && activeFilterCount > 0,
+            enter = expandVertically(tween(MotionTokens.FastMs)) + fadeIn(tween(MotionTokens.FastMs)),
+            exit = shrinkVertically(tween(MotionTokens.FastMs)) + fadeOut(tween(MotionTokens.FastMs))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (dateRangeFilter.isActive) {
+                    DateRangeScopeChip(
+                        dateRange = dateRangeFilter,
+                        useArabicDigits = useArabic,
+                        onOpenPicker = onOpenDateRangePicker,
+                        onClear = onClearDateRange
+                    )
+                }
+                if (periodFilter != PeriodFilter.ALL) {
+                    FilterChip(
+                        selected = true,
+                        onClick = { onPeriodChange(PeriodFilter.ALL) },
+                        label = { Text("${periodFilter.arabicLabel} ✕") }
+                    )
+                }
+                if (selectedCategoryKeys.isNotEmpty()) {
+                    FilterChip(
+                        selected = true,
+                        onClick = onClearCategories,
+                        label = { Text("الأصناف (${selectedCategoryKeys.size}) ✕") }
+                    )
+                }
+                if (!selectedBeneficiary.isNullOrBlank()) {
+                    FilterChip(
+                        selected = true,
+                        onClick = { onBeneficiaryChange(null) },
+                        label = { Text("👤 $selectedBeneficiary ✕") }
+                    )
+                }
+                if (amountFilter != ExpenseAmountFilter.ALL) {
+                    FilterChip(
+                        selected = true,
+                        onClick = { onAmountFilterChange(ExpenseAmountFilter.ALL) },
+                        label = { Text("${amountFilter.arabicLabel} ✕") }
+                    )
+                }
                 FilterChip(
                     selected = false,
                     onClick = onResetFilters,
@@ -235,130 +443,197 @@ fun ExpensesListScreen(
             }
         }
 
-        // Advanced Filters (Beneficiary + Amount/Notes threshold)
-        AnimatedVisibility(visible = showAdvancedFilters) {
-            Column(
+        // 4. Collapsible Organized Filter Drawer (Period, Categories, Beneficiary, Amount)
+        AnimatedVisibility(
+            visible = showAdvancedFilters,
+            enter = expandVertically(tween(MotionTokens.NormalMs, easing = MotionTokens.LuxuryEasing)) + fadeIn(tween(MotionTokens.FastMs)),
+            exit = shrinkVertically(tween(MotionTokens.exitDuration(MotionTokens.NormalMs), easing = MotionTokens.AccelerateEasing)) + fadeOut(tween(MotionTokens.FastMs))
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .testTag("collapsible_filters_panel")
             ) {
-                if (availableBeneficiaries.isNotEmpty()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(horizontal = 10.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        FilterChip(
-                            selected = selectedBeneficiary.isNullOrBlank(),
-                            onClick = { onBeneficiaryChange(null) },
-                            label = { Text("كل المستفيدين") }
+                        Text(
+                            text = "تصفية المصاريف",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
                         )
-                        availableBeneficiaries.forEach { ben ->
-                            FilterChip(
-                                selected = selectedBeneficiary == ben,
-                                onClick = {
-                                    onBeneficiaryChange(if (selectedBeneficiary == ben) null else ben)
-                                },
-                                label = { Text("👤 $ben") }
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (hasActiveFilter) {
+                                TextButton(
+                                    onClick = onResetFilters,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                ) {
+                                    Text("مسح الكل", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            TextButton(
+                                onClick = { showAdvancedFilters = false },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Text("طي", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ExpenseAmountFilter.entries.forEach { af ->
-                        FilterChip(
-                            selected = amountFilter == af,
-                            onClick = { onAmountFilterChange(af) },
-                            label = { Text(af.arabicLabel) }
-                        )
-                    }
-                }
-            }
-        }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-        // Multi-category filter strip
-        if (categories.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (selectedCategoryKeys.isNotEmpty()) {
-                    FilterChip(
-                        selected = false,
-                        onClick = onClearCategories,
-                        label = { Text("مسح التصنيف (${selectedCategoryKeys.size})") }
-                    )
-                }
-                categories.take(15).forEach { cat ->
-                    FilterChip(
-                        selected = cat.itemKey in selectedCategoryKeys,
-                        onClick = { onToggleCategory(cat.itemKey) },
-                        label = { Text("${CategoryIconMapper.iconFor(cat.displayName)} ${cat.displayName}") }
-                    )
-                }
-            }
-        }
-
-        // Filter summary bar + Average + Batch Delete bar
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "النتائج: ${MoneyUtils.formatCount(expenses.size, useArabic)} | الإجمالي: ${MoneyUtils.formatAmount(filteredTotalMinor, useArabic)}",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (expenses.isNotEmpty()) {
-                        Text(
-                            text = "متوسط المصروف: ${MoneyUtils.formatAmount(filteredAvgMinor, useArabic)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                if (isOwnerOrLocal && expenses.isNotEmpty()) {
-                    if (multiSelectMode) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            TextButton(
-                                enabled = selectedIds.isNotEmpty(),
-                                onClick = {
-                                    onDeleteBatch(selectedIds.toList())
-                                    selectedIds.clear()
-                                    multiSelectMode = false
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        // Period row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "الفترة:",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                DateRangeScopeChip(
+                                    dateRange = dateRangeFilter,
+                                    useArabicDigits = useArabic,
+                                    onOpenPicker = onOpenDateRangePicker,
+                                    onClear = onClearDateRange,
+                                    compact = true
+                                )
+                                PeriodFilter.entries.forEach { p ->
+                                    FilterChip(
+                                        selected = !dateRangeFilter.isActive && p == periodFilter,
+                                        onClick = { onPeriodChange(p) },
+                                        label = { Text(p.arabicLabel) }
+                                    )
                                 }
+                            }
+                        }
+
+                        // Categories row
+                        if (categories.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    "حذف (${selectedIds.size})",
-                                    color = if (selectedIds.isNotEmpty()) AppThemes.DangerRed else MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = "الأصناف:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (selectedCategoryKeys.isNotEmpty()) {
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = onClearCategories,
+                                            label = { Text("مسح (${selectedCategoryKeys.size})") }
+                                        )
+                                    }
+                                    categories.take(15).forEach { cat ->
+                                        FilterChip(
+                                            selected = cat.itemKey in selectedCategoryKeys,
+                                            onClick = { onToggleCategory(cat.itemKey) },
+                                            label = { Text("${CategoryIconMapper.iconFor(cat.displayName)} ${cat.displayName}") }
+                                        )
+                                    }
+                                }
                             }
-                            TextButton(onClick = {
-                                selectedIds.clear()
-                                multiSelectMode = false
-                            }) { Text("إلغاء") }
                         }
-                    } else {
-                        TextButton(onClick = { multiSelectMode = true }) {
-                            Text("تحديد متعدد")
+
+                        // Beneficiaries row
+                        if (availableBeneficiaries.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "المستفيد:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = selectedBeneficiary.isNullOrBlank(),
+                                        onClick = { onBeneficiaryChange(null) },
+                                        label = { Text("الكل") }
+                                    )
+                                    availableBeneficiaries.forEach { ben ->
+                                        FilterChip(
+                                            selected = selectedBeneficiary == ben,
+                                            onClick = {
+                                                onBeneficiaryChange(if (selectedBeneficiary == ben) null else ben)
+                                            },
+                                            label = { Text("👤 $ben") }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Amount & Notes row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "المبلغ:",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ExpenseAmountFilter.entries.forEach { af ->
+                                    FilterChip(
+                                        selected = amountFilter == af,
+                                        onClick = { onAmountFilterChange(af) },
+                                        label = { Text(af.arabicLabel) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.common.AppUserSettings
@@ -58,12 +59,14 @@ import com.example.core.database.ItemBudgetEntity
 import com.example.core.database.NoteType
 import com.example.domain.BudgetCalculator
 import com.example.domain.ReportsEngine
+import com.example.ui.components.DateRangeScopeChip
 import com.example.ui.components.ExpenseDisplayModeBar
 import com.example.ui.components.LiquidBudgetCell
 import com.example.ui.components.MonthlyBarsComparisonView
 import com.example.ui.components.renderExpensesByDisplayMode
 import com.example.ui.theme.AppThemes
 import com.example.ui.viewmodel.CategoryAggregation
+import com.example.ui.viewmodel.DateRangeFilter
 
 @Composable
 fun CategoriesScreen(
@@ -72,6 +75,9 @@ fun CategoriesScreen(
     scopedExpenses: List<ExpenseEntity>,
     budgets: List<ItemBudgetEntity>,
     showHidden: Boolean,
+    dateRangeFilter: DateRangeFilter = DateRangeFilter(),
+    onOpenDateRangePicker: () -> Unit = {},
+    onClearDateRange: () -> Unit = {},
     onToggleShowHidden: () -> Unit,
     onToggleHideCategory: (String) -> Unit,
     onSaveBudget: (itemKey: String, displayName: String, minor: Long) -> Unit,
@@ -81,7 +87,11 @@ fun CategoriesScreen(
     val isOwner = settings.activeRole == "OWNER"
     val canManageBudgets = isOwner || settings.activeFamilyId.isBlank()
     val useArabic = settings.useArabicDigits
-    val monthsMult = settings.selectedMonthsSet.size.coerceAtLeast(1)
+    val monthsMult = if (dateRangeFilter.isActive) {
+        scopedExpenses.map { DateTimeUtils.yearMonthKey(it.spentAt) }.distinct().size.coerceAtLeast(1)
+    } else {
+        settings.selectedMonthsSet.size.coerceAtLeast(1)
+    }
 
     val exceededSummary = remember(scopedExpenses, budgets, monthsMult) {
         BudgetCalculator.calculateExceededSummary(
@@ -100,18 +110,32 @@ fun CategoriesScreen(
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (isOwner) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("إجمالي الأصناف: ${MoneyUtils.formatCount(categories.size, useArabic)}", fontWeight = FontWeight.Bold)
-                    TextButton(onClick = onToggleShowHidden) {
-                        Icon(if (showHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (showHidden) "إخفاء المخفية" else "عرض المخفية")
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "الأصناف (${MoneyUtils.formatCount(categories.size, useArabic)})",
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                DateRangeScopeChip(
+                    dateRange = dateRangeFilter,
+                    useArabicDigits = useArabic,
+                    onOpenPicker = onOpenDateRangePicker,
+                    onClear = onClearDateRange,
+                    compact = true
+                )
+                if (isOwner) {
+                    IconButton(onClick = onToggleShowHidden) {
+                        Icon(
+                            imageVector = if (showHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                            contentDescription = if (showHidden) "إخفاء المخفية" else "عرض المخفية"
+                        )
                     }
                 }
             }
@@ -136,8 +160,20 @@ fun CategoriesScreen(
 
         if (categories.isEmpty()) {
             item {
-                Box(modifier = Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
-                    Text("لا توجد أصناف مسجلة بعد", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (dateRangeFilter.isActive) "لا توجد أصناف في التاريخ المحدد" else "لا توجد أصناف مسجلة بعد",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (dateRangeFilter.isActive) {
+                        TextButton(onClick = onClearDateRange) {
+                            Text("عرض كل التواريخ")
+                        }
+                    }
                 }
             }
         } else {
@@ -258,6 +294,9 @@ fun CategoryDetailScreen(
     displayMode: ExpenseDisplayMode = ExpenseDisplayMode.DETAILED_LIST,
     showHijri: Boolean = false,
     gridColumns: Int = 2,
+    dateRangeFilter: DateRangeFilter = DateRangeFilter(),
+    onOpenDateRangePicker: () -> Unit = {},
+    onClearDateRange: () -> Unit = {},
     onDisplayModeChange: (ExpenseDisplayMode) -> Unit = {},
     onBack: () -> Unit,
     onSaveBudget: (String, String, Long) -> Unit,
@@ -296,6 +335,16 @@ fun CategoryDetailScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item {
+                DateRangeScopeChip(
+                    dateRange = dateRangeFilter,
+                    useArabicDigits = useArabicDigits,
+                    onOpenPicker = onOpenDateRangePicker,
+                    onClear = onClearDateRange,
+                    fillWidth = true
+                )
+            }
+
             item {
                 Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -364,47 +413,61 @@ fun CategoryDetailScreen(
             }
 
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "تفاصيل عمليات الصنف (${MoneyUtils.formatCount(matching.size, useArabicDigits)})",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChip(
-                                selected = !sortHighest,
-                                onClick = { sortHighest = false },
-                                label = { Text("الأحدث") }
-                            )
-                            FilterChip(
-                                selected = sortHighest,
-                                onClick = { sortHighest = true },
-                                label = { Text("الأعلى مبلغاً") }
-                            )
-                        }
-                    }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "العمليات (${MoneyUtils.formatCount(matching.size, useArabicDigits)})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = sortHighest,
+                        onClick = { sortHighest = !sortHighest },
+                        label = { Text(if (sortHighest) "الأعلى ⇅" else "الأحدث ⇅") }
+                    )
                     ExpenseDisplayModeBar(
                         currentMode = displayMode,
                         onModeChange = onDisplayModeChange,
-                        compact = true
+                        compactIconOnly = true
                     )
                 }
             }
 
-            renderExpensesByDisplayMode(
-                expenses = matching,
-                displayMode = displayMode,
-                useArabicDigits = useArabicDigits,
-                showHijri = showHijri,
-                revealScopeKey = "cat_$itemKey",
-                onOpenDetail = onOpenExpenseDetail,
-                gridColumns = gridColumns
-            )
+            if (matching.isEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (dateRangeFilter.isActive) "لا توجد عمليات لهذا الصنف في التاريخ المحدد" else "لا توجد عمليات مسجلة لهذا الصنف",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (dateRangeFilter.isActive) {
+                            TextButton(onClick = onClearDateRange) {
+                                Text("عرض كل التواريخ")
+                            }
+                        }
+                    }
+                }
+            } else {
+                renderExpensesByDisplayMode(
+                    expenses = matching,
+                    displayMode = displayMode,
+                    useArabicDigits = useArabicDigits,
+                    showHijri = showHijri,
+                    revealScopeKey = "cat_$itemKey",
+                    onOpenDetail = onOpenExpenseDetail,
+                    gridColumns = gridColumns
+                )
+            }
         }
     }
 }

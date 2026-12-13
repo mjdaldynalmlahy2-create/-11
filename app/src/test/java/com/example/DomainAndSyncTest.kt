@@ -19,6 +19,7 @@ import com.example.domain.DuplicateLevel
 import com.example.domain.ImportExportManager
 import com.example.domain.ReportsEngine
 import com.example.domain.TrendDirection
+import com.example.ui.viewmodel.DateRangeFilter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -301,5 +302,51 @@ class DomainAndSyncTest {
 
         val oversized = "familyexpenses://budget?d=" + "A".repeat(70_000)
         assertNull(BudgetCalculator.decodeShareLink(oversized))
+    }
+
+    @Test
+    fun `utc picker millis round trips to exact calendar date across timezones`() {
+        listOf("America/Los_Angeles", "Asia/Aden", "UTC").forEach { tzId ->
+            val tz = TimeZone.getTimeZone(tzId)
+            val localDate = Calendar.getInstance(tz).apply {
+                set(2026, Calendar.MARCH, 5, 22, 45, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            val utcPicker = DateTimeUtils.localMillisToUtcPickerMillis(localDate, tz)
+            val roundTripNoon = DateTimeUtils.utcPickerMillisToLocalNoon(utcPicker, tz)
+            assertEquals("2026-03-05", DateTimeUtils.formatIsoDate(roundTripNoon, tz))
+        }
+    }
+
+    @Test
+    fun `date range filter normalizes swapped bounds and matches full inclusive days`() {
+        val dec01Morning = calMillis(2026, 12, 1, 0, 5)
+        val dec05Late = calMillis(2026, 12, 5, 23, 55)
+        val dec10Noon = calMillis(2026, 12, 10, 12, 0)
+        val nov30Late = calMillis(2026, 11, 30, 23, 59)
+        val dec06Early = calMillis(2026, 12, 6, 0, 0)
+
+        // Swapped start & end
+        val swapped = DateRangeFilter(
+            startMillis = calMillis(2026, 12, 5, 12, 0),
+            endMillis = calMillis(2026, 12, 1, 12, 0)
+        )
+        assertTrue(swapped.isActive)
+        val norm = swapped.normalized()
+        assertTrue(norm.startMillis!! <= norm.endMillis!!)
+        assertTrue(swapped.matches(dec01Morning))
+        assertTrue(swapped.matches(dec05Late))
+        assertFalse(swapped.matches(nov30Late))
+        assertFalse(swapped.matches(dec06Early))
+
+        // Open-ended start only
+        val fromDec05 = DateRangeFilter(startMillis = dec05Late, endMillis = null)
+        assertTrue(fromDec05.matches(dec05Late))
+        assertTrue(fromDec05.matches(dec10Noon))
+        assertFalse(fromDec05.matches(dec01Morning))
+
+        // Same day label collapses to single date
+        val singleDay = DateRangeFilter(startMillis = dec01Morning, endMillis = calMillis(2026, 12, 1, 20, 0))
+        assertFalse(singleDay.formatLabel(false).contains("←"))
     }
 }
