@@ -217,21 +217,21 @@ class SettingsBiometricAndScrollTest {
         var capturedMoreIndex = 0
         var capturedSettingsIndex = 0
         val settingsListState = LazyListState()
+        val subRoute = mutableStateOf(MoreSubRoute.MENU)
 
         composeRule.setContent {
             FamilyExpensesTheme {
-                var subRoute by remember { mutableStateOf(MoreSubRoute.MENU) }
                 val moreMenuListState = rememberLazyListState()
                 capturedMoreIndex = moreMenuListState.firstVisibleItemIndex
                 capturedSettingsIndex = settingsListState.firstVisibleItemIndex
 
-                when (subRoute) {
+                when (subRoute.value) {
                     MoreSubRoute.MENU -> MoreMenuScreen(
                         settings = AppUserSettings(activeRole = "OWNER"),
                         deletedCount = 0,
                         conflictCount = 0,
                         listState = moreMenuListState,
-                        onNavigate = { subRoute = it },
+                        onNavigate = { subRoute.value = it },
                         onOpenConflicts = {},
                         onSyncNow = {}
                     )
@@ -242,13 +242,13 @@ class SettingsBiometricAndScrollTest {
                         appLockEnabled = false,
                         flagSecureEnabled = false,
                         listState = settingsListState,
-                        onOpenSoundSettings = { subRoute = MoreSubRoute.SOUND },
-                        onBack = { subRoute = MoreSubRoute.MENU }
+                        onOpenSoundSettings = { subRoute.value = MoreSubRoute.SOUND },
+                        onBack = { subRoute.value = MoreSubRoute.MENU }
                     )
                     MoreSubRoute.SOUND -> SoundSettingsScreen(
                         vm = vm,
                         settings = AppUserSettings(activeRole = "OWNER"),
-                        onBack = { subRoute = MoreSubRoute.SETTINGS }
+                        onBack = { subRoute.value = MoreSubRoute.SETTINGS }
                     )
                     else -> Unit
                 }
@@ -279,6 +279,7 @@ class SettingsBiometricAndScrollTest {
         val settingsIndexAtSound = capturedSettingsIndex
         composeRule.onNodeWithTag("open_sound_settings_from_settings").performClick()
         composeRule.waitForIdle()
+        assertEquals("Sound settings button must navigate to the Sound route", MoreSubRoute.SOUND, subRoute.value)
 
         // Verify the destination screen is actually composed and visible before testing back navigation.
         composeRule.onNodeWithTag("sound_settings_screen").assertExists().assertIsDisplayed()
