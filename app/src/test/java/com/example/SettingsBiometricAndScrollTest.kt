@@ -273,11 +273,14 @@ class SettingsBiometricAndScrollTest {
         val settingsIndexBeforeSound = capturedSettingsIndex
         assertTrue("Expected Settings to be scrolled down", settingsIndexBeforeSound > 0)
 
-        composeRule.onNodeWithTag("settings_lazy_list")
-            .performScrollToNode(hasTestTag("open_sound_settings_from_settings"))
+        // The button is nested near the bottom of a tall settings card; scroll the button
+        // itself into the viewport rather than only bringing its LazyColumn item into view.
+        composeRule.onNodeWithTag("open_sound_settings_from_settings").performScrollTo()
         composeRule.waitForIdle()
-        val settingsIndexAtSound = capturedSettingsIndex
-        composeRule.onNodeWithTag("open_sound_settings_from_settings").performClick()
+        val settingsIndexAtSound = settingsListState.firstVisibleItemIndex
+        composeRule.onNodeWithTag("open_sound_settings_from_settings")
+            .assertIsDisplayed()
+            .performClick()
         composeRule.waitForIdle()
         assertEquals("Sound settings button must navigate to the Sound route", MoreSubRoute.SOUND, subRoute.value)
 
