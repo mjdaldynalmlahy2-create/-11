@@ -280,8 +280,11 @@ class SettingsBiometricAndScrollTest {
         composeRule.onNodeWithTag("open_sound_settings_from_settings").performClick()
         composeRule.waitForIdle()
 
+        // Verify the destination screen is actually composed and visible before testing back navigation.
+        composeRule.onNodeWithTag("sound_settings_screen").assertExists().assertIsDisplayed()
+
         // Go back from Sound to Settings -> Settings scroll position preserved
-        composeRule.onNodeWithTag("sound_settings_back").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("sound_settings_back").assertExists().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         val settingsIndexAfterSound = settingsListState.firstVisibleItemIndex
         assertEquals(
