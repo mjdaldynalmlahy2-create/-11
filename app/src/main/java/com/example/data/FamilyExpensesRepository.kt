@@ -1496,6 +1496,12 @@ class FamilyExpensesRepository(
         val syncedDemoRecIds = receivableDao.getAllActiveSync()
             .filter { it.id.startsWith(DemoDataGenerator.DEMO_ID_PREFIX) && it.syncState == SyncState.SYNCED }
             .map { it.id }
+        val demoPaymentIds = receivableDao.observeAllPayments().first()
+            .filter { it.id.startsWith(DemoDataGenerator.DEMO_ID_PREFIX) }
+            .map { it.id }
+        val demoNoteIds = noteDao.getAllActiveSync()
+            .filter { it.id.startsWith(DemoDataGenerator.DEMO_ID_PREFIX) }
+            .map { it.id }
 
         syncDao.deleteDemoSyncOps()
         val deletedExpenses = expenseDao.deleteDemoExpenses()
@@ -1530,6 +1536,30 @@ class FamilyExpensesRepository(
                             op = SyncOpType.PURGE,
                             payloadJson = "{}",
                             createdAt = now + 1000L + idx
+                        )
+                    )
+                }
+                demoPaymentIds.forEachIndexed { idx, id ->
+                    add(
+                        SyncOpEntity(
+                            id = "PAYMENT:$id",
+                            entityType = "PAYMENT",
+                            entityId = id,
+                            op = SyncOpType.PURGE,
+                            payloadJson = "{}",
+                            createdAt = now + 2000L + idx
+                        )
+                    )
+                }
+                demoNoteIds.forEachIndexed { idx, id ->
+                    add(
+                        SyncOpEntity(
+                            id = "NOTE:$id",
+                            entityType = "NOTE",
+                            entityId = id,
+                            op = SyncOpType.PURGE,
+                            payloadJson = "{}",
+                            createdAt = now + 3000L + idx
                         )
                     )
                 }
