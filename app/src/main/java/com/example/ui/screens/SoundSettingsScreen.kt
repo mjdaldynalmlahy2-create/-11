@@ -85,13 +85,14 @@ fun SoundSettingsScreen(
     }
 
     Scaffold(
+        modifier = Modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
                 title = { Text("الصوت والاهتزاز") },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
-                        modifier = Modifier.testTag("sound_settings_back")
+                        modifier = Modifier.size(48.dp).testTag("sound_settings_back")
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
                     }
