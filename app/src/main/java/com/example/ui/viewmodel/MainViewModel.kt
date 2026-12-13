@@ -86,6 +86,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.NonCancellable
@@ -840,63 +841,67 @@ class MainViewModel(
                             repo.syncEngine.runSyncNow(isManual = false)
                         }
 
-                        launch {
-                            try {
-                                repo.remote.observeSettings(familyId).collect { remoteSettings ->
-                                    if (remoteSettings != null) {
-                                        repo.prefs.setBlockViewers(remoteSettings.blockViewers)
-                                        repo.prefs.setMonthlyBudgetMinor(remoteSettings.monthlyBudgetMinor)
-                                        repo.prefs.setCustomTickerText(remoteSettings.tickerText)
-                                        if (remoteSettings.defaultCurrency.isNotBlank()) {
-                                            repo.prefs.setDefaultCurrency(remoteSettings.defaultCurrency)
-                                        }
-                                        if (remoteSettings.reminderTime.isNotBlank()) {
-                                            repo.prefs.setReminderTime(remoteSettings.reminderTime)
-                                        }
-                                        repo.prefs.setHiddenItems(remoteSettings.hiddenItems.toSet())
-                                    }
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                            }
-                        }
-
-                        if (
-                            prefs.activeRole == "OWNER" &&
-                            prefs.notificationsEnabled &&
-                            prefs.visitorNotificationsEnabled
-                        ) {
+                        // Keep both listeners scoped to this exact account/family/settings state.
+                        // collectLatest cancels this scope when one of the observed settings changes.
+                        coroutineScope {
                             launch {
-                                var firstSnapshot = true
-                                var knownActivityIds = emptySet<String>()
                                 try {
-                                    repo.remote.observeActivity(familyId).collect { activities ->
-                                        val currentIds = activities.map { it.id }.filter { it.isNotBlank() }.toSet()
-                                        if (!firstSnapshot) {
-                                            activities
-                                                .filter { activity ->
-                                                    activity.id !in knownActivityIds &&
-                                                        activity.uid != uid &&
-                                                        !activity.role.equals("OWNER", ignoreCase = true)
-                                                }
-                                                .sortedBy { it.atMillis }
-                                                .forEach { activity ->
-                                                    NotificationChannels.postNotification(
-                                                        appContext,
-                                                        NotificationChannels.ACTIVITY,
-                                                        activity.id.hashCode(),
-                                                        "دخول زائر جديد",
-                                                        "${activity.displayName.ifBlank { "زائر" }} دخل إلى العائلة بصفة ${activity.role}"
-                                                    )
-                                                }
+                                    repo.remote.observeSettings(familyId).collect { remoteSettings ->
+                                        if (remoteSettings != null) {
+                                            repo.prefs.setBlockViewers(remoteSettings.blockViewers)
+                                            repo.prefs.setMonthlyBudgetMinor(remoteSettings.monthlyBudgetMinor)
+                                            repo.prefs.setCustomTickerText(remoteSettings.tickerText)
+                                            if (remoteSettings.defaultCurrency.isNotBlank()) {
+                                                repo.prefs.setDefaultCurrency(remoteSettings.defaultCurrency)
+                                            }
+                                            if (remoteSettings.reminderTime.isNotBlank()) {
+                                                repo.prefs.setReminderTime(remoteSettings.reminderTime)
+                                            }
+                                            repo.prefs.setHiddenItems(remoteSettings.hiddenItems.toSet())
                                         }
-                                        knownActivityIds = currentIds
-                                        firstSnapshot = false
                                     }
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Exception) {
+                                }
+                            }
+
+                            if (
+                                prefs.activeRole == "OWNER" &&
+                                prefs.notificationsEnabled &&
+                                prefs.visitorNotificationsEnabled
+                            ) {
+                                launch {
+                                    var firstSnapshot = true
+                                    var knownActivityIds = emptySet<String>()
+                                    try {
+                                        repo.remote.observeActivity(familyId).collect { activities ->
+                                            val currentIds = activities.map { it.id }.filter { it.isNotBlank() }.toSet()
+                                            if (!firstSnapshot) {
+                                                activities
+                                                    .filter { activity ->
+                                                        activity.id !in knownActivityIds &&
+                                                            activity.uid != uid &&
+                                                            !activity.role.equals("OWNER", ignoreCase = true)
+                                                    }
+                                                    .sortedBy { it.atMillis }
+                                                    .forEach { activity ->
+                                                        NotificationChannels.postNotification(
+                                                            appContext,
+                                                            NotificationChannels.ACTIVITY,
+                                                            activity.id.hashCode(),
+                                                            "دخول زائر جديد",
+                                                            "${activity.displayName.ifBlank { "زائر" }} دخل إلى العائلة بصفة ${activity.role}"
+                                                        )
+                                                    }
+                                            }
+                                            knownActivityIds = currentIds
+                                            firstSnapshot = false
+                                        }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                    }
                                 }
                             }
                         }

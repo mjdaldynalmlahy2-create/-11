@@ -121,9 +121,11 @@ class SecurityManager(private val context: Context) {
 
     suspend fun hasValidUnlockCredential(): Boolean {
         val prefs = context.securityDataStore.data.first()
-        val hasPin = !prefs[Keys.ENCRYPTED_PIN_HASH].isNullOrBlank()
+        val encodedPin = prefs[Keys.ENCRYPTED_PIN_HASH]
+        // A stored value is not enough: verify that Android Keystore can still decrypt it.
+        val hasUsablePin = !encodedPin.isNullOrBlank() && decryptWithKeystore(encodedPin) != null
         val biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false
-        return hasPin || (biometricEnabled && isBiometricAvailable())
+        return hasUsablePin || (biometricEnabled && isBiometricAvailable())
     }
 
     suspend fun shouldPromptAppLock(nowMillis: Long = System.currentTimeMillis()): Boolean {
