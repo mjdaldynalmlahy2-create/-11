@@ -282,7 +282,14 @@ class SettingsBiometricAndScrollTest {
         // Go back from Sound to Settings -> Settings scroll position preserved
         composeRule.onNodeWithTag("sound_settings_back").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        assertEquals(settingsIndexAtSound, capturedSettingsIndex)
+        val settingsIndexAfterSound = settingsListState.firstVisibleItemIndex
+        assertEquals(
+            "Settings scroll position changed after returning from Sound: " +
+                "expected index=$settingsIndexAtSound, actual index=$settingsIndexAfterSound, " +
+                "offset=${settingsListState.firstVisibleItemScrollOffset}",
+            settingsIndexAtSound,
+            settingsIndexAfterSound
+        )
 
         // Go back from Settings to MoreMenu -> MoreMenu scroll position preserved
         composeRule.onNodeWithTag("settings_back_button").assertIsDisplayed().performClick()
