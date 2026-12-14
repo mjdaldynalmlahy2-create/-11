@@ -119,119 +119,8 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 
-enum class PeriodFilter(val arabicLabel: String) {
-    ALL("الكل"),
-    TODAY("اليوم"),
-    WEEK("هذا الأسبوع"),
-    MONTH("هذا الشهر")
-}
-
-data class DateRangeFilter(
-    val startMillis: Long? = null,
-    val endMillis: Long? = null
-) {
-    val isActive: Boolean get() = startMillis != null || endMillis != null
-
-    fun normalized(): DateRangeFilter {
-        if (startMillis != null && endMillis != null && startMillis > endMillis) {
-            return DateRangeFilter(startMillis = endMillis, endMillis = startMillis)
-        }
-        return this
-    }
-
-    fun toEpochBounds(): Pair<Long, Long> {
-        val norm = normalized()
-        val start = norm.startMillis?.let { DateTimeUtils.startOfDayMillis(it) } ?: Long.MIN_VALUE
-        val end = norm.endMillis?.let { DateTimeUtils.endOfDayMillis(it) } ?: Long.MAX_VALUE
-        return start to end
-    }
-
-    fun matches(spentAtMillis: Long): Boolean {
-        val (start, end) = toEpochBounds()
-        return spentAtMillis in start..end
-    }
-
-    fun formatLabel(useArabicDigits: Boolean): String {
-        val norm = normalized()
-        val s = norm.startMillis?.let { DateTimeUtils.formatShortArabicDate(it, useArabicDigits) }
-        val e = norm.endMillis?.let { DateTimeUtils.formatShortArabicDate(it, useArabicDigits) }
-        return when {
-            s != null && e != null && DateTimeUtils.isSameDay(norm.startMillis!!, norm.endMillis!!) -> s
-            s != null && e != null -> "من $s إلى $e"
-            s != null -> "من $s"
-            e != null -> "حتى $e"
-            else -> "من - إلى"
-        }
-    }
-}
-
-enum class SortOption(val arabicLabel: String) {
-    NEWEST("الأحدث"),
-    OLDEST("الأقدم"),
-    HIGHEST("الأعلى مبلغاً"),
-    LOWEST("الأقل مبلغاً")
-}
-
-enum class ExpenseAmountFilter(val arabicLabel: String) {
-    ALL("كل المبالغ"),
-    HAS_NOTES("بملاحظات"),
-    AT_LEAST_5K("٥٬٠٠٠+ ر.ي"),
-    AT_LEAST_20K("٢٠٬٠٠٠+ ر.ي")
-}
-
-enum class ChartKind(val arabicLabel: String) {
-    DONUT("دائري مجوّف"),
-    PIE("فطيرة"),
-    BAR("أعمدة"),
-    LINE("خطي"),
-    POLAR("قطبي")
-}
-
-sealed interface UiEvent {
-    data class Snackbar(val message: String, val undoBatchId: String? = null) : UiEvent
-    data class ShareText(val title: String, val text: String) : UiEvent
-    data class ShareFile(val file: File, val mimeType: String, val title: String) : UiEvent
-}
-
-data class AiChatMessage(
-    val id: String = java.util.UUID.randomUUID().toString(),
-    val isUser: Boolean,
-    val text: String,
-    val summaryBullets: List<String> = emptyList(),
-    val aiStudioPrompt: String? = null
-)
-
-sealed interface AiUiState {
-    data object Idle : AiUiState
-    data object Loading : AiUiState
-    data class Success(val proposal: AiCustomizationProposal) : AiUiState
-    data class Error(val message: String) : AiUiState
-}
-
-data class AuthSessionState(
-    val initialized: Boolean = false,
-    val firebaseUid: String? = null,
-    val email: String? = null,
-    val displayName: String? = null,
-    val isSigningIn: Boolean = false,
-    val errorMessage: String? = null,
-    val isOfflineLocalMode: Boolean = false,
-    val isSecretSingleUserMode: Boolean = false
-) {
-    val isAuthenticated: Boolean get() = !firebaseUid.isNullOrBlank() || isSecretSingleUserMode
-}
-
-data class CategoryAggregation(
-    val itemKey: String,
-    val displayName: String,
-    val totalMinor: Long,
-    val count: Int,
-    val percentOfScope: Double,
-    val lastSpentAt: Long,
-    val lastPurchaseDays: Int?,
-    val isHidden: Boolean,
-    val budgetEval: ItemBudgetEvaluation?
-)
+// النماذج (PeriodFilter, DateRangeFilter, SortOption, UiEvent, AiUiState, ... ) انتقلت إلى
+// DashboardModels.kt بنفس الحزمة com.example.ui.viewmodel — لا حاجة لأي تعديل في المستهلكين.
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class MainViewModel(
@@ -2291,6 +2180,59 @@ class MainViewModel(
         emitSnackbar(if (enabled) "🔒 تم تفعيل قفل التطبيق" else "🔓 تم تعطيل قفل التطبيق")
     }
     fun setFlagSecureEnabled(enabled: Boolean) = viewModelScope.launch { repo.securityManager.setFlagSecureEnabled(enabled) }
+
+    /** True when the owner replaced the built-in manager password with a private one. */
+    val hasCustomManagerRolePassword: StateFlow<Boolean> =
+        repo.securityManager.hasCustomManagerRolePasswordFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val hasCustomViewerRolePassword: StateFlow<Boolean> =
+        repo.securityManager.hasCustomViewerRolePasswordFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    /**
+     * Sets a private manager/viewer role password. The password is hashed with PBKDF2
+     * and the digest is encrypted with the Android Keystore, so it stays on device.
+     */
+    fun setRolePassword(role: String, newPassword: String, currentPassword: String) = viewModelScope.launch {
+        val isManager = role == "MANAGER"
+        val verified = if (isManager) {
+            repo.securityManager.verifyManagerRolePassword(currentPassword)
+        } else {
+            repo.securityManager.verifyViewerRolePassword(currentPassword)
+        }
+        if (!verified) {
+            emitSnackbar("⚠️ كلمة المرور الحالية غير صحيحة")
+            return@launch
+        }
+        val result = if (isManager) {
+            repo.securityManager.setManagerRolePassword(newPassword)
+        } else {
+            repo.securityManager.setViewerRolePassword(newPassword)
+        }
+        emitSnackbar(
+            result.fold(
+                onSuccess = { "🔐 تم تحديث كلمة مرور ${if (isManager) "المدير" else "المشاهد"} بنجاح" },
+                onFailure = { "⚠️ ${it.localizedMessage ?: "تعذر حفظ كلمة المرور"}" }
+            )
+        )
+    }
+
+    fun resetRolePasswordToDefault(role: String, currentPassword: String) = viewModelScope.launch {
+        val isManager = role == "MANAGER"
+        val verified = if (isManager) {
+            repo.securityManager.verifyManagerRolePassword(currentPassword)
+        } else {
+            repo.securityManager.verifyViewerRolePassword(currentPassword)
+        }
+        if (!verified) {
+            emitSnackbar("⚠️ كلمة المرور الحالية غير صحيحة")
+            return@launch
+        }
+        if (isManager) repo.securityManager.clearManagerRolePassword()
+        else repo.securityManager.clearViewerRolePassword()
+        emitSnackbar("♻️ تمت استعادة كلمة المرور الافتراضية — يُنصح بتعيين كلمة خاصة بك")
+    }
     fun saveLocalPin(pin: String) = viewModelScope.launch {
         if (pin.length !in 4..12 || !pin.all(Char::isDigit)) {
             emitSnackbar("⚠️ يجب أن يتكون رمز PIN من 4 إلى 12 رقمًا")
