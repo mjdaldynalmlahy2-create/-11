@@ -130,8 +130,8 @@ class DemoDataGeneratorTest {
 
     @Test
     fun `demo_full_year_backup json file is valid and imports 12 full months`() {
-        val outFile = java.io.File("../demo_full_year_backup.json")
-        assertTrue("demo_full_year_backup.json must exist at repository root", outFile.exists())
+        val outFile = java.io.File("../samples/demo_full_year_backup.json")
+        assertTrue("samples/demo_full_year_backup.json must exist at repository root", outFile.exists())
         val raw = outFile.readText(Charsets.UTF_8)
         val report = com.example.domain.ImportExportManager.parseBackupOrLegacyJson(
             rawJson = raw,
