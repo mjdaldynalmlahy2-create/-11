@@ -81,10 +81,11 @@ jobs:
           chmod +x gradlew
           # buildEnvironment يحلّ classpath إضافات البناء (AGP/Kotlin/KSP/secrets)
           # فيكتب buildscript-gradle.lockfile للجذر، و:dependencies يحلّ شجرة :app.
-          # بدون buildEnvironment يبقى build.gradle.kts الجذري بلا ملف محلول،
-          # فيرجع فحص الاعتماديات "incomplete" لعدم وجود resolved dependency file له.
+          # resolveQualityTooling يحلّ configuration الأداة الجذرية (ktlintCli) فيكتب
+          # gradle.lockfile الجذري — بدونه يبقى الجذر بلا ملف اعتماديات محلول
+          # ويرجع فحص الاعتماديات "incomplete" رغم فحص buildscript lockfile.
           ./gradlew --no-daemon --init-script scripts/gradle-lock.init.gradle \
-            buildEnvironment :app:dependencies --write-locks
+            buildEnvironment :app:dependencies resolveQualityTooling --write-locks
 
       - name: Show generated lockfiles
         run: |
