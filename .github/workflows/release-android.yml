@@ -147,12 +147,21 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Run unit tests and assemble signed release APK
+        shell: bash
         run: |
-          gradle \
+          set -o pipefail
+          BUILD_LOG="$RUNNER_TEMP/gradle-release.log"
+          if ! gradle \
             -PappVersionName="$APP_VERSION_NAME" \
             -PappVersionCode="$APP_VERSION_CODE" \
             :app:testDebugUnitTest :app:assembleRelease \
-            --no-daemon --stacktrace
+            --no-daemon --stacktrace >"$BUILD_LOG" 2>&1; then
+            DETAIL="$(tail -n 45 "$BUILD_LOG" | tr -d '\r' | tr '\n' '|' | sed 's/%/%25/g' | cut -c1-1600)"
+            echo "::error title=Gradle release build failed::$DETAIL"
+            tail -n 200 "$BUILD_LOG"
+            exit 1
+          fi
+          tail -n 25 "$BUILD_LOG"
 
       - name: Verify APK signature and create update manifest
         shell: bash
