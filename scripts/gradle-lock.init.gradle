@@ -13,6 +13,10 @@
 //
 // المخرجات: gradle.lockfile (و buildscript-gradle.lockfile عند الحاجة)، وهي صيغة
 // يدعمها OSV-Scanner فتغطي شجرة Maven/Gradle كاملة بما فيها التبعيات العابرة.
+//
+// في CI: يشغّله .github/workflows/gradle-lockfiles.yml (JDK 21 + Android SDK)،
+// ثم يفتح PR تلقائياً بالملفات المولّدة. لا يحتاج أي سر: المشروع يضبط
+// MissingGoogleServicesStrategy.WARN، فغياب google-services.json لا يُفشل التهيئة.
 
 gradle.projectsLoaded {
     rootProject.allprojects { project ->
