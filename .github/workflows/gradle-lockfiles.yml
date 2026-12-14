@@ -1,0 +1,173 @@
+name: Generate Gradle dependency lockfiles
+
+# الهدف: توليد ملفات قفل اعتماديات Gradle (بما فيها التبعيات العابرة لـ Maven)
+# حتى تصبح شجرة اعتماديات الأندرويد قابلة للفحص الأمني الآلي.
+#
+# لماذا مهم: فحص الاعتماديات الحالي يغطي package-lock.json (npm) فقط. بدون
+# lockfile لا يستطيع أي ماسح معرفة الإصدارات المحلولة فعلياً لحزم Maven،
+# فتبقى التبعيات العابرة غير مغطاة. هذا المسار يُنتج الملفات داخل CI
+# (حيث يتوفر Android SDK) ثم يرفعها كـ artifact لتُثبَّت في المستودع.
+#
+# التشغيل: يدوياً من تبويب Actions، أو على تعديلات gradle/*.toml و *.gradle.kts.
+# لا يحتاج أي سر أو إعداد مسبق: الحقن من GOOGLE_SERVICES_JSON اختياري تماماً.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, appjet]
+    paths:
+      - "gradle/libs.versions.toml"
+      - "build.gradle.kts"
+      - "app/build.gradle.kts"
+      - "settings.gradle.kts"
+      - "scripts/gradle-lock.init.gradle"
+      - ".github/workflows/gradle-lockfiles.yml"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: gradle-lock-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lockfiles:
+    name: Resolve and lock Gradle dependency graph
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # app/google-services.json غير مُتتبَّع في Git، لكن حقنه هنا **اختياري**:
+      # app/build.gradle.kts يضبط MissingGoogleServicesStrategy.WARN، فغياب الملف
+      # يُنتج تحذيراً ولا يُفشل التهيئة. وهذا المسار يحلّ الاعتماديات فقط ولا يبني
+      # APK، فمحتوى الملف لا يؤثر في النتيجة على الإطلاق.
+      # لا تشترط أي سر هنا — كان ذلك يمنع تشغيل المسار بلا داعٍ.
+      - name: Optionally write Firebase config from repository secret
+        shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${GOOGLE_SERVICES_JSON:-}" ]]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Wrote app/google-services.json from repository secret."
+          else
+            echo "::notice title=google-services.json::Secret GOOGLE_SERVICES_JSON not set — continuing without it. app/build.gradle.kts uses MissingGoogleServicesStrategy.WARN, so dependency resolution is unaffected."
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android platform and build tools
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+          yes | sdkmanager --licenses >/dev/null
+
+      - name: Resolve dependency graph and write lockfiles
+        shell: bash
+        run: |
+          set -uo pipefail
+          chmod +x gradlew
+          # buildEnvironment يحلّ classpath إضافات البناء (AGP/Kotlin/KSP/secrets)
+          # فيكتب buildscript-gradle.lockfile للجذر، و:dependencies يحلّ شجرة :app.
+          # resolveQualityTooling يحلّ configuration الأداة الجذرية (ktlintCli) فيكتب
+          # gradle.lockfile الجذري — بدونه يبقى الجذر بلا ملف اعتماديات محلول
+          # ويرجع فحص الاعتماديات "incomplete" رغم فحص buildscript lockfile.
+          LOG="$RUNNER_TEMP/gradle-lock.log"
+          status=0
+          ./gradlew --no-daemon --stacktrace --init-script scripts/gradle-lock.init.gradle \
+            buildEnvironment :app:dependencies resolveQualityTooling --write-locks 2>&1 \
+            | tee "$LOG" || status=$?
+          if [ "$status" -ne 0 ]; then
+            # اطبع سبب الفشل كـannotations: سجلات المهمة نفسها تحتاج صلاحية admin،
+            # وبدون هذه الخطوة يبقى سبب الفشل غير مرئي للمراجعة الآلية.
+            echo "::error::Gradle lock generation failed with exit code $status."
+            # GitHub يقبل 10 annotations فقط لكل فحص، فنجمع المقتطف في تعليق واحد
+            # حتى لا تُقتطع الأسطر المهمة (سبب عدم الحلّ يقع بعد "Required by:").
+            EXCERPT="$(sed -n '/What went wrong/,/^\* Try:/p' "$LOG" | head -n 60 | paste -sd ' ' -)"
+            if [ -z "$EXCERPT" ]; then EXCERPT="$(tail -n 30 "$LOG" | paste -sd ' ' -)"; fi
+            echo "::error::${EXCERPT:0:6000}"
+            exit "$status"
+          fi
+          echo "Lock generation succeeded."
+
+      - name: Show generated lockfiles
+        run: |
+          set -euo pipefail
+          found=$(find . -path ./.git -prune -o \
+            \( -name 'gradle.lockfile' -o -name 'buildscript-gradle.lockfile' \) -print | sort)
+          if [[ -z "$found" ]]; then
+            echo "No gradle.lockfile was generated — locking did not take effect." >&2
+            exit 1
+          fi
+          echo "$found"
+          for f in $found; do echo "--- $f"; head -n 20 "$f"; done
+
+      - name: Upload lockfiles artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-lockfiles
+          path: |
+            **/gradle.lockfile
+            **/buildscript-gradle.lockfile
+          if-no-files-found: error
+          retention-days: 30
+
+      # إنشاء PR عبر action خارجي يفشل عندما يكون إعداد المستودع
+      # "Allow GitHub Actions to create and approve pull requests" معطّلاً —
+      # وهذا ما حدث فعلاً: توليد الـlockfiles نجح وفشلت خطوة الـPR فقط.
+      # لذلك ندفع الفرع بأنفسنا (يكفي contents: write)، ثم نحاول فتح PR
+      # كخطوة اختيارية حتى لا يفشل المسار إذا مُنع إنشاء الطلبات.
+      - name: Commit and push generated lockfiles to a branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          BRANCH="chore/gradle-dependency-lockfiles"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mapfile -t FILES < <(find . -path ./.git -prune -o \
+            \( -name 'gradle.lockfile' -o -name 'buildscript-gradle.lockfile' \) -print)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "::error::No lockfiles were generated."
+            exit 1
+          fi
+          printf 'lockfile: %s\n' "${FILES[@]}"
+          git checkout -B "$BRANCH"
+          # -f ضروري: بعض قواعد .gitignore تمنع تتبّع ملفات القفل، وهذا ما جعل
+          # الكوميت سابقاً فارغاً فيصل الفرع بلا lockfiles.
+          git add -f -- "${FILES[@]}"
+          echo "--- staged after git add -f ---"
+          git status --porcelain
+          if git diff --cached --quiet; then
+            echo "::warning::Files found on disk but nothing staged — check .gitignore rules."
+          fi
+          git commit -m "build: add generated Gradle dependency lockfiles" || echo "::notice::nothing new to commit"
+          git push --force origin "$BRANCH"
+          echo "--- pushed commit ---"
+          git log --oneline -1
+          git show --stat --oneline HEAD | head -20
+
+      - name: Open pull request (best effort)
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr create \
+            --base "${{ github.ref_name }}" \
+            --head chore/gradle-dependency-lockfiles \
+            --title 'build: add generated Gradle dependency lockfiles' \
+            --body 'ملفات gradle.lockfile مولّدة آلياً من رسم اعتماديات Gradle الحقيقي. الغرض: تمكين فحص الثغرات من تغطية شجرة Maven/Gradle كاملة بما فيها التبعيات العابرة. بعد الدمج يجب أن تزول تحذيرات "No resolved dependency file for app/build.gradle.kts".' \
+          || echo "::notice::PR creation is not permitted here; the branch chore/gradle-dependency-lockfiles is pushed and ready to merge."

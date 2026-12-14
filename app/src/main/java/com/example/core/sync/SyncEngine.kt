@@ -293,7 +293,15 @@ class SyncEngine(
                         db.syncAndDiagnosticsDao().deleteOp(op.id)
                         if (op.entityType == "EXPENSE") {
                             db.expenseDao().getById(op.entityId)?.let { exp ->
-                                db.expenseDao().upsert(exp.copy(syncState = SyncState.SYNCED, baseVersion = exp.version))
+                                db.expenseDao().upsert(
+                                    exp.copy(
+                                        syncState = SyncState.SYNCED,
+                                        baseVersion = exp.version,
+                                        // Local and remote now agree, so there is no
+                                        // outstanding ancestor to merge against.
+                                        baseSnapshotJson = null
+                                    )
+                                )
                             }
                         }
                     }
@@ -606,38 +614,114 @@ class SyncEngine(
             return local to false
         }
 
-        val coreIdentical = local.itemName == remote.itemName &&
-            local.categoryGroup == remote.categoryGroup &&
-            local.beneficiary == remote.beneficiary &&
-            local.amountMinor == remote.amountMinor &&
-            local.spentAt == remote.spentAtMillis &&
-            local.notes == remote.notes &&
-            local.deletedAt == remote.deletedAtMillis
+        val remoteEntity = remote.toLocalEntity()
+        val base = ExpenseBaseSnapshot.fromJson(local.baseSnapshotJson)
 
-        if (coreIdentical) {
+        // Rows written before the snapshot column existed (or created by an import)
+        // have no common ancestor, so a field-level merge is not decidable. Fall
+        // back to whole-record comparison for those rows only.
+        if (base == null) {
+            val coreIdentical = local.itemName == remote.itemName &&
+                local.categoryGroup == remote.categoryGroup &&
+                local.beneficiary == remote.beneficiary &&
+                local.amountMinor == remote.amountMinor &&
+                local.spentAt == remote.spentAtMillis &&
+                local.notes == remote.notes &&
+                local.deletedAt == remote.deletedAtMillis
+
+            if (coreIdentical) {
+                return local.copy(
+                    version = maxOf(local.version, remote.version),
+                    baseVersion = remote.version,
+                    syncState = SyncState.SYNCED,
+                    conflictPayloadJson = null
+                ) to false
+            }
             return local.copy(
-                version = maxOf(local.version, remote.version),
-                baseVersion = remote.version,
-                syncState = SyncState.SYNCED
-            ) to false
+                syncState = SyncState.CONFLICT,
+                conflictPayloadJson = conflictPayload(remote, listOf("wholeRecord"))
+            ) to true
         }
 
-        // Different-field auto-merge vs same-field conflict
-        val conflictObj = JSONObject().apply {
+        // Three-way merge: a field only conflicts when the local edit and the
+        // remote change both moved it away from the common ancestor, and to
+        // different values. Otherwise the changed side wins for that field.
+        val conflictingFields = ArrayList<String>()
+
+        fun <T> pick(field: String, localValue: T, remoteValue: T, baseValue: T): T = when {
+            localValue == remoteValue -> localValue
+            localValue == baseValue -> remoteValue
+            remoteValue == baseValue -> localValue
+            else -> {
+                conflictingFields += field
+                localValue
+            }
+        }
+
+        val mergedItemName = pick("itemName", local.itemName, remoteEntity.itemName, base.itemName)
+        val mergedBeneficiary = pick("beneficiary", local.beneficiary, remoteEntity.beneficiary, base.beneficiary)
+        val mergedAmount = pick("amountMinor", local.amountMinor, remoteEntity.amountMinor, base.amountMinor)
+        val mergedCategory = pick("categoryGroup", local.categoryGroup, remoteEntity.categoryGroup, base.categoryGroup)
+        val mergedNotes = pick("notes", local.notes, remoteEntity.notes, base.notes)
+        val mergedSpentAt = pick("spentAt", local.spentAt, remoteEntity.spentAt, base.spentAt)
+        val mergedDeletedAt = pick("deletedAt", local.deletedAt, remoteEntity.deletedAt, base.deletedAt)
+
+        if (conflictingFields.isNotEmpty()) {
+            return local.copy(
+                syncState = SyncState.CONFLICT,
+                conflictPayloadJson = conflictPayload(remote, conflictingFields)
+            ) to true
+        }
+
+        val mergedItemKey = ArabicTextUtils.normalizeArabic(mergedItemName)
+        val matchesRemote = mergedItemName == remoteEntity.itemName &&
+            mergedBeneficiary == remoteEntity.beneficiary &&
+            mergedAmount == remoteEntity.amountMinor &&
+            mergedCategory == remoteEntity.categoryGroup &&
+            mergedNotes == remoteEntity.notes &&
+            mergedSpentAt == remoteEntity.spentAt &&
+            mergedDeletedAt == remoteEntity.deletedAt
+
+        // When the merge reproduces the remote document the local edit is fully
+        // absorbed; otherwise the merged record stays PENDING so it is pushed and
+        // the other device converges on the combined result.
+        return local.copy(
+            itemName = mergedItemName,
+            itemKey = mergedItemKey,
+            beneficiary = mergedBeneficiary,
+            amountMinor = mergedAmount,
+            amountText = MoneyUtils.formatNumber(mergedAmount),
+            categoryGroup = mergedCategory,
+            notes = mergedNotes,
+            spentAt = mergedSpentAt,
+            dateText = DateTimeUtils.formatOfficialArabicDate(mergedSpentAt),
+            contentSig = ArabicTextUtils.computeContentSig(
+                mergedItemKey, mergedBeneficiary, mergedAmount, mergedSpentAt
+            ),
+            deletedAt = mergedDeletedAt,
+            version = maxOf(local.version, remote.version),
+            baseVersion = remote.version,
+            syncState = if (matchesRemote) SyncState.SYNCED else SyncState.PENDING,
+            conflictPayloadJson = null,
+            // The remote state is the new common ancestor for the next round.
+            baseSnapshotJson = if (matchesRemote) null else ExpenseBaseSnapshot.of(remoteEntity).toJson()
+        ) to false
+    }
+
+    /** Serializes the remote side of a conflict so the resolve screen can show it. */
+    private fun conflictPayload(remote: ExpenseDoc, fields: List<String>): String =
+        JSONObject().apply {
             put("itemName", remote.itemName)
             put("beneficiary", remote.beneficiary)
             put("amountMinor", remote.amountMinor)
             put("spentAtMillis", remote.spentAtMillis)
             put("notes", remote.notes)
+            put("categoryGroup", remote.categoryGroup)
             put("version", remote.version)
             put("deletedAtMillis", remote.deletedAtMillis ?: JSONObject.NULL)
             put("updatedBy", remote.updatedBy)
-        }
-        return local.copy(
-            syncState = SyncState.CONFLICT,
-            conflictPayloadJson = conflictObj.toString()
-        ) to true
-    }
+            put("fields", org.json.JSONArray(fields))
+        }.toString()
 
     private fun ExpenseDoc.toLocalEntity(): ExpenseEntity {
         return ExpenseEntity(

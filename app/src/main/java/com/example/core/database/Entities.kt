@@ -59,6 +59,13 @@ data class ExpenseEntity(
     val tracked: Boolean = false,
     val syncState: SyncState = SyncState.PENDING,
     val conflictPayloadJson: String? = null,
+    /**
+     * The last known server state at the moment this row was edited locally.
+     * [com.example.core.sync.SyncEngine.mergeExpense] uses it as the common
+     * ancestor of a three-way merge, so a field only conflicts when both the
+     * local edit and the remote change touched it.
+     */
+    val baseSnapshotJson: String? = null,
     val legacyId: String? = null,
     val legacyUuid: String? = null
 )

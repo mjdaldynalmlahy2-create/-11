@@ -55,6 +55,8 @@ class SecurityManager(private val context: Context) {
         val FLAG_SECURE_ENABLED = booleanPreferencesKey("sec_flag_secure")
         val ENCRYPTED_PIN_HASH = stringPreferencesKey("sec_pin_hash_enc")
         val ENCRYPTED_SECRET_ACCESS_HASH = stringPreferencesKey("sec_secret_access_hash_enc")
+        val ENCRYPTED_MANAGER_ROLE_HASH = stringPreferencesKey("sec_manager_role_hash_enc")
+        val ENCRYPTED_VIEWER_ROLE_HASH = stringPreferencesKey("sec_viewer_role_hash_enc")
         val LAST_BACKGROUND_MS = longPreferencesKey("sec_last_bg_ms")
     }
 
@@ -70,6 +72,17 @@ class SecurityManager(private val context: Context) {
     val appLockEnabledFlow: Flow<Boolean> = context.securityDataStore.data.map { it[Keys.APP_LOCK_ENABLED] ?: false }
     val flagSecureEnabledFlow: Flow<Boolean> = context.securityDataStore.data.map { it[Keys.FLAG_SECURE_ENABLED] ?: false }
     val hasLocalPinFlow: Flow<Boolean> = context.securityDataStore.data.map { !it[Keys.ENCRYPTED_PIN_HASH].isNullOrBlank() }
+
+    /**
+     * True once the owner replaced the built-in manager password with their own.
+     * Until then the app still accepts the built-in password so existing installs
+     * keep working, and the UI must ask the owner to set a private one.
+     */
+    val hasCustomManagerRolePasswordFlow: Flow<Boolean> =
+        context.securityDataStore.data.map { !it[Keys.ENCRYPTED_MANAGER_ROLE_HASH].isNullOrBlank() }
+
+    val hasCustomViewerRolePasswordFlow: Flow<Boolean> =
+        context.securityDataStore.data.map { !it[Keys.ENCRYPTED_VIEWER_ROLE_HASH].isNullOrBlank() }
 
     suspend fun recordFailedAttempt(nowMillis: Long = System.currentTimeMillis()): LockoutState {
         var nextState = LockoutState()
@@ -172,23 +185,86 @@ class SecurityManager(private val context: Context) {
         return verified
     }
 
-    fun verifyManagerRolePassword(password: String): Boolean {
-        val trimmed = password.trim()
-        if (trimmed.isEmpty()) return false
-        val actualHex = iteratedSaltedSha256Hex(trimmed, MANAGER_ROLE_SALT)
-        return MessageDigest.isEqual(
-            actualHex.toByteArray(Charsets.UTF_8),
-            DEFAULT_MANAGER_ROLE_DIGEST_HEX.toByteArray(Charsets.UTF_8)
-        )
+    suspend fun hasCustomManagerRolePassword(): Boolean =
+        !context.securityDataStore.data.first()[Keys.ENCRYPTED_MANAGER_ROLE_HASH].isNullOrBlank()
+
+    suspend fun hasCustomViewerRolePassword(): Boolean =
+        !context.securityDataStore.data.first()[Keys.ENCRYPTED_VIEWER_ROLE_HASH].isNullOrBlank()
+
+    /**
+     * Sets (or replaces) the private manager password for this install. The value is
+     * hashed with PBKDF2 and the digest is encrypted with the Android Keystore, so it
+     * is never stored in plaintext and never leaves the device.
+     */
+    suspend fun setManagerRolePassword(password: String): Result<Unit> =
+        setRolePassword(password, Keys.ENCRYPTED_MANAGER_ROLE_HASH, MANAGER_ROLE_SALT, DEFAULT_MANAGER_ROLE_DIGEST_HEX)
+
+    suspend fun setViewerRolePassword(password: String): Result<Unit> =
+        setRolePassword(password, Keys.ENCRYPTED_VIEWER_ROLE_HASH, VIEWER_ROLE_SALT, DEFAULT_VIEWER_ROLE_DIGEST_HEX)
+
+    /** Restores the built-in manager password for this install. */
+    suspend fun clearManagerRolePassword() {
+        context.securityDataStore.edit { it.remove(Keys.ENCRYPTED_MANAGER_ROLE_HASH) }
     }
 
-    fun verifyViewerRolePassword(password: String): Boolean {
+    suspend fun clearViewerRolePassword() {
+        context.securityDataStore.edit { it.remove(Keys.ENCRYPTED_VIEWER_ROLE_HASH) }
+    }
+
+    suspend fun verifyManagerRolePassword(password: String): Boolean =
+        verifyRolePassword(password, Keys.ENCRYPTED_MANAGER_ROLE_HASH, MANAGER_ROLE_SALT, DEFAULT_MANAGER_ROLE_DIGEST_HEX)
+
+    suspend fun verifyViewerRolePassword(password: String): Boolean =
+        verifyRolePassword(password, Keys.ENCRYPTED_VIEWER_ROLE_HASH, VIEWER_ROLE_SALT, DEFAULT_VIEWER_ROLE_DIGEST_HEX)
+
+    private suspend fun setRolePassword(
+        password: String,
+        key: androidx.datastore.preferences.core.Preferences.Key<String>,
+        legacySalt: String,
+        legacyDigestHex: String
+    ): Result<Unit> {
+        val trimmed = password.trim()
+        if (trimmed.length < MIN_ROLE_PASSWORD_LENGTH) {
+            return Result.failure(
+                IllegalArgumentException("كلمة المرور يجب أن تكون ${MIN_ROLE_PASSWORD_LENGTH} أحرف على الأقل")
+            )
+        }
+        if (isLegacyRolePassword(trimmed, legacySalt, legacyDigestHex)) {
+            return Result.failure(
+                IllegalArgumentException("لا يمكن استخدام كلمة المرور الافتراضية، اختر كلمة مرور خاصة بك")
+            )
+        }
+        return runCatching {
+            val encrypted = encryptWithKeystore(createSecretPasswordPayload(trimmed))
+            context.securityDataStore.edit { it[key] = encrypted }
+        }
+    }
+
+    private suspend fun verifyRolePassword(
+        password: String,
+        key: androidx.datastore.preferences.core.Preferences.Key<String>,
+        legacySalt: String,
+        legacyDigestHex: String
+    ): Boolean {
         val trimmed = password.trim()
         if (trimmed.isEmpty()) return false
-        val actualHex = iteratedSaltedSha256Hex(trimmed, VIEWER_ROLE_SALT)
+        val stored = context.securityDataStore.data.first()[key]
+        if (!stored.isNullOrBlank()) {
+            // A custom password is configured: it is the only accepted value.
+            val payload = decryptWithKeystore(stored) ?: return false
+            if (!payload.startsWith(SECRET_PASSWORD_FORMAT_PREFIX)) return false
+            return verifySecretPasswordPayload(trimmed, payload)
+        }
+        // No custom password yet: accept the built-in one so existing installs keep
+        // working, and let the UI require the owner to replace it.
+        return isLegacyRolePassword(trimmed, legacySalt, legacyDigestHex)
+    }
+
+    private fun isLegacyRolePassword(password: String, salt: String, digestHex: String): Boolean {
+        val actualHex = iteratedSaltedSha256Hex(password, salt)
         return MessageDigest.isEqual(
             actualHex.toByteArray(Charsets.UTF_8),
-            DEFAULT_VIEWER_ROLE_DIGEST_HEX.toByteArray(Charsets.UTF_8)
+            digestHex.toByteArray(Charsets.UTF_8)
         )
     }
 
@@ -386,6 +462,7 @@ class SecurityManager(private val context: Context) {
         private const val MIN_PBKDF2_ITERATIONS = 100_000
         private const val MAX_PBKDF2_ITERATIONS = 600_000
         private const val LEGACY_SECRET_ACCESS_SALT = "fam_exp_secret_v2_salt_2026"
+        private const val MIN_ROLE_PASSWORD_LENGTH = 8
         private const val MANAGER_ROLE_SALT = "fam_exp_manager_v1_salt_2026"
         private const val DEFAULT_MANAGER_ROLE_DIGEST_HEX =
             "07ba1596bd76d7c3f7395602a92e3358858d778b473ce359ecb629dc289f5cc5"

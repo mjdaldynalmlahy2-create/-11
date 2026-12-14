@@ -56,6 +56,10 @@ interface ExpenseDao {
     @Query("UPDATE expenses SET deletedAt = :deletedAt, deleteBatchId = :batchId, updatedAt = :now, updatedBy = :actor, version = version + 1, syncState = :syncState WHERE id = :id")
     suspend fun softDelete(id: String, deletedAt: Long, batchId: String?, now: Long, actor: String, syncState: SyncState)
 
+    /** Records the last synced state before a local edit, keeping an earlier snapshot if one exists. */
+    @Query("UPDATE expenses SET baseSnapshotJson = :snapshot WHERE id = :id AND baseSnapshotJson IS NULL")
+    suspend fun setBaseSnapshotIfAbsent(id: String, snapshot: String)
+
     @Query("UPDATE expenses SET deletedAt = NULL, deleteBatchId = NULL, updatedAt = :now, updatedBy = :actor, version = version + 1, syncState = :syncState WHERE id = :id")
     suspend fun restore(id: String, now: Long, actor: String, syncState: SyncState)
 

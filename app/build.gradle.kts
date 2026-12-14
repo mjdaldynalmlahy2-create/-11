@@ -8,8 +8,8 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
-val appVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 20003
-val appVersionName = providers.gradleProperty("appVersionName").orNull ?: "2.0.3"
+val appVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 20005
+val appVersionName = providers.gradleProperty("appVersionName").orNull ?: "2.0.5"
 
 android {
   namespace = "com.example"
@@ -105,6 +105,13 @@ android {
   }
 }
 
+// Room exports its schema JSON here on every build. Commit the generated files:
+// they are the source of truth for writing and reviewing migrations.
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
+  arg("room.generateKotlin", "true")
+}
+
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
 // to match the convention used in Web projects.
 secrets {
@@ -175,4 +182,38 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
+}
+
+// رفع إجباري للتبعيات العابرة التي تحمل ثغرات معروفة (Critical/High) كما رصدها فحص OSV.
+// نستخدم eachDependency لا force المطلق: يحافظ على نوع الحزمة (-jre تبقى -jre، -android تبقى -android)
+// فلا ينكسر lint ولا أدوات AGP، مع رفع الحد الأدنى إلى الإصدار المُصلَح.
+configurations.all {
+  resolutionStrategy.eachDependency {
+    // ملاحظة مهمة: Firebase BOM يدير إصدارات netty/guava/bouncycastle، لذلك requested.version
+    // يكون null لهذه التبعيات العابرة. أي شرط على الإصدار لن يتحقق أبداً — لذا القواعد غير مشروطة.
+    if (requested.group == "io.netty" && requested.name.startsWith("netty-")) {
+      // netty-handler 4.1.93/4.1.110 مصابة بثغرة CRITICAL (SNI Routing Bypass).
+      useVersion("4.1.137.Final")
+    }
+    if (requested.group == "org.bouncycastle" && requested.name.startsWith("bc")) {
+      // bcprov/bcpkix/bcutil 1.79 و 1.81 مصابة بثغرتين CRITICAL (GOST keystream، Name Constraints bypass).
+      useVersion("1.85")
+    }
+    if (requested.group == "com.google.guava" && requested.name == "guava") {
+      // guava ≤33.6 مصابة بثغرة HIGH (إساءة تحكم بالذاكرة عند فك التسلسل).
+      val v = requested.version.orEmpty()
+      // غير مشروط: نرفع أي إصدار قديم، مع الحفاظ على نوع الحزمة.
+      if (!v.startsWith("33.7.2")) {
+        useVersion(if (v.endsWith("-android")) "33.7.2-android" else "33.7.2-jre")
+      }
+    }
+    if (requested.group == "org.apache.commons" && requested.name == "commons-lang3") {
+      // 3.16.0 مصابة بـMODERATE (Uncontrolled Recursion).
+      useVersion("3.18.0")
+    }
+    if (requested.group == "org.apache.httpcomponents" && requested.name == "httpclient") {
+      // 4.5.6 مصابة بـMODERATE (XSS).
+      useVersion("4.5.13")
+    }
+  }
 }
