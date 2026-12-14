@@ -189,7 +189,9 @@ dependencies {
 // فلا ينكسر lint ولا أدوات AGP، مع رفع الحد الأدنى إلى الإصدار المُصلَح.
 configurations.all {
   resolutionStrategy.eachDependency {
-    if (requested.group == "io.netty" && requested.version?.startsWith("4.1.") == true) {
+    // ملاحظة مهمة: Firebase BOM يدير إصدارات netty/guava/bouncycastle، لذلك requested.version
+    // يكون null لهذه التبعيات العابرة. أي شرط على الإصدار لن يتحقق أبداً — لذا القواعد غير مشروطة.
+    if (requested.group == "io.netty" && requested.name.startsWith("netty-")) {
       // netty-handler 4.1.93/4.1.110 مصابة بثغرة CRITICAL (SNI Routing Bypass).
       useVersion("4.1.137.Final")
     }
@@ -200,10 +202,8 @@ configurations.all {
     if (requested.group == "com.google.guava" && requested.name == "guava") {
       // guava ≤33.6 مصابة بثغرة HIGH (إساءة تحكم بالذاكرة عند فك التسلسل).
       val v = requested.version.orEmpty()
-      if (v.startsWith("32.") || v.startsWith("33.0") || v.startsWith("33.1") ||
-        v.startsWith("33.2") || v.startsWith("33.3") || v.startsWith("33.4") ||
-        v.startsWith("33.5") || v.startsWith("33.6")
-      ) {
+      // غير مشروط: نرفع أي إصدار قديم، مع الحفاظ على نوع الحزمة.
+      if (!v.startsWith("33.7.2")) {
         useVersion(if (v.endsWith("-android")) "33.7.2-android" else "33.7.2-jre")
       }
     }
