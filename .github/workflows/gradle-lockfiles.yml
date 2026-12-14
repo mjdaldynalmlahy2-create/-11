@@ -94,9 +94,11 @@ jobs:
             # اطبع سبب الفشل كـannotations: سجلات المهمة نفسها تحتاج صلاحية admin،
             # وبدون هذه الخطوة يبقى سبب الفشل غير مرئي للمراجعة الآلية.
             echo "::error::Gradle lock generation failed with exit code $status."
-            EXCERPT="$(grep -m1 -A 25 -E '^\* What went wrong:|^FAILURE:' "$LOG" || true)"
-            if [ -z "$EXCERPT" ]; then EXCERPT="$(tail -n 30 "$LOG")"; fi
-            while IFS= read -r line; do echo "::error::${line}"; done <<< "$EXCERPT"
+            # GitHub يقبل 10 annotations فقط لكل فحص، فنجمع المقتطف في تعليق واحد
+            # حتى لا تُقتطع الأسطر المهمة (سبب عدم الحلّ يقع بعد "Required by:").
+            EXCERPT="$(sed -n '/What went wrong/,/^\* Try:/p' "$LOG" | head -n 60 | paste -sd ' ' -)"
+            if [ -z "$EXCERPT" ]; then EXCERPT="$(tail -n 30 "$LOG" | paste -sd ' ' -)"; fi
+            echo "::error::${EXCERPT:0:6000}"
             exit "$status"
           fi
           echo "Lock generation succeeded."
