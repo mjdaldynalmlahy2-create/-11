@@ -12,6 +12,7 @@ import com.example.core.common.DateTimeUtils
 import com.example.core.common.MoneyUtils
 import com.example.core.common.SyncMode
 import com.example.core.common.UuidGenerator
+import com.example.core.sync.ExpenseBaseSnapshot
 import com.example.core.database.ActivityLogEntity
 import com.example.core.database.AppDatabase
 import com.example.core.database.AttachmentEntity
@@ -224,6 +225,11 @@ class FamilyExpensesRepository(
 
         val baseMinor = amountMinor
 
+        // Capture the last synced state before the local edit overwrites it, so a
+        // later pull can merge field by field instead of flagging the whole record.
+        val baseSnapshotJson = existing.baseSnapshotJson
+            ?: if (existing.syncState == SyncState.SYNCED) ExpenseBaseSnapshot.of(existing).toJson() else null
+
         val updated = existing.copy(
             itemName = cleanItem,
             itemKey = itemKey,
@@ -241,7 +247,8 @@ class FamilyExpensesRepository(
             version = existing.version + 1L,
             editedManually = true,
             contentSig = ArabicTextUtils.computeContentSig(itemKey, cleanBen, baseMinor, spentAtMillis),
-            syncState = SyncState.PENDING
+            syncState = SyncState.PENDING,
+            baseSnapshotJson = baseSnapshotJson
         )
         expenseDao.upsert(updated)
         val existingAttCount = attachmentDao.getForExpense(expenseId).size
@@ -266,6 +273,9 @@ class FamilyExpensesRepository(
         val settings = prefs.settingsFlow.first()
         val actorName = settings.visitorName.ifBlank { "مدير النظام" }
         ids.forEach { id ->
+            expenseDao.getById(id)?.takeIf { it.syncState == SyncState.SYNCED }?.let {
+                expenseDao.setBaseSnapshotIfAbsent(id, ExpenseBaseSnapshot.of(it).toJson())
+            }
             expenseDao.softDelete(id, now, batchId, now, uid, SyncState.PENDING)
             enqueueSyncOp("EXPENSE", id, SyncOpType.DELETE, "{}")
             insertAudit("EXPENSE", id, AuditAction.DELETE, uid, actorName, """{"batchId":"$batchId"}""")
@@ -279,6 +289,10 @@ class FamilyExpensesRepository(
     suspend fun restoreDeleteBatch(batchId: String): Int = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val uid = remote.currentUserId() ?: "local_owner"
+        val toRestore = expenseDao.getAllIncludingDeletedSync().filter { it.deleteBatchId == batchId }
+        toRestore.filter { it.syncState == SyncState.SYNCED }.forEach {
+            expenseDao.setBaseSnapshotIfAbsent(it.id, ExpenseBaseSnapshot.of(it).toJson())
+        }
         val restored = expenseDao.restoreBatch(batchId, now, uid, SyncState.PENDING)
         val all = expenseDao.getAllActiveSync().filter { it.updatedAt == now }
         all.forEach { enqueueSyncOp("EXPENSE", it.id, SyncOpType.RESTORE, "{}") }
@@ -290,6 +304,9 @@ class FamilyExpensesRepository(
     suspend fun restoreExpense(id: String) = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val uid = remote.currentUserId() ?: "local_owner"
+        expenseDao.getById(id)?.takeIf { it.syncState == SyncState.SYNCED }?.let {
+            expenseDao.setBaseSnapshotIfAbsent(id, ExpenseBaseSnapshot.of(it).toJson())
+        }
         expenseDao.restore(id, now, uid, SyncState.PENDING)
         enqueueSyncOp("EXPENSE", id, SyncOpType.RESTORE, "{}")
         recalculateAllConsumption()
@@ -829,7 +846,10 @@ class FamilyExpensesRepository(
                 updatedAt = now,
                 updatedBy = uid,
                 syncState = SyncState.PENDING,
-                conflictPayloadJson = null
+                conflictPayloadJson = null,
+                // The remote document is now the common ancestor, so the next pull
+                // merges against it instead of re-reporting this record.
+                baseSnapshotJson = ExpenseBaseSnapshot.fromConflictPayload(obj).toJson()
             )
         } else {
             val itemName = obj.optString("itemName", exp.itemName)
@@ -852,6 +872,7 @@ class FamilyExpensesRepository(
                 updatedAt = now,
                 syncState = SyncState.SYNCED,
                 conflictPayloadJson = null,
+                baseSnapshotJson = null,
                 contentSig = ArabicTextUtils.computeContentSig(itemKey, ben, amt, spentAt)
             )
         }
