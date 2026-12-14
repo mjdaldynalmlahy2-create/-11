@@ -58,7 +58,7 @@ class RoomTypeConverters {
         CurrencyRateEntity::class,
         IgnoreCorrectionEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(RoomTypeConverters::class)
