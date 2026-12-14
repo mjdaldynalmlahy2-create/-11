@@ -1,9 +1,14 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,29 +16,31 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,33 +48,56 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.example.core.audio.LocalSoundManager
+import com.example.core.audio.SoundEvent
 import com.example.core.common.AppUserSettings
+import com.example.core.common.ArabicTextUtils
 import com.example.core.common.CategoryIconMapper
 import com.example.core.common.DateTimeUtils
 import com.example.core.common.ExpenseDisplayMode
 import com.example.core.common.MoneyUtils
 import com.example.core.database.ExpenseEntity
 import com.example.core.database.ItemBudgetEntity
-import com.example.core.database.NoteType
 import com.example.domain.BudgetCalculator
-import com.example.domain.ReportsEngine
+import com.example.domain.BudgetHealthStatus
+import com.example.ui.components.AnimatedProgressFillBar
 import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.DateRangeScopeChip
 import com.example.ui.components.ExpenseDisplayModeBar
 import com.example.ui.components.LiquidBudgetCell
-import com.example.ui.components.MonthlyBarsComparisonView
-import com.example.ui.components.renderExpensesByDisplayMode
+import com.example.ui.components.LuxuryExpandableSection
+import com.example.ui.components.staggeredReveal
+import com.example.ui.components.tactileCardInteractive
+import com.example.ui.icons.AppIcons
 import com.example.ui.theme.AppThemes
 import com.example.ui.viewmodel.CategoryAggregation
 import com.example.ui.viewmodel.DateRangeFilter
-import com.example.ui.icons.AppIcons
 
+private enum class CategorySortOrder(val label: String) {
+    HIGHEST("الأعلى مبلغاً"),
+    MOST_FREQUENT("الأكثر عمليات"),
+    RECENT("الأحدث"),
+    LOWEST("الأقل مبلغاً"),
+    ALPHABETICAL("أبجدياً")
+}
+
+private data class EnrichedCategoryRow(
+    val aggregation: CategoryAggregation,
+    val displayTotalMinor: Long,
+    val displayCount: Int,
+    val displayPercent: Double,
+    val subCategories: List<Pair<String, Int>>
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CategoriesScreen(
     settings: AppUserSettings,
@@ -75,7 +105,9 @@ fun CategoriesScreen(
     scopedExpenses: List<ExpenseEntity>,
     budgets: List<ItemBudgetEntity>,
     showHidden: Boolean,
+    gridColumns: Int = 2,
     dateRangeFilter: DateRangeFilter = DateRangeFilter(),
+    onDisplayModeChange: (ExpenseDisplayMode) -> Unit = {},
     onOpenDateRangePicker: () -> Unit = {},
     onClearDateRange: () -> Unit = {},
     onToggleShowHidden: () -> Unit,
@@ -84,6 +116,8 @@ fun CategoriesScreen(
     onOpenCategoryDetail: (String) -> Unit,
     onMessage: (String) -> Unit = {}
 ) {
+    val sound = LocalSoundManager.current
+    val haptics = LocalHapticFeedback.current
     val isOwner = settings.activeRole == "OWNER"
     val canManageBudgets = isOwner || settings.activeFamilyId.isBlank()
     val useArabic = settings.useArabicDigits
@@ -93,6 +127,13 @@ fun CategoriesScreen(
         settings.selectedMonthsSet.size.coerceAtLeast(1)
     }
 
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedSubCategoryFilter by remember { mutableStateOf<String?>(null) }
+    var onlyExceededBudget by remember { mutableStateOf(false) }
+    var sortOrder by remember { mutableStateOf(CategorySortOrder.HIGHEST) }
+    var filtersExpanded by remember { mutableStateOf(false) }
+    var editingBudgetCat by remember { mutableStateOf<CategoryAggregation?>(null) }
+
     val exceededSummary = remember(scopedExpenses, budgets, monthsMult) {
         BudgetCalculator.calculateExceededSummary(
             expensesInScope = scopedExpenses,
@@ -101,7 +142,88 @@ fun CategoriesScreen(
         )
     }
 
-    var editingBudgetCat by remember { mutableStateOf<CategoryAggregation?>(null) }
+    // Distinct sub-categories ("الأصناف") across all expenses in scope
+    val availableSubCategories = remember(scopedExpenses) {
+        scopedExpenses
+            .map { exp ->
+                exp.categoryGroup.trim().ifBlank { CategoryIconMapper.inferCategoryGroup(exp.itemName) }
+            }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key to it.value }
+    }
+
+    val expensesByItemKey = remember(scopedExpenses) {
+        scopedExpenses.groupBy { it.itemKey }
+    }
+
+    val filteredRows = remember(
+        categories,
+        expensesByItemKey,
+        searchQuery,
+        selectedSubCategoryFilter,
+        onlyExceededBudget,
+        sortOrder
+    ) {
+        val normQuery = ArabicTextUtils.normalizeArabic(searchQuery)
+        val matched = categories.mapNotNull { cat ->
+            val itemExps = expensesByItemKey[cat.itemKey].orEmpty()
+            val subCounts = itemExps
+                .map { exp -> exp.categoryGroup.trim().ifBlank { CategoryIconMapper.inferCategoryGroup(exp.itemName) } }
+                .groupingBy { it }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .map { it.key to it.value }
+
+            val subMatchExps = if (selectedSubCategoryFilter != null) {
+                itemExps.filter { exp ->
+                    exp.categoryGroup.trim().ifBlank { CategoryIconMapper.inferCategoryGroup(exp.itemName) } == selectedSubCategoryFilter
+                }
+            } else itemExps
+
+            if (selectedSubCategoryFilter != null && subMatchExps.isEmpty()) return@mapNotNull null
+
+            if (onlyExceededBudget && cat.budgetEval?.status != BudgetHealthStatus.DANGER) return@mapNotNull null
+
+            val queryOk = normQuery.isBlank() ||
+                ArabicTextUtils.normalizeArabic(cat.displayName).contains(normQuery) ||
+                subCounts.any { (sub, _) -> ArabicTextUtils.normalizeArabic(sub).contains(normQuery) }
+            if (!queryOk) return@mapNotNull null
+
+            val effectiveTotal = if (selectedSubCategoryFilter != null) subMatchExps.sumOf { it.amountMinor } else cat.totalMinor
+            val effectiveCount = if (selectedSubCategoryFilter != null) subMatchExps.size else cat.count
+            EnrichedCategoryRow(
+                aggregation = cat,
+                displayTotalMinor = effectiveTotal,
+                displayCount = effectiveCount,
+                displayPercent = cat.percentOfScope,
+                subCategories = subCounts
+            )
+        }
+        val sliceTotal = matched.sumOf { it.displayTotalMinor }.coerceAtLeast(1L).toDouble()
+        val withRecalculatedPct = if (selectedSubCategoryFilter != null) {
+            matched.map { it.copy(displayPercent = (it.displayTotalMinor.toDouble() / sliceTotal) * 100.0) }
+        } else matched
+
+        when (sortOrder) {
+            CategorySortOrder.HIGHEST -> withRecalculatedPct.sortedByDescending { it.displayTotalMinor }
+            CategorySortOrder.LOWEST -> withRecalculatedPct.sortedBy { it.displayTotalMinor }
+            CategorySortOrder.MOST_FREQUENT -> withRecalculatedPct.sortedByDescending { it.displayCount }
+            CategorySortOrder.RECENT -> withRecalculatedPct.sortedByDescending { it.aggregation.lastSpentAt }
+            CategorySortOrder.ALPHABETICAL -> withRecalculatedPct.sortedBy { it.aggregation.displayName }
+        }
+    }
+
+    val filteredTotalMinor = remember(filteredRows) { filteredRows.sumOf { it.displayTotalMinor } }
+    val filteredOpsCount = remember(filteredRows) { filteredRows.sumOf { it.displayCount } }
+    val activeFilterCount = listOfNotNull(
+        selectedSubCategoryFilter,
+        if (onlyExceededBudget) "exceeded" else null,
+        if (sortOrder != CategorySortOrder.HIGHEST) sortOrder.name else null
+    ).size
 
     LazyColumn(
         modifier = Modifier
@@ -116,13 +238,23 @@ fun CategoriesScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "الأصناف (${MoneyUtils.formatCount(categories.size, useArabic)})",
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "البنود (${MoneyUtils.formatCount(filteredRows.size, useArabic)})",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${MoneyUtils.formatAmount(filteredTotalMinor, useArabic)} • ${MoneyUtils.formatCount(filteredOpsCount, useArabic)} عملية",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 DateRangeScopeChip(
                     dateRange = dateRangeFilter,
                     useArabicDigits = useArabic,
@@ -131,25 +263,157 @@ fun CategoriesScreen(
                     compact = true
                 )
                 if (isOwner) {
-                    IconButton(onClick = onToggleShowHidden) {
+                    IconButton(onClick = {
+                        sound?.play(SoundEvent.TAP)
+                        onToggleShowHidden()
+                    }) {
                         Icon(
                             imageVector = if (showHidden) AppIcons.Visibility else AppIcons.VisibilityOff,
-                            contentDescription = if (showHidden) "إخفاء المخفية" else "عرض المخفية"
+                            contentDescription = if (showHidden) "إخفاء البنود المخفية" else "عرض البنود المخفية"
                         )
                     }
                 }
             }
         }
 
-        if (exceededSummary.second > 0) {
+        // Search + Display Modes + Collapsible Filters Section
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("ابحث عن بند أو صنف (مثال: خضروات، طماط)...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = if (searchQuery.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "مسح البحث")
+                            }
+                        }
+                    } else null,
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("categories_search_input")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (selectedSubCategoryFilter != null) "الصنف: $selectedSubCategoryFilter" else "طريقة العرض",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    ExpenseDisplayModeBar(
+                        currentMode = settings.expenseDisplayMode,
+                        onModeChange = onDisplayModeChange,
+                        compactIconOnly = true
+                    )
+                }
+
+                LuxuryExpandableSection(
+                    expanded = filtersExpanded,
+                    title = "تصفية الأصناف والفرز",
+                    subtitle = if (selectedSubCategoryFilter != null) "المحدد: $selectedSubCategoryFilter" else "تصفية حسب الصنف أو تجاوز الميزانية أو الترتيب",
+                    badgeText = if (activeFilterCount > 0) MoneyUtils.formatCount(activeFilterCount, useArabic) else null,
+                    icon = AppIcons.Tune,
+                    headerTestTag = "categories_filter_toggle",
+                    contentTestTag = "categories_filter_panel",
+                    onToggle = { filtersExpanded = !filtersExpanded }
+                ) {
+                    if (availableSubCategories.isNotEmpty()) {
+                        Text(
+                            text = "حسب الصنف:",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = selectedSubCategoryFilter == null,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    sound?.play(SoundEvent.TAP)
+                                    selectedSubCategoryFilter = null
+                                },
+                                label = { Text("كل الأصناف") }
+                            )
+                            availableSubCategories.forEach { (subName, subCount) ->
+                                val isSel = selectedSubCategoryFilter == subName
+                                FilterChip(
+                                    selected = isSel,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        sound?.play(if (isSel) SoundEvent.TOGGLE_OFF else SoundEvent.TOGGLE_ON)
+                                        selectedSubCategoryFilter = if (isSel) null else subName
+                                    },
+                                    label = { Text("$subName (${MoneyUtils.formatCount(subCount, useArabic)})") }
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "الترتيب والحالة:",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CategorySortOrder.entries.forEach { order ->
+                            FilterChip(
+                                selected = sortOrder == order,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    sound?.play(SoundEvent.TAP)
+                                    sortOrder = order
+                                },
+                                label = { Text(order.label) }
+                            )
+                        }
+                        if (exceededSummary.second > 0) {
+                            FilterChip(
+                                selected = onlyExceededBudget,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    sound?.play(if (onlyExceededBudget) SoundEvent.TOGGLE_OFF else SoundEvent.TOGGLE_ON)
+                                    onlyExceededBudget = !onlyExceededBudget
+                                },
+                                label = { Text("🚨 متجاوز الميزانية فقط") }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (exceededSummary.second > 0 && !onlyExceededBudget) {
             item {
                 Surface(
                     color = AppThemes.DangerRed.copy(alpha = 0.14f),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            sound?.play(SoundEvent.TAP)
+                            onlyExceededBudget = true
+                        }
                 ) {
                     Text(
-                        text = "🚨 تجاوزات الميزانيات (${exceededSummary.second} صنف): ${MoneyUtils.formatAmount(exceededSummary.first, useArabic)}",
+                        text = "🚨 تجاوزات الميزانيات (${MoneyUtils.formatCount(exceededSummary.second, useArabic)} بند): ${MoneyUtils.formatAmount(exceededSummary.first, useArabic)}",
                         color = AppThemes.DangerRed,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(14.dp)
@@ -158,7 +422,7 @@ fun CategoriesScreen(
             }
         }
 
-        if (categories.isEmpty()) {
+        if (filteredRows.isEmpty()) {
             item {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(32.dp),
@@ -166,82 +430,101 @@ fun CategoriesScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = if (dateRangeFilter.isActive) "لا توجد أصناف في التاريخ المحدد" else "لا توجد أصناف مسجلة بعد",
+                        text = if (dateRangeFilter.isActive || selectedSubCategoryFilter != null || searchQuery.isNotBlank())
+                            "لا توجد بنود مطابقة للتصفية"
+                        else "لا توجد بنود مسجلة بعد",
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (dateRangeFilter.isActive) {
-                        TextButton(onClick = onClearDateRange) {
-                            Text("عرض كل التواريخ")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (selectedSubCategoryFilter != null || onlyExceededBudget || searchQuery.isNotBlank()) {
+                            TextButton(onClick = {
+                                selectedSubCategoryFilter = null
+                                onlyExceededBudget = false
+                                searchQuery = ""
+                            }) { Text("مسح الفلاتر") }
+                        }
+                        if (dateRangeFilter.isActive) {
+                            TextButton(onClick = onClearDateRange) { Text("عرض كل التواريخ") }
                         }
                     }
                 }
             }
         } else {
-            items(categories, key = { it.itemKey }) { cat ->
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenCategoryDetail(cat.itemKey) }
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+            when (settings.expenseDisplayMode) {
+                ExpenseDisplayMode.GRID, ExpenseDisplayMode.MEDIUM_GRID -> {
+                    val isMedium = settings.expenseDisplayMode == ExpenseDisplayMode.MEDIUM_GRID
+                    val rows = filteredRows.chunked(gridColumns.coerceAtLeast(2))
+                    itemsIndexed(rows, key = { idx, chunk -> "cat_grid_${chunk.first().aggregation.itemKey}_$idx" }) { rowIdx, rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                CategoryIconBadge(
-                                    itemName = cat.displayName,
-                                    size = 44.dp,
-                                    shape = RoundedCornerShape(14.dp)
+                            rowItems.forEachIndexed { colIdx, row ->
+                                CategoryGridCard(
+                                    row = row,
+                                    isMedium = isMedium,
+                                    useArabic = useArabic,
+                                    canManageBudgets = canManageBudgets,
+                                    revealIndex = rowIdx * gridColumns + colIdx,
+                                    onClick = { onOpenCategoryDetail(row.aggregation.itemKey) },
+                                    onEditBudget = { editingBudgetCat = row.aggregation },
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(
-                                        text = cat.displayName + if (cat.isHidden) " (مخفي)" else "",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "${MoneyUtils.formatCount(cat.count, useArabic)} عملية • ${"%.1f".format(cat.percentOfScope)}%",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
                             }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    MoneyUtils.formatAmount(cat.totalMinor, useArabic),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Row {
-                                    if (canManageBudgets) {
-                                        IconButton(onClick = { editingBudgetCat = cat }) {
-                                            Icon(Icons.Default.Edit, contentDescription = "تعديل الميزانية")
-                                        }
-                                    }
-                                    if (isOwner) {
-                                        IconButton(onClick = { onToggleHideCategory(cat.itemKey) }) {
-                                            Icon(
-                                                imageVector = if (cat.isHidden) AppIcons.Visibility else AppIcons.VisibilityOff,
-                                                contentDescription = "إخفاء أو إظهار الصنف"
-                                            )
-                                        }
-                                    }
-                                }
+                            if (rowItems.size < gridColumns) {
+                                repeat(gridColumns - rowItems.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
-
-                        cat.budgetEval?.let { eval ->
-                            LiquidBudgetCell(evaluation = eval, useArabicDigits = useArabic)
+                    }
+                }
+                ExpenseDisplayMode.COMPACT_TABLE -> {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("البند", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.3f))
+                                Text("الأصناف / العمليات", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Text("الإجمالي", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            }
                         }
+                    }
+                    itemsIndexed(filteredRows, key = { _, row -> "tbl_${row.aggregation.itemKey}" }) { index, row ->
+                        CategoryTableRowCard(
+                            row = row,
+                            isEven = index % 2 == 0,
+                            useArabic = useArabic,
+                            onClick = { onOpenCategoryDetail(row.aggregation.itemKey) }
+                        )
+                    }
+                }
+                ExpenseDisplayMode.TIMELINE -> {
+                    itemsIndexed(filteredRows, key = { _, row -> "tl_${row.aggregation.itemKey}" }) { index, row ->
+                        CategoryTimelineCard(
+                            row = row,
+                            useArabic = useArabic,
+                            revealIndex = index,
+                            onClick = { onOpenCategoryDetail(row.aggregation.itemKey) }
+                        )
+                    }
+                }
+                ExpenseDisplayMode.DETAILED_LIST -> {
+                    itemsIndexed(filteredRows, key = { _, row -> row.aggregation.itemKey }) { index, row ->
+                        CategoryDetailedCard(
+                            row = row,
+                            useArabic = useArabic,
+                            isOwner = isOwner,
+                            canManageBudgets = canManageBudgets,
+                            revealIndex = index,
+                            onClick = { onOpenCategoryDetail(row.aggregation.itemKey) },
+                            onEditBudget = { editingBudgetCat = row.aggregation },
+                            onToggleHide = { onToggleHideCategory(row.aggregation.itemKey) }
+                        )
                     }
                 }
             }
@@ -251,9 +534,7 @@ fun CategoriesScreen(
 
     editingBudgetCat?.let { cat ->
         var budgetMajorText by remember(cat) {
-            mutableStateOf(
-                cat.budgetEval?.let { (it.effectiveBudgetMinor / (100L * monthsMult)).toString() } ?: ""
-            )
+            mutableStateOf(cat.budgetEval?.let { (it.effectiveBudgetMinor / (100L * monthsMult)).toString() } ?: "")
         }
         AlertDialog(
             onDismissRequest = { editingBudgetCat = null },
@@ -270,6 +551,7 @@ fun CategoriesScreen(
             },
             confirmButton = {
                 Button(onClick = {
+                    sound?.play(SoundEvent.TAP)
                     val trimmed = budgetMajorText.trim()
                     val minor = if (trimmed.isEmpty()) 0L else MoneyUtils.parseAmountToMinor(trimmed)
                     if (minor == null) {
@@ -287,204 +569,324 @@ fun CategoriesScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CategoryDetailScreen(
-    itemKey: String,
-    allExpenses: List<ExpenseEntity>,
-    budget: ItemBudgetEntity?,
-    canEdit: Boolean,
-    useArabicDigits: Boolean,
-    displayMode: ExpenseDisplayMode = ExpenseDisplayMode.DETAILED_LIST,
-    showHijri: Boolean = false,
-    gridColumns: Int = 2,
-    dateRangeFilter: DateRangeFilter = DateRangeFilter(),
-    onOpenDateRangePicker: () -> Unit = {},
-    onClearDateRange: () -> Unit = {},
-    onDisplayModeChange: (ExpenseDisplayMode) -> Unit = {},
-    onBack: () -> Unit,
-    onSaveBudget: (String, String, Long) -> Unit,
-    onOpenExpenseDetail: (String) -> Unit,
-    onAddCategoryNote: (String, NoteType, String?, String?) -> Unit,
-    onMessage: (String) -> Unit = {}
+private fun CategoryDetailedCard(
+    row: EnrichedCategoryRow,
+    useArabic: Boolean,
+    isOwner: Boolean,
+    canManageBudgets: Boolean,
+    revealIndex: Int,
+    onClick: () -> Unit,
+    onEditBudget: () -> Unit,
+    onToggleHide: () -> Unit
 ) {
-    var sortHighest by remember { mutableStateOf(false) }
-    val matching = remember(allExpenses, itemKey, sortHighest) {
-        val base = allExpenses.filter { it.itemKey == itemKey }
-        if (sortHighest) base.sortedByDescending { it.amountMinor } else base.sortedByDescending { it.spentAt }
-    }
-    val displayName = matching.firstOrNull()?.itemName ?: itemKey
-    val totalMinor = remember(matching) { matching.sumOf { it.amountMinor } }
-    val avgMinor = if (matching.isNotEmpty()) totalMinor / matching.size else 0L
-    val monthlyBreakdown = remember(matching) { ReportsEngine.computeMonthlyComparison(matching)?.months ?: emptyList() }
-    var noteInput by remember { mutableStateOf("") }
-    var budgetText by remember(budget) { mutableStateOf(budget?.let { (it.monthlyBudgetMinor / 100L).toString() } ?: "") }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CategoryIconBadge(
-                            itemName = displayName,
-                            size = 34.dp,
-                            shape = RoundedCornerShape(10.dp),
-                            showEmojiCorner = false
-                        )
-                        Text(displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
-                    }
-                }
-            )
-        }
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                DateRangeScopeChip(
-                    dateRange = dateRangeFilter,
-                    useArabicDigits = useArabicDigits,
-                    onOpenPicker = onOpenDateRangePicker,
-                    onClear = onClearDateRange,
-                    fillWidth = true
-                )
-            }
-
-            item {
-                Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("إجمالي الصرف: ${MoneyUtils.formatAmount(totalMinor, useArabicDigits)}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text("عدد العمليات: ${MoneyUtils.formatCount(matching.size, useArabicDigits)} • المتوسط: ${MoneyUtils.formatAmount(avgMinor, useArabicDigits)}")
-                        if (matching.isNotEmpty()) {
-                            val latest = matching.maxByOrNull { it.spentAt } ?: matching.first()
-                            Text("آخر شراء: ${DateTimeUtils.formatOfficialArabicDate(latest.spentAt, useArabicDigits)}")
-                        }
-                    }
-                }
-            }
-
-            if (canEdit) {
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = budgetText,
-                            onValueChange = { budgetText = it },
-                            label = { Text("الميزانية الشهرية") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Button(onClick = {
-                            val trimmed = budgetText.trim()
-                            val minor = if (trimmed.isEmpty()) 0L else MoneyUtils.parseAmountToMinor(trimmed)
-                            if (minor == null) {
-                                onMessage("⚠️ أدخل رقماً صحيحاً للميزانية")
-                            } else {
-                                onSaveBudget(itemKey, displayName, minor)
-                            }
-                        }) { Text("حفظ") }
-                    }
-                }
-            }
-
-            if (monthlyBreakdown.isNotEmpty()) {
-                item {
-                    Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("الإنفاق الشهري لهذا الصنف", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            MonthlyBarsComparisonView(monthlyBreakdown, useArabicDigits)
-                        }
-                    }
-                }
-            }
-
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = noteInput,
-                        onValueChange = { noteInput = it },
-                        label = { Text("ملاحظة ميدانية عن الصنف") },
-                        modifier = Modifier.weight(1f)
+    val cat = row.aggregation
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .staggeredReveal(revealIndex, "categories_list")
+            .tactileCardInteractive(onClick = onClick)
+            .testTag("category_card_${cat.itemKey}")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    CategoryIconBadge(
+                        itemName = cat.displayName,
+                        categoryGroup = row.subCategories.firstOrNull()?.first.orEmpty(),
+                        size = 44.dp,
+                        shape = RoundedCornerShape(14.dp)
                     )
-                    Button(onClick = {
-                        if (noteInput.isNotBlank()) {
-                            onAddCategoryNote(noteInput, NoteType.FIELD, null, itemKey)
-                            noteInput = ""
-                        } else {
-                            onMessage("⚠️ يرجى كتابة الملاحظة أولاً")
-                        }
-                    }) { Text("إرسال") }
-                }
-            }
-
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "العمليات (${MoneyUtils.formatCount(matching.size, useArabicDigits)})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterChip(
-                        selected = sortHighest,
-                        onClick = { sortHighest = !sortHighest },
-                        label = { Text(if (sortHighest) "الأعلى ⇅" else "الأحدث ⇅") }
-                    )
-                    ExpenseDisplayModeBar(
-                        currentMode = displayMode,
-                        onModeChange = onDisplayModeChange,
-                        compactIconOnly = true
-                    )
-                }
-            }
-
-            if (matching.isEmpty()) {
-                item {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Spacer(Modifier.width(10.dp))
+                    Column {
                         Text(
-                            text = if (dateRangeFilter.isActive) "لا توجد عمليات لهذا الصنف في التاريخ المحدد" else "لا توجد عمليات مسجلة لهذا الصنف",
+                            text = cat.displayName + if (cat.isHidden) " (مخفي)" else "",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${MoneyUtils.formatCount(row.displayCount, useArabic)} عملية • ${"%.1f".format(row.displayPercent)}%",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (dateRangeFilter.isActive) {
-                            TextButton(onClick = onClearDateRange) {
-                                Text("عرض كل التواريخ")
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = MoneyUtils.formatAmount(row.displayTotalMinor, useArabic),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row {
+                        if (canManageBudgets) {
+                            IconButton(onClick = onEditBudget, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.Edit, contentDescription = "تعديل الميزانية", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        if (isOwner) {
+                            IconButton(onClick = onToggleHide, modifier = Modifier.size(36.dp)) {
+                                Icon(
+                                    imageVector = if (cat.isHidden) AppIcons.Visibility else AppIcons.VisibilityOff,
+                                    contentDescription = "إخفاء أو إظهار البند",
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
                 }
-            } else {
-                renderExpensesByDisplayMode(
-                    expenses = matching,
-                    displayMode = displayMode,
-                    useArabicDigits = useArabicDigits,
-                    showHijri = showHijri,
-                    revealScopeKey = "cat_$itemKey",
-                    onOpenDetail = onOpenExpenseDetail,
-                    gridColumns = gridColumns
+            }
+
+            if (row.subCategories.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    row.subCategories.take(4).forEach { (sub, cnt) ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+                        ) {
+                            Text(
+                                text = "$sub (${MoneyUtils.formatCount(cnt, useArabic)})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    if (row.subCategories.size > 4) {
+                        Text(
+                            text = "+${MoneyUtils.formatCount(row.subCategories.size - 4, useArabic)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+
+            AnimatedProgressFillBar(
+                fraction = (row.displayPercent / 100.0).toFloat(),
+                color = MaterialTheme.colorScheme.primary,
+                height = 6.dp
+            )
+
+            cat.budgetEval?.let { eval ->
+                LiquidBudgetCell(evaluation = eval, useArabicDigits = useArabic)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryGridCard(
+    row: EnrichedCategoryRow,
+    isMedium: Boolean,
+    useArabic: Boolean,
+    canManageBudgets: Boolean,
+    revealIndex: Int,
+    onClick: () -> Unit,
+    onEditBudget: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cat = row.aggregation
+    Card(
+        shape = RoundedCornerShape(if (isMedium) 18.dp else 16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)),
+        modifier = modifier
+            .staggeredReveal(revealIndex, "categories_grid")
+            .tactileCardInteractive(onClick = onClick)
+            .testTag("category_card_${cat.itemKey}")
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CategoryIconBadge(
+                    itemName = cat.displayName,
+                    categoryGroup = row.subCategories.firstOrNull()?.first.orEmpty(),
+                    size = if (isMedium) 40.dp else 36.dp,
+                    shape = RoundedCornerShape(12.dp)
+                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                ) {
+                    Text(
+                        text = "${"%.0f".format(row.displayPercent)}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Text(
+                text = cat.displayName,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = MoneyUtils.formatAmount(row.displayTotalMinor, useArabic),
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${MoneyUtils.formatCount(row.displayCount, useArabic)} عملية • ${MoneyUtils.formatCount(row.subCategories.size, useArabic)} صنف",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (isMedium && row.subCategories.isNotEmpty()) {
+                Text(
+                    text = row.subCategories.take(2).joinToString(" • ") { it.first },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            AnimatedProgressFillBar(
+                fraction = (row.displayPercent / 100.0).toFloat(),
+                color = MaterialTheme.colorScheme.primary,
+                height = 5.dp
+            )
+            if (canManageBudgets && cat.budgetEval != null) {
+                Text(
+                    text = cat.budgetEval.statusText(useArabic),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = when (cat.budgetEval.status) {
+                        BudgetHealthStatus.SAFE -> AppThemes.SafeGreen
+                        BudgetHealthStatus.WARNING -> AppThemes.WarnAmber
+                        BudgetHealthStatus.DANGER -> AppThemes.DangerRed
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable { onEditBudget() }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryTimelineCard(
+    row: EnrichedCategoryRow,
+    useArabic: Boolean,
+    revealIndex: Int,
+    onClick: () -> Unit
+) {
+    val cat = row.aggregation
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .staggeredReveal(revealIndex, "categories_tl")
+            .testTag("category_card_${cat.itemKey}"),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(24.dp)) {
+            Box(modifier = Modifier.width(2.dp).height(14.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)))
+            Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+            Box(modifier = Modifier.width(2.dp).height(14.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)))
+        }
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+            modifier = Modifier.weight(1f).tactileCardInteractive(onClick = onClick)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CategoryIconBadge(itemName = cat.displayName, size = 38.dp, shape = RoundedCornerShape(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(cat.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = "${DateTimeUtils.formatShortArabicDate(cat.lastSpentAt, useArabic)} • ${row.subCategories.take(2).joinToString("، ") { it.first }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(MoneyUtils.formatAmount(row.displayTotalMinor, useArabic), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                    Text("${"%.1f".format(row.displayPercent)}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryTableRowCard(
+    row: EnrichedCategoryRow,
+    isEven: Boolean,
+    useArabic: Boolean,
+    onClick: () -> Unit
+) {
+    val cat = row.aggregation
+    Surface(
+        color = if (isEven) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .tactileCardInteractive(onClick = onClick)
+            .testTag("category_card_${cat.itemKey}")
+    ) {
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = cat.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1.3f)
+                )
+                Text(
+                    text = "${MoneyUtils.formatCount(row.subCategories.size, useArabic)} صنف • ${MoneyUtils.formatCount(row.displayCount, useArabic)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = MoneyUtils.formatNumber(row.displayTotalMinor, useArabic),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
         }
     }
 }

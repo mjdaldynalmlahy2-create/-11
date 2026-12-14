@@ -17,6 +17,8 @@ import com.example.BuildConfig
 import com.example.FamilyExpensesApp
 import com.example.MainActivity
 import com.example.R
+import com.example.core.ai.AiConversationSession
+import com.example.core.ai.AiConversationStore
 import com.example.core.ai.AiCustomizationProposal
 import com.example.core.ai.AiResponseMode
 import com.example.core.ai.AppCustomizationPatch
@@ -27,6 +29,7 @@ import com.example.core.audio.SoundManager
 import com.example.core.common.AppUserSettings
 import com.example.core.common.ArabicTextUtils
 import com.example.core.common.AttachmentManager
+import com.example.core.common.CategoryIconMapper
 import com.example.core.common.CustomQuickButton
 import com.example.core.common.DateTimeUtils
 import com.example.core.common.ExpenseDisplayMode
@@ -308,9 +311,16 @@ class MainViewModel(
     val migrationReport: StateFlow<MigrationReconciliationReport?> = _migrationReport.asStateFlow()
 
     private val aiService = AppCustomizerAiService()
+    private val aiHistoryStore = AiConversationStore(appContext)
 
     private val _aiUiState = MutableStateFlow<AiUiState>(AiUiState.Idle)
     val aiUiState: StateFlow<AiUiState> = _aiUiState.asStateFlow()
+
+    private val _aiSessions = MutableStateFlow(aiHistoryStore.loadSessions())
+    val aiSessions: StateFlow<List<AiConversationSession>> = _aiSessions.asStateFlow()
+
+    private val _activeAiSessionId = MutableStateFlow<String?>(null)
+    val activeAiSessionId: StateFlow<String?> = _activeAiSessionId.asStateFlow()
 
     private val _aiMessages = MutableStateFlow<List<AiChatMessage>>(emptyList())
     val aiMessages: StateFlow<List<AiChatMessage>> = _aiMessages.asStateFlow()
@@ -2422,26 +2432,34 @@ class MainViewModel(
         }
         val clean = prompt.trim()
         if (clean.isBlank()) {
-            emitSnackbar("⚠️ اكتب ما تريد تعديله أو إضافته أولاً")
+            emitSnackbar("⚠️ اكتب طلبك أو سؤالك أولاً")
             return
         }
         if (_aiUiState.value is AiUiState.Loading) return
 
+        val sessionId = _activeAiSessionId.value ?: java.util.UUID.randomUUID().toString().also {
+            _activeAiSessionId.value = it
+        }
         val historyPairs = _aiMessages.value.map { (if (it.isUser) "المستخدم" else "المساعد") to it.text }
         _aiMessages.value = _aiMessages.value + AiChatMessage(isUser = true, text = clean)
+        persistActiveAiSession(sessionId, _aiMessages.value)
         _aiUiState.value = AiUiState.Loading
         _pendingAiProposal.value = null
 
+        val workspaceSummary = buildAiWorkspaceSummary(currentSettings)
+
         viewModelScope.launch {
-            aiService.requestCustomization(clean, currentSettings, historyPairs)
+            aiService.requestCustomization(clean, currentSettings, historyPairs, workspaceSummary)
                 .onSuccess { proposal ->
                     _aiUiState.value = AiUiState.Success(proposal)
-                    _aiMessages.value = _aiMessages.value + AiChatMessage(
+                    val updatedMsgs = _aiMessages.value + AiChatMessage(
                         isUser = false,
                         text = proposal.replyArabic,
                         summaryBullets = proposal.summaryBullets,
                         aiStudioPrompt = proposal.aiStudioPrompt
                     )
+                    _aiMessages.value = updatedMsgs
+                    persistActiveAiSession(sessionId, updatedMsgs)
                     if (proposal.mode == AiResponseMode.APP_CUSTOMIZE && proposal.patch != null) {
                         _pendingAiProposal.value = proposal
                     }
@@ -2449,12 +2467,68 @@ class MainViewModel(
                 .onFailure { err ->
                     val errMsg = err.localizedMessage ?: "تعذر الاتصال بالذكاء الاصطناعي"
                     _aiUiState.value = AiUiState.Error(errMsg)
-                    _aiMessages.value = _aiMessages.value + AiChatMessage(
+                    val updatedMsgs = _aiMessages.value + AiChatMessage(
                         isUser = false,
                         text = "⚠️ $errMsg"
                     )
+                    _aiMessages.value = updatedMsgs
+                    persistActiveAiSession(sessionId, updatedMsgs)
                 }
         }
+    }
+
+    private fun persistActiveAiSession(sessionId: String, msgs: List<AiChatMessage>) {
+        if (msgs.isEmpty()) return
+        val firstUserTitle = msgs.firstOrNull { it.isUser }?.text?.trim()?.take(40).orEmpty()
+            .ifBlank { "محادثة ذكية" }
+        val session = AiConversationSession(
+            id = sessionId,
+            title = firstUserTitle,
+            updatedAtMillis = System.currentTimeMillis(),
+            messages = msgs
+        )
+        _aiSessions.value = aiHistoryStore.upsertSession(session)
+    }
+
+    private fun buildAiWorkspaceSummary(currentSettings: AppUserSettings): String {
+        val active = allActiveExpenses.value
+        val scoped = scopedExpenses.value
+        val useArabic = currentSettings.useArabicDigits
+        val currentYm = DateTimeUtils.yearMonthKey(System.currentTimeMillis())
+        val currentMonthTotal = active.filter { DateTimeUtils.yearMonthKey(it.spentAt) == currentYm }.sumOf { it.amountMinor }
+        val totalScoped = scoped.sumOf { it.amountMinor }
+
+        val topItems = scoped.groupBy { it.itemName.ifBlank { "بند" } }
+            .entries
+            .map { (name, list) -> Triple(name, list.sumOf { it.amountMinor }, list.size) }
+            .sortedByDescending { it.second }
+            .take(5)
+            .joinToString(" | ") { (n, sum, cnt) -> "$n: ${MoneyUtils.formatAmount(sum, useArabic)} ($cnt)" }
+            .ifBlank { "لا يوجد" }
+
+        val topSubCats = scoped.groupBy {
+            it.categoryGroup.trim().ifBlank { CategoryIconMapper.inferCategoryGroup(it.itemName) }
+        }.entries
+            .map { (cat, list) -> cat to list.sumOf { it.amountMinor } }
+            .sortedByDescending { it.second }
+            .take(5)
+            .joinToString(" | ") { (c, sum) -> "$c: ${MoneyUtils.formatAmount(sum, useArabic)}" }
+            .ifBlank { "لا يوجد" }
+
+        val totalReceivablesRemaining = receivables.value.sumOf { rec ->
+            val paid = payments.value.filter { it.receivableId == rec.id }.sumOf { it.amountMinor }
+            (rec.totalMinor - paid).coerceAtLeast(0L)
+        }
+
+        return buildString {
+            appendLine("- إجمالي النطاق المحدد: ${MoneyUtils.formatAmount(totalScoped, useArabic)} (${scoped.size} عملية)")
+            appendLine("- مصاريف الشهر الحالي ($currentYm): ${MoneyUtils.formatAmount(currentMonthTotal, useArabic)}")
+            appendLine("- عدد كل المصاريف النشطة: ${active.size} | عدد البنود: ${scoped.map { it.itemKey }.distinct().size}")
+            appendLine("- أعلى 5 بنود: $topItems")
+            appendLine("- أعلى 5 أصناف: $topSubCats")
+            appendLine("- إجمالي الديون والمستحقات المتبقية: ${MoneyUtils.formatAmount(totalReceivablesRemaining, useArabic)}")
+            appendLine("- الملاحظات المسجلة: ${notes.value.size} | أعضاء العائلة: ${familyMembers.value.size}")
+        }.trim()
     }
 
     fun applyPendingAiProposal() {
@@ -2585,9 +2659,29 @@ class MainViewModel(
     }
 
     fun clearAiConversation() {
+        _activeAiSessionId.value = null
         _aiMessages.value = emptyList()
         _pendingAiProposal.value = null
         _aiUiState.value = AiUiState.Idle
+    }
+
+    fun startNewAiSession() {
+        clearAiConversation()
+    }
+
+    fun loadAiSession(sessionId: String) {
+        val session = _aiSessions.value.firstOrNull { it.id == sessionId } ?: return
+        _activeAiSessionId.value = session.id
+        _aiMessages.value = session.messages
+        _pendingAiProposal.value = null
+        _aiUiState.value = AiUiState.Idle
+    }
+
+    fun deleteAiSession(sessionId: String) {
+        _aiSessions.value = aiHistoryStore.deleteSession(sessionId)
+        if (_activeAiSessionId.value == sessionId) {
+            clearAiConversation()
+        }
     }
 
     fun triggerCustomQuickButton(

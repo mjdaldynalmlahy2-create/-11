@@ -263,7 +263,9 @@ class AuthAndDashboardUiTest {
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("nav_tab_more").performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("more_item_sound").performScrollTo().performClick()
+    composeRule.onNodeWithTag("more_menu_screen").performScrollToNode(hasTestTag("more_item_sound"))
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("more_item_sound").performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("sound_settings_screen").assertIsDisplayed()
     composeRule.onNodeWithTag("sound_profile_quiet").assertIsDisplayed()
@@ -273,10 +275,11 @@ class AuthAndDashboardUiTest {
     composeRule.onNodeWithTag("nav_tab_home").performClick()
     composeRule.waitForIdle()
 
-    composeRule.onNodeWithTag("dashboard_ai_card").assertIsDisplayed()
+    composeRule.onNodeWithTag("dashboard_ai_card").assertDoesNotExist()
     composeRule.onNodeWithTag("fab_ai_assistant").assertIsDisplayed().performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("ai_customizer_sheet").assertIsDisplayed()
+    composeRule.onNodeWithTag("ai_history_toggle").assertIsDisplayed()
     composeRule.onNodeWithTag("ai_close_button").performClick()
     composeRule.waitForIdle()
   }
@@ -378,7 +381,9 @@ class AuthAndDashboardUiTest {
   @Test
   fun `add expense sheet validates inputs and saves on submit button click`() {
     val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
+    var savedCount = 0
     var savedItem = ""
+    var savedCategory = ""
     var savedAmountMinor = 0L
     var savedBeneficiary = ""
     var savedNotes = ""
@@ -390,8 +395,10 @@ class AuthAndDashboardUiTest {
             editingExpense = null,
             existingExpenses = emptyList(),
             useArabicDigits = false,
-            onSave = { _, itemName, beneficiary, amountMinor, _, _, notes, _, _, _ ->
+            onSave = { _, itemName, beneficiary, amountMinor, _, _, notes, _, _, categoryGroup ->
+              savedCount++
               savedItem = itemName
+              savedCategory = categoryGroup
               savedBeneficiary = beneficiary
               savedAmountMinor = amountMinor
               savedNotes = notes
@@ -404,13 +411,22 @@ class AuthAndDashboardUiTest {
     }
     composeRule.waitForIdle()
 
+    // Empty الصنف (mandatory) blocks save even when البند and المبلغ are filled
     composeRule.onNodeWithTag("expense_item_input").performScrollTo().performTextInput("غاز منزلي")
     composeRule.onNodeWithTag("expense_amount_input").performScrollTo().performTextInput("3500")
+    composeRule.onNodeWithTag("save_expense_submit_button").performClick()
+    composeRule.waitForIdle()
+    assertEquals(0, savedCount)
+
+    // Filling mandatory الصنف allows saving cleanly
+    composeRule.onNodeWithTag("expense_category_input").performScrollTo().performTextInput("وقود وطاقة")
     composeRule.onNodeWithTag("expense_notes_input").performScrollTo().performTextInput("دفع فوري")
     composeRule.onNodeWithTag("save_expense_submit_button").performClick()
     composeRule.waitForIdle()
 
+    assertEquals(1, savedCount)
     assertEquals("غاز منزلي", savedItem)
+    assertEquals("وقود وطاقة", savedCategory)
     assertEquals("المنزل", savedBeneficiary)
     assertEquals(350_000L, savedAmountMinor)
     assertEquals("دفع فوري", savedNotes)
@@ -465,6 +481,11 @@ class AuthAndDashboardUiTest {
     composeRule.onNodeWithTag("expense_item_input").performScrollTo().performClick()
     composeRule.onNodeWithTag("expense_item_input").performTextInput("غاز منزلي")
     composeRule.onNodeWithTag("expense_item_input").performImeAction()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("expense_category_input").assertIsFocused()
+
+    composeRule.onNodeWithTag("expense_category_input").performTextInput("وقود")
+    composeRule.onNodeWithTag("expense_category_input").performImeAction()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("expense_amount_input").assertIsFocused()
 
@@ -589,12 +610,21 @@ class AuthAndDashboardUiTest {
     composeRule.onNodeWithTag("expense_detailed_card_exp2").assertIsDisplayed()
     composeRule.onNodeWithTag("amount_in_words_preview").assertDoesNotExist()
 
-    composeRule.onNodeWithTag("view_mode_grid").performClick()
+    composeRule.onNodeWithTag("view_mode_grid").performScrollTo().performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("expense_grid_card_exp1").assertIsDisplayed()
     composeRule.onNodeWithTag("expense_grid_card_exp2").assertIsDisplayed()
 
-    composeRule.onNodeWithTag("view_mode_medium_grid").performClick()
+    composeRule.onNodeWithTag("view_mode_timeline").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("expense_timeline_card_exp1").assertIsDisplayed()
+
+    composeRule.onNodeWithTag("view_mode_compact_table").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("expense_table_header").assertIsDisplayed()
+    composeRule.onNodeWithTag("expense_table_card_exp1").assertIsDisplayed()
+
+    composeRule.onNodeWithTag("view_mode_medium_grid").performScrollTo().performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("expense_medium_grid_card_exp1").assertIsDisplayed()
     composeRule.onNodeWithTag("expense_medium_grid_card_exp2").assertIsDisplayed()

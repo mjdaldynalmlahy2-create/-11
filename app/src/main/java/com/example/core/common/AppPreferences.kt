@@ -22,7 +22,9 @@ enum class OrientationLock { AUTO, PORTRAIT, LANDSCAPE }
 enum class ExpenseDisplayMode(val arabicLabel: String) {
     GRID("عرض شبكي"),
     MEDIUM_GRID("قائمة شبكية متوسطة"),
-    DETAILED_LIST("لائحة تفصيلية")
+    DETAILED_LIST("لائحة تفصيلية"),
+    TIMELINE("خط زمني"),
+    COMPACT_TABLE("جدول محاسبي")
 }
 
 enum class SoundProfile(val arabicLabel: String) {

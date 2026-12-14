@@ -62,7 +62,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -258,6 +260,8 @@ internal fun AuthenticatedMainContent(
     val appLockEnabled by vm.appLockEnabled.collectAsStateWithLifecycle()
     val flagSecureEnabled by vm.flagSecureEnabled.collectAsStateWithLifecycle()
     val aiUiState by vm.aiUiState.collectAsStateWithLifecycle()
+    val aiSessions by vm.aiSessions.collectAsStateWithLifecycle()
+    val activeAiSessionId by vm.activeAiSessionId.collectAsStateWithLifecycle()
     val aiMessages by vm.aiMessages.collectAsStateWithLifecycle()
     val pendingAiProposal by vm.pendingAiProposal.collectAsStateWithLifecycle()
     val lastAiUndoSnapshot by vm.lastAiUndoSnapshot.collectAsStateWithLifecycle()
@@ -285,6 +289,7 @@ internal fun AuthenticatedMainContent(
     val reduceMotion = LocalReduceMotion.current
     val snackbarHostState = remember { SnackbarHostState() }
     val sound = LocalSoundManager.current
+    val haptics = LocalHapticFeedback.current
 
     LaunchedEffect(currentTab) {
         isFabCollapsed = false
@@ -602,6 +607,10 @@ internal fun AuthenticatedMainContent(
                                     NavigationBarItem(
                                         selected = selected,
                                         onClick = {
+                                            if (currentTab != tab) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                sound?.play(SoundEvent.TAP)
+                                            }
                                             currentTab = tab
                                             if (tab == MainTab.MORE) moreSubRoute = MoreSubRoute.MENU
                                         },
@@ -635,6 +644,10 @@ internal fun AuthenticatedMainContent(
                                 NavigationRailItem(
                                     selected = currentTab == tab,
                                     onClick = {
+                                        if (currentTab != tab) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            sound?.play(SoundEvent.TAP)
+                                        }
                                         currentTab = tab
                                         if (tab == MainTab.MORE) moreSubRoute = MoreSubRoute.MENU
                                     },
@@ -720,6 +733,7 @@ internal fun AuthenticatedMainContent(
                                                 reportsInitialTab = 2
                                                 currentTab = MainTab.REPORTS
                                             },
+                                            onOpenCategoryDetail = { detailCategoryKey = it },
                                             onOpenAiAssistant = { preset ->
                                                 aiInitialPrompt = preset
                                                 showAiSheet = true
@@ -774,7 +788,9 @@ internal fun AuthenticatedMainContent(
                                             scopedExpenses = scopedExpenses,
                                             budgets = budgets,
                                             showHidden = showHidden,
+                                            gridColumns = gridColumns,
                                             dateRangeFilter = dateRangeFilter,
+                                            onDisplayModeChange = vm::setExpenseDisplayMode,
                                             onOpenDateRangePicker = { showDateRangeDialog = true },
                                             onClearDateRange = vm::clearDateRangeFilter,
                                             onToggleShowHidden = vm::toggleShowHidden,
@@ -791,6 +807,7 @@ internal fun AuthenticatedMainContent(
                                             top10 = top10,
                                             budgetPlanRows = budgetPlanRows,
                                             budgetHistory = budgetHistory,
+                                            scopedExpenses = scopedExpenses,
                                             initialTab = reportsInitialTab,
                                             dateRangeFilter = dateRangeFilter,
                                             onOpenDateRangePicker = { showDateRangeDialog = true },
@@ -956,6 +973,12 @@ internal fun AuthenticatedMainContent(
             messages = aiMessages,
             pendingProposal = pendingAiProposal,
             canUndo = lastAiUndoSnapshot != null,
+            sessions = aiSessions,
+            activeSessionId = activeAiSessionId,
+            useArabicDigits = settings.useArabicDigits,
+            onSelectSession = vm::loadAiSession,
+            onNewSession = vm::startNewAiSession,
+            onDeleteSession = vm::deleteAiSession,
             onSendPrompt = vm::sendAiCustomizationPrompt,
             onApplyProposal = vm::applyPendingAiProposal,
             onDismissProposal = vm::dismissPendingAiProposal,

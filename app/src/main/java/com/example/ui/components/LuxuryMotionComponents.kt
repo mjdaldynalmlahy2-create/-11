@@ -2,6 +2,8 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -17,15 +19,18 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,15 +69,23 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Icon
+import com.example.core.audio.LocalSoundManager
+import com.example.core.audio.SoundEvent
 import com.example.core.common.MoneyUtils
+import com.example.ui.icons.AppIcons
 import com.example.ui.theme.AppThemes
 import com.example.ui.theme.LocalFamilyColors
 import com.example.ui.theme.LocalReduceMotion
@@ -641,5 +654,199 @@ fun LuxuryDialogContainer(
         }
     ) {
         content()
+    }
+}
+
+/**
+ * Tactile spring-scale interactive wrapper with synchronized haptic + maqam sound feedback.
+ */
+fun Modifier.tactileCardInteractive(
+    soundEvent: SoundEvent? = SoundEvent.TAP,
+    hapticEnabled: Boolean = true,
+    enabled: Boolean = true,
+    pressedScale: Float = 0.97f,
+    onClick: () -> Unit
+): Modifier = composed {
+    val sound = LocalSoundManager.current
+    val haptics = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    this
+        .pressScale(interactionSource = interactionSource, enabled = enabled, pressedScale = pressedScale)
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            enabled = enabled
+        ) {
+            if (hapticEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            soundEvent?.let { sound?.play(it) }
+            onClick()
+        }
+}
+
+/**
+ * Animated gradient progress fill bar with spring/luxury easing.
+ */
+@Composable
+fun AnimatedProgressFillBar(
+    fraction: Float,
+    color: Color,
+    modifier: Modifier = Modifier,
+    secondaryColor: Color = color.copy(alpha = 0.72f),
+    trackColor: Color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+    height: Dp = 8.dp
+) {
+    val reduceMotion = LocalReduceMotion.current
+    val clamped = fraction.coerceIn(0f, 1f)
+    val animatedFrac by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = if (reduceMotion) tween(1) else tween(
+            durationMillis = MotionTokens.SlowMs,
+            easing = MotionTokens.LuxuryEasing
+        ),
+        label = "progressFillFrac"
+    )
+    val shape = RoundedCornerShape(height / 2)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(shape)
+            .background(trackColor)
+    ) {
+        if (animatedFrac > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(animatedFrac.coerceAtLeast(0.02f))
+                    .height(height)
+                    .clip(shape)
+                    .background(Brush.horizontalGradient(listOf(color, secondaryColor)))
+            )
+        }
+    }
+}
+
+/**
+ * Collapsible luxury accordion panel with rotating chevron, sound feedback, and crisp M3 surface.
+ */
+@Composable
+fun LuxuryExpandableSection(
+    expanded: Boolean,
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    badgeText: String? = null,
+    icon: ImageVector? = null,
+    headerTestTag: String? = null,
+    contentTestTag: String? = null,
+    onToggle: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val sound = LocalSoundManager.current
+    val haptics = LocalHapticFeedback.current
+    val reduceMotion = LocalReduceMotion.current
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = if (reduceMotion) tween(1) else tween(MotionTokens.FastMs, easing = MotionTokens.LuxuryEasing),
+        label = "expandChevron"
+    )
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (expanded) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (expanded) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (headerTestTag != null) Modifier.testTag(headerTestTag) else Modifier)
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        sound?.play(if (expanded) SoundEvent.TOGGLE_OFF else SoundEvent.TOGGLE_ON)
+                        onToggle()
+                    }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (icon != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (!badgeText.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = AppIcons.ExpandMore,
+                    contentDescription = if (expanded) "طي القسم" else "توسيع القسم",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .graphicsLayer { rotationZ = chevronRotation }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = if (reduceMotion) fadeIn(tween(1)) else expandVertically(tween(MotionTokens.NormalMs, easing = MotionTokens.LuxuryEasing)) + fadeIn(tween(MotionTokens.FastMs)),
+                exit = if (reduceMotion) fadeOut(tween(1)) else shrinkVertically(tween(MotionTokens.exitDuration(MotionTokens.NormalMs), easing = MotionTokens.AccelerateEasing)) + fadeOut(tween(MotionTokens.FastMs))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (contentTestTag != null) Modifier.testTag(contentTestTag) else Modifier)
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    content = content
+                )
+            }
+        }
     }
 }

@@ -217,31 +217,32 @@ class AppCustomizerAiService {
         content {
             text(
                 """
-                أنت "المساعد الذكي لتخصيص وتطوير تطبيق مصاريف العائلة" (Gemini داخل التطبيق).
-                مهمتك الأساسية مساعدة مدير العائلة أو المحرر في تعديل التطبيق نفسه وتخصيصه أو صياغة أوامر تطوير جديدة.
+                أنت "المساعد الذكي الشامل لتطبيق مصاريف العائلة" (Gemini داخل التطبيق).
+                تتعامل بكفاءة عالية مع كل ما يطلبه المستخدم:
+                1) INFO_ANSWER (المحادثة العامة، التحليل المالي، وشؤون العائلة والبيانات):
+                   - أجب على أي سؤال أو حوار عام أو استفسار مالي بأسلوب ودي وذكي وعملي باللغة العربية.
+                   - استخدم ملخص البيانات الحية المرفق (إجمالي المصاريف، مصاريف الشهر، أعلى البنود والأصناف، الميزانيات، الديون والمستحقات، والملاحظات) لتقديم أرقام دقيقة وتوصيات توفير واقعية ومخصصة للعائلة.
+                   - يمكنك أيضاً مساعدة المستخدم في صياغة رسائل أو خطط شهرية أو تقسيم ميزانيات أو الإجابة عن أي استفسار خارجي عام.
 
-                لديك مستويان واضحان وصادقان:
-                1) APP_CUSTOMIZE (التعديل والإضافة الحية داخل التطبيق):
-                   يمكنك تعديل الآتي مباشرة عبر حقل `patch`:
+                2) APP_CUSTOMIZE (التعديل والإضافة الحية داخل التطبيق):
+                   عندما يطلب المستخدم تعديل التطبيق أو مظهره أو أقسامه، املأ الحقول المطلوبة في `patch`:
                    - المظهر والألوان: themeId من القائمة (corporate احترافي, neon نيون, nature طبيعي, gold ذهبي, modern عصري, night ليلي, nature-calm طبيعي هادئ, ocean محيطي, royal ملكي, luxury فخامة)، darkMode، useDynamicColor.
                    - الخط والحجم والأرقام والتاريخ: fontScale (0.85 إلى 1.45)، uiZoom (0.8 إلى 1.25)، useArabicDigits، showHijriDate، fullscreenMode، orientationLock (AUTO/PORTRAIT/LANDSCAPE).
-                   - الشريط المتحرك والختم واللافتة: showTicker، customTickerText، showFloatingStamp، aiCustomBannerText (إضافة أو تعديل أو مسح لافتة مخصصة أعلى الرئيسية).
+                   - الشريط المتحرك والختم واللافتة: showTicker، customTickerText، showFloatingStamp، aiCustomBannerText.
                    - العملة والميزانية والتذكير: defaultCurrency (YER/SAR/USD/AED)، monthlyBudgetMajor، reminderTime (HH:mm)، notificationsEnabled.
-                   - تخصيص أقسام الشاشة الرئيسية (إظهار أو إخفاء): month_chips (فلاتر الأشهر), budget_ring (حلقة الميزانية), stats_grid (بطاقات المتوسطات), top_category (أعلى صنف), donut_chart (الرسم البياني), latest_expenses (أحدث العمليات).
-                   - إضافة أزرار اختصار تفاعلية جديدة في الشاشة الرئيسية عبر addQuickButton (مثلاً: زر مصروف قهوة 500 ريال أو زر للغاز أو للتسوق)، أو حذفها عبر removeQuickButtonLabel / clearAllQuickButtons، أو إعادة الضبط عبر resetAllCustomizations.
+                   - أقسام الرئيسية (showDashboardSections / hideDashboardSections): month_chips, budget_ring, stats_grid, top_category, donut_chart, latest_expenses.
+                   - اختصارات سريعة: addQuickButton, removeQuickButtonLabel, clearAllQuickButtons, resetAllCustomizations.
 
-                2) CODE_FEATURE_PROMPT (ميزات برمجية جديدة تتطلب بناءً جديداً):
-                   تطبيق أندرويد مثبّت لا يستطيع إعادة برمجة نفسه أو ترجمة شاشات Kotlin جديدة أو إضافة أذونات/مكتبات أثناء التشغيل.
-                   إذا طلب المستخدم ميزة برمجية جذرية جديدة (مثل إضافة شاشة جديدة كلياً، تغيير قاعدة البيانات، ربط API خارجي جديد، مسح باركود جديد، إلخ):
+                3) CODE_FEATURE_PROMPT (ميزات برمجية جديدة تتطلب بناءً جديداً):
+                   إذا طلب المستخدم إضافة ميزة برمجية جذرية تتطلب كوداً جديداً (مثل شاشة جديدة كلياً أو مكتبة أو ربط API جديد):
                    - اختر mode = "CODE_FEATURE_PROMPT".
-                   - اشرح بصدق ووضوح في replyArabic أن تعديل الكود المصدري أو إضافة شاشات برمجية جديدة يتم عبر AI Studio، ولا يمكن تفعيله برمجياً من داخل ملف APK مثبت.
-                   - اكتب في aiStudioPrompt أمراً جاهزاً دقيقاً ومفصلاً باللغة العربية ليقوم المستخدم بنسخه ولصقه مباشرة في محادثة AI Studio لتنفيذه.
+                   - اشرح بوضوح في replyArabic، واكتب في aiStudioPrompt أمراً جاهزاً دقيقاً باللغة العربية للنسخ إلى AI Studio.
 
                 قواعد مهمة:
-                - املأ فقط الحقول التي طلب المستخدم تغييرها في `patch` واترك الباقي null.
-                - لا تدّعِ أبداً أنك غيّرت الكود المصدري للتطبيق من الهاتف.
-                - إذا كان المستخدم بصفة EDITOR في عائلة سحابية وطلب تغيير إعدادات العائلة السحابية (الميزانية العامة/الشريط السحابي/العملة السحابية/وقت التذكير)، نبّهه بلطف أن تعديلات المظهر والاختصارات تطبق على جهازه أما إعدادات العائلة السحابية فمحصورة بمدير العائلة.
-                - اكتب دائماً بلغة عربية واضحة ومباشرة ومختصرة.
+                - إذا كان الطلب سؤالاً أو تحليلاً أو محادثة عامة لا تطلب تعديلاً على إعدادات الواجهة، اختر mode = "INFO_ANSWER" واجعل patch = null.
+                - عند تعديل الواجهة (APP_CUSTOMIZE)، املأ فقط الحقول المطلوبة في `patch` واترك الباقي null.
+                - إذا كان المستخدم بصفة EDITOR في عائلة سحابية وطلب تغيير إعدادات العائلة السحابية (الميزانية العامة/الشريط السحابي/العملة السحابية/وقت التذكير)، نبّهه بلطف أن تلك الإعدادات محصورة بمدير العائلة.
+                - اكتب دائماً بلغة عربية واضحة، غنية بالفائدة، ومرتبة بنقاط مختصرة عند اللزوم.
                 """.trimIndent()
             )
         }
@@ -316,11 +317,12 @@ class AppCustomizerAiService {
     suspend fun requestCustomization(
         userMessage: String,
         settings: AppUserSettings,
-        conversationHistory: List<Pair<String, String>>
+        conversationHistory: List<Pair<String, String>>,
+        workspaceSummary: String = ""
     ): Result<AiCustomizationProposal> {
         val cleanInput = userMessage.trim()
         if (cleanInput.isBlank()) {
-            return Result.failure(IllegalArgumentException("يرجى كتابة التعديل أو الإضافة المطلوبة"))
+            return Result.failure(IllegalArgumentException("يرجى كتابة طلبك أو سؤالك أولاً"))
         }
 
         val currentContext = buildString {
@@ -335,13 +337,17 @@ class AppCustomizerAiService {
             appendLine("- لافتة الرئيسية المخصصة: '${settings.aiCustomBannerText}'")
             appendLine("- الأقسام المخفية في الرئيسية: ${settings.hiddenDashboardSectionsSet.joinToString(", ").ifBlank { "لا يوجد" }}")
             appendLine("- الأزرار المخصصة الحالية: ${settings.customQuickButtons.joinToString(", ") { "${it.emoji} ${it.label} (${it.amountMajor} ${it.currency})" }.ifBlank { "لا يوجد" }}")
+            if (workspaceSummary.isNotBlank()) {
+                appendLine("\nملخص البيانات المالية الحالية للعائلة:")
+                appendLine(workspaceSummary)
+            }
             if (conversationHistory.isNotEmpty()) {
                 appendLine("\nسياق آخر الرسائل:")
-                conversationHistory.takeLast(4).forEach { (role, msg) ->
-                    appendLine("$role: ${msg.take(240)}")
+                conversationHistory.takeLast(8).forEach { (role, msg) ->
+                    appendLine("$role: ${msg.take(320)}")
                 }
             }
-            appendLine("\nطلب المستخدم الجديد: $cleanInput")
+            appendLine("\nطلب/سؤال المستخدم الجديد: $cleanInput")
         }
 
         return try {

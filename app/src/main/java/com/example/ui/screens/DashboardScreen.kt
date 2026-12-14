@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -20,13 +21,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -40,17 +40,23 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.audio.LocalSoundManager
+import com.example.core.audio.SoundEvent
 import com.example.core.common.AppUserSettings
 import com.example.core.common.CategoryIconMapper
 import com.example.core.common.CustomQuickButton
@@ -61,7 +67,9 @@ import com.example.core.database.ExpenseEntity
 import com.example.domain.BudgetCalculator
 import com.example.domain.BudgetHealthStatus
 import com.example.domain.CategoryRankItem
+import com.example.ui.components.AnimatedProgressFillBar
 import com.example.ui.components.CategoryIconBadge
+import com.example.ui.components.ChartPalette
 import com.example.ui.components.CircularBudgetRing
 import com.example.ui.components.DateRangeScopeChip
 import com.example.ui.components.ExpenseDetailedListCard
@@ -73,13 +81,20 @@ import com.example.ui.components.luxuryShineSweep
 import com.example.ui.components.pressScale
 import com.example.ui.components.renderExpensesByDisplayMode
 import com.example.ui.components.staggeredReveal
+import com.example.ui.components.tactileCardInteractive
+import com.example.ui.icons.AppIcons
 import com.example.ui.theme.AppThemes
-import com.example.ui.theme.LocalFamilyColors
-import com.example.ui.theme.LocalReduceMotion
-import com.example.ui.theme.MotionTokens
 import com.example.ui.viewmodel.DateRangeFilter
 import java.util.Calendar
-import com.example.ui.icons.AppIcons
+import kotlin.math.roundToInt
+
+private data class DistributionRowMetric(
+    val key: String?,
+    val label: String,
+    val totalMinor: Long,
+    val count: Int,
+    val sharePercent: Double
+)
 
 @Composable
 fun DashboardScreen(
@@ -104,16 +119,22 @@ fun DashboardScreen(
     onOpenExpenseDetail: (String) -> Unit,
     onOpenAllExpenses: () -> Unit,
     onOpenTop10Report: () -> Unit,
+    onOpenCategoryDetail: (String) -> Unit = {},
     onOpenAiAssistant: (String?) -> Unit = {},
     onTriggerQuickButton: (CustomQuickButton) -> Unit = {},
     onRemoveQuickButton: (String) -> Unit = {},
     onLoadDemoYear: () -> Unit = {}
 ) {
+    val sound = LocalSoundManager.current
+    val haptics = LocalHapticFeedback.current
     val useArabic = settings.useArabicDigits
     val hiddenSections = settings.hiddenDashboardSectionsSet
     val customButtons = settings.customQuickButtons
     val totalMinor = remember(scopedExpenses) { scopedExpenses.sumOf { it.amountMinor } }
     val listState = rememberLazyListState()
+    var distByItem by remember { mutableStateOf(true) }
+    @Suppress("UNUSED_EXPRESSION")
+    onOpenAiAssistant
 
     LaunchedEffect(listState) {
         var prevIndex = listState.firstVisibleItemIndex
@@ -342,86 +363,6 @@ fun DashboardScreen(
             }
         }
 
-        // AI App Customizer Section (OWNER / EDITOR only)
-        if (canUseAi) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .staggeredReveal(2, "dashboard")
-                        .testTag("dashboard_ai_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    AppIcons.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                                Column {
-                                    Text(
-                                        "المساعد الذكي لتخصيص التطبيق",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                    Text(
-                                        "عدّل المظهر والأقسام أو أضف اختصارات مجاناً",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            val aiBtnInteraction = remember { MutableInteractionSource() }
-                            Button(
-                                onClick = { onOpenAiAssistant(null) },
-                                interactionSource = aiBtnInteraction,
-                                modifier = Modifier
-                                    .pressScale(aiBtnInteraction)
-                                    .testTag("dashboard_ai_open_btn")
-                            ) {
-                                Text("تخصيص")
-                            }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            AssistChip(
-                                onClick = { onOpenAiAssistant("فعّل الوضع الليلي وكبّر الخط") },
-                                label = { Text("🌙 وضع ليلي وخط أكبر") }
-                            )
-                            AssistChip(
-                                onClick = { onOpenAiAssistant("أضف زر سريع في الرئيسية للقهوة بـ 500 ريال") },
-                                label = { Text("⚡ إضافة زر اختصار") }
-                            )
-                            AssistChip(
-                                onClick = { onOpenAiAssistant("اكتب لي أمر إضافة ميزة جديدة في AI Studio") },
-                                label = { Text("🛠️ طلب ميزة جديدة") }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         // AI-added Custom Quick Action Buttons (visible to OWNER / EDITOR)
         if (canUseAi && customButtons.isNotEmpty()) {
             item {
@@ -534,13 +475,15 @@ fun DashboardScreen(
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         StatMiniCard("متوسط العملية", MoneyUtils.formatAmount(avgPerOpMinor, useArabic), "🧾", Modifier.weight(1f))
-                        StatMiniCard("عدد الأصناف", MoneyUtils.formatCount(scopedExpenses.map { it.itemKey }.distinct().size, useArabic), "📦", Modifier.weight(1f))
+                        StatMiniCard("عدد البنود", MoneyUtils.formatCount(scopedExpenses.map { it.itemKey }.distinct().size, useArabic), "📦", Modifier.weight(1f))
                     }
                     if (topCat != null && "top_category" !in hiddenSections) {
                         Card(
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tactileCardInteractive(onClick = { onOpenCategoryDetail(topCat.itemKey) })
                         ) {
                             Row(
                                 modifier = Modifier
@@ -557,11 +500,14 @@ fun DashboardScreen(
                                     )
                                     Spacer(Modifier.width(10.dp))
                                     Column {
-                                        Text("أعلى صنف صرفاً", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("أعلى بند صرفاً", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Text("${topCat.displayName} • ${MoneyUtils.formatAmount(topCat.totalMinor, useArabic)}", fontWeight = FontWeight.Bold)
                                     }
                                 }
-                                TextButton(onClick = onOpenTop10Report) {
+                                TextButton(onClick = {
+                                    sound?.play(SoundEvent.TAP)
+                                    onOpenTop10Report()
+                                }) {
                                     Icon(AppIcons.EmojiEvents, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("أعلى 10")
@@ -573,24 +519,224 @@ fun DashboardScreen(
             }
         }
 
-        // Mini Donut Summary Card
-        if (chartSlices.isNotEmpty() && "donut_chart" !in hiddenSections) {
+        // Luxury Precision Distribution Card (البنود / الأصناف)
+        if ((chartSlices.isNotEmpty() || scopedExpenses.isNotEmpty()) && "donut_chart" !in hiddenSections) {
             item {
-                Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                val distTotal = totalMinor.coerceAtLeast(1L).toDouble()
+                val itemRows = remember(scopedExpenses, chartSlices, distTotal) {
+                    if (scopedExpenses.isEmpty()) {
+                        chartSlices.take(5).map { (label, amt) ->
+                            DistributionRowMetric(
+                                key = null,
+                                label = label,
+                                totalMinor = amt,
+                                count = 1,
+                                sharePercent = if (chartSlices.sumOf { it.second } > 0L) (amt.toDouble() / chartSlices.sumOf { it.second }.toDouble()) * 100.0 else 0.0
+                            )
+                        }
+                    } else {
+                        scopedExpenses.groupBy { it.itemKey }.entries
+                            .map { (key, list) ->
+                                val sum = list.sumOf { it.amountMinor }
+                                DistributionRowMetric(
+                                    key = key,
+                                    label = list.first().itemName,
+                                    totalMinor = sum,
+                                    count = list.size,
+                                    sharePercent = (sum.toDouble() / distTotal) * 100.0
+                                )
+                            }
+                            .sortedByDescending { it.totalMinor }
+                            .take(5)
+                    }
+                }
+                val categoryGroupRows = remember(scopedExpenses, distTotal) {
+                    scopedExpenses.groupBy { exp ->
+                        exp.categoryGroup.trim().ifBlank { CategoryIconMapper.inferCategoryGroup(exp.itemName) }
+                    }.entries
+                        .map { (groupName, list) ->
+                            val sum = list.sumOf { it.amountMinor }
+                            DistributionRowMetric(
+                                key = null,
+                                label = groupName,
+                                totalMinor = sum,
+                                count = list.size,
+                                sharePercent = (sum.toDouble() / distTotal) * 100.0
+                            )
+                        }
+                        .sortedByDescending { it.totalMinor }
+                        .take(5)
+                }
+                val activeRows = if (distByItem) itemRows else categoryGroupRows.ifEmpty { itemRows }
+                val activeSlices = activeRows.map { it.label to it.totalMinor }
+
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dashboard_distribution_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        MiniDonutChart(slices = chartSlices, modifier = Modifier.size(92.dp))
-                        Spacer(Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("توزيع أعلى الأصناف", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            chartSlices.take(4).forEach { (name, amt) ->
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    Text(MoneyUtils.formatNumber(amt, useArabic), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "توزيع أعلى ${if (distByItem) "البنود" else "الأصناف"}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "نسب الإنفاق الدقيقة لأكثر ٥ ${if (distByItem) "بنود" else "أصناف"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                            ) {
+                                Row(modifier = Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Surface(
+                                        shape = RoundedCornerShape(9.dp),
+                                        color = if (distByItem) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        modifier = Modifier
+                                            .testTag("dashboard_dist_mode_items")
+                                            .clickable {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                sound?.play(SoundEvent.TAP)
+                                                distByItem = true
+                                            }
+                                    ) {
+                                        Text(
+                                            text = "البنود",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (distByItem) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(9.dp),
+                                        color = if (!distByItem) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        modifier = Modifier
+                                            .testTag("dashboard_dist_mode_categories")
+                                            .clickable {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                sound?.play(SoundEvent.TAP)
+                                                distByItem = false
+                                            }
+                                    ) {
+                                        Text(
+                                            text = "الأصناف",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (!distByItem) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(116.dp)
+                            ) {
+                                MiniDonutChart(slices = activeSlices, modifier = Modifier.fillMaxSize())
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "${activeRows.firstOrNull()?.sharePercent?.roundToInt() ?: 0}%",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = activeRows.firstOrNull()?.label.orEmpty(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    )
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                activeRows.forEachIndexed { idx, row ->
+                                    val sliceColor = ChartPalette[idx % ChartPalette.size]
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(enabled = row.key != null) {
+                                                row.key?.let { key ->
+                                                    sound?.play(SoundEvent.TAP)
+                                                    onOpenCategoryDetail(key)
+                                                }
+                                            }
+                                            .padding(vertical = 2.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(9.dp)
+                                                    .clip(CircleShape)
+                                                    .background(sliceColor)
+                                            )
+                                            Text(
+                                                text = row.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = sliceColor.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = "${"%.0f".format(row.sharePercent)}%",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = sliceColor,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = MoneyUtils.formatNumber(row.totalMinor, useArabic),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                        AnimatedProgressFillBar(
+                                            fraction = (row.sharePercent / 100.0).toFloat(),
+                                            color = sliceColor,
+                                            height = 5.dp
+                                        )
+                                    }
                                 }
                             }
                         }

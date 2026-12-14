@@ -164,9 +164,27 @@ object QuickExpenseParser {
 
         when {
             segments.size >= 3 -> {
-                resolvedCategory = firstSeg
-                resolvedItem = secondSeg
-                resolvedBeneficiary = thirdSeg.removePrefix("لـ").trim()
+                val n1 = ArabicTextUtils.normalizeArabic(firstSeg)
+                val firstIsCategory = CategoryIconMapper.isKnownCategoryGroup(firstSeg) || n1 in normCats
+                val firstIsBeneficiary = n1 in normBens || firstSeg.startsWith("لـ")
+                when {
+                    firstIsCategory -> {
+                        resolvedCategory = firstSeg
+                        resolvedItem = secondSeg
+                        resolvedBeneficiary = thirdSeg.removePrefix("لـ").trim()
+                    }
+                    firstIsBeneficiary -> {
+                        resolvedBeneficiary = firstSeg.removePrefix("لـ").trim()
+                        resolvedItem = secondSeg
+                        resolvedCategory = thirdSeg
+                    }
+                    else -> {
+                        // Primary flow: البند . الصنف . المستفيد
+                        resolvedItem = firstSeg
+                        resolvedCategory = secondSeg
+                        resolvedBeneficiary = thirdSeg.removePrefix("لـ").trim()
+                    }
+                }
             }
             segments.size == 2 && firstSeg.isNotBlank() && secondSeg.isNotBlank() -> {
                 val n1 = ArabicTextUtils.normalizeArabic(firstSeg)
@@ -178,10 +196,6 @@ object QuickExpenseParser {
                 val secondIsItem = n2 in normItems
 
                 when {
-                    firstIsCategory -> {
-                        resolvedCategory = firstSeg
-                        resolvedItem = secondSeg
-                    }
                     firstIsBeneficiary && !secondIsBeneficiary -> {
                         resolvedBeneficiary = firstSeg.removePrefix("لـ").trim()
                         resolvedItem = secondSeg
@@ -190,14 +204,14 @@ object QuickExpenseParser {
                         resolvedItem = firstSeg
                         resolvedBeneficiary = secondSeg.removePrefix("لـ").trim()
                     }
-                    firstIsItem && !secondIsItem -> {
-                        resolvedItem = firstSeg
-                        resolvedBeneficiary = secondSeg
-                    }
-                    else -> {
-                        // Default 2-segment split: Field 1 = first segment (category/first field), Field 2 = item
+                    firstIsCategory && !firstIsItem -> {
                         resolvedCategory = firstSeg
                         resolvedItem = secondSeg
+                    }
+                    else -> {
+                        // Primary flow: البند . الصنف (مثال: خضروات . طماط 1500)
+                        resolvedItem = firstSeg
+                        resolvedCategory = secondSeg
                     }
                 }
             }

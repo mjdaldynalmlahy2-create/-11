@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -33,19 +32,15 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,298 +56,16 @@ import androidx.compose.ui.unit.dp
 import com.example.core.audio.LocalSoundManager
 import com.example.core.audio.ModalSoundEffect
 import com.example.core.audio.SoundEvent
-import com.example.core.common.AppUserSettings
-import com.example.core.common.CategoryIconMapper
 import com.example.core.common.DateTimeUtils
 import com.example.core.common.MoneyUtils
-import com.example.core.database.BudgetChangeSource
-import com.example.core.database.BudgetHistoryEntity
 import com.example.core.database.NoteEntity
 import com.example.core.database.NoteStatus
 import com.example.core.database.NoteType
 import com.example.core.database.PaymentEntity
 import com.example.core.database.ReceivableEntity
 import com.example.core.database.ReceivableType
-import com.example.domain.BudgetPlanRow
-import com.example.domain.CategoryRankItem
-import com.example.domain.MonthlyComparisonResult
-import com.example.domain.TrendDirection
-import com.example.ui.components.DateRangeScopeChip
-import com.example.ui.components.InteractiveExpenseChart
-import com.example.ui.components.MonthlyBarsComparisonView
-import com.example.ui.theme.AppThemes
-import com.example.ui.viewmodel.ChartKind
-import com.example.ui.viewmodel.DateRangeFilter
 import com.example.ui.icons.AppIcons
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ReportsScreen(
-    settings: AppUserSettings,
-    chartKind: ChartKind,
-    chartSlices: List<Pair<String, Long>>,
-    monthlyComparison: MonthlyComparisonResult?,
-    top10: List<CategoryRankItem>,
-    budgetPlanRows: List<BudgetPlanRow>,
-    budgetHistory: List<BudgetHistoryEntity>,
-    initialTab: Int = 0,
-    dateRangeFilter: DateRangeFilter = DateRangeFilter(),
-    onOpenDateRangePicker: () -> Unit = {},
-    onClearDateRange: () -> Unit = {},
-    onChartKindChange: (ChartKind) -> Unit,
-    onShareWhatsApp: () -> Unit,
-    onExportExcel: () -> Unit,
-    onExportPdf: () -> Unit,
-    onApplyPlanBudget: (itemKey: String, displayName: String, minor: Long) -> Unit,
-    onShareBudgetLink: () -> Unit,
-    onImportBudgetLink: (String) -> Unit,
-    onMessage: (String) -> Unit = {}
-) {
-    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
-    val tabs = listOf("الرسوم", "المقارنة", "أعلى 10", "خطة الميزانية")
-    val useArabic = settings.useArabicDigits
-    val canManageBudgets = settings.activeRole == "OWNER" || settings.activeFamilyId.isBlank()
-    var showPasteLinkDialog by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("reports_screen")
-    ) {
-        SecondaryTabRow(selectedTabIndex = selectedTab) {
-            tabs.forEachIndexed { idx, title ->
-                Tab(
-                    selected = selectedTab == idx,
-                    onClick = { selectedTab = idx },
-                    text = { Text(title, maxLines = 1) }
-                )
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                DateRangeScopeChip(
-                    dateRange = dateRangeFilter,
-                    useArabicDigits = useArabic,
-                    onOpenPicker = onOpenDateRangePicker,
-                    onClear = onClearDateRange,
-                    fillWidth = true
-                )
-            }
-            when (selectedTab) {
-                0 -> {
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            ChartKind.entries.forEach { kind ->
-                                FilterChip(
-                                    selected = kind == chartKind,
-                                    onClick = { onChartKindChange(kind) },
-                                    label = { Text(kind.arabicLabel) }
-                                )
-                            }
-                        }
-                    }
-                    item {
-                        Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                InteractiveExpenseChart(
-                                    slices = chartSlices,
-                                    chartKind = chartKind,
-                                    useArabicDigits = useArabic,
-                                    chartHeight = 320.dp
-                                )
-                            }
-                        }
-                    }
-                    item {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onShareWhatsApp, modifier = Modifier.weight(1f).testTag("share_whatsapp_button")) {
-                                Icon(Icons.Default.Share, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("واتساب")
-                            }
-                            OutlinedButton(onClick = onExportExcel, modifier = Modifier.weight(1f).testTag("export_excel_button")) {
-                                Icon(AppIcons.TableView, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("Excel")
-                            }
-                            OutlinedButton(onClick = onExportPdf, modifier = Modifier.weight(1f).testTag("export_pdf_button")) {
-                                Icon(AppIcons.PictureAsPdf, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("PDF")
-                            }
-                        }
-                    }
-                }
-                1 -> {
-                    if (monthlyComparison == null) {
-                        item {
-                            Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = if (dateRangeFilter.isActive) {
-                                        "تحتاج شهرين على الأقل ضمن الفترة المحددة لعرض المقارنة الشهرية"
-                                    } else {
-                                        "تحتاج شهرين على الأقل لعرض المقارنة الشهرية"
-                                    },
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    } else {
-                        item {
-                            Card(shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("مقارنة آخر ${monthlyComparison.months.size} شهر", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text("المتوسط الشهري: ${MoneyUtils.formatAmount(monthlyComparison.averageMinor, useArabic)}")
-                                    monthlyComparison.highestMonth?.let {
-                                        Text("الأعلى: ${it.label} (${MoneyUtils.formatAmount(it.totalMinor, useArabic)})", color = AppThemes.DangerRed)
-                                    }
-                                    monthlyComparison.lowestMonth?.let {
-                                        Text("الأقل: ${it.label} (${MoneyUtils.formatAmount(it.totalMinor, useArabic)})", color = AppThemes.SafeGreen)
-                                    }
-                                    HorizontalDivider()
-                                    MonthlyBarsComparisonView(monthlyComparison.months, useArabic)
-                                }
-                            }
-                        }
-                        if (monthlyComparison.itemTrends.isNotEmpty()) {
-                            item {
-                                Text("اتجاه الأصناف (±15%)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            }
-                            items(monthlyComparison.itemTrends.take(15), key = { it.itemKey }) { t ->
-                                val dirColor = when (t.direction) {
-                                    TrendDirection.INCREASE -> AppThemes.DangerRed
-                                    TrendDirection.DECREASE -> AppThemes.SafeGreen
-                                    TrendDirection.STABLE -> MaterialTheme.colorScheme.primary
-                                }
-                                Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("${CategoryIconMapper.iconFor(t.displayName)} ${t.displayName}", fontWeight = FontWeight.Bold)
-                                        Text("${t.direction.arabicLabel} (${"%+.1f".format(t.changePercent)}%)", color = dirColor, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                2 -> {
-                    if (top10.isEmpty()) {
-                        item { Text("لا توجد بيانات كافية") }
-                    } else {
-                        items(top10, key = { it.itemKey }) { cat ->
-                            Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("#${cat.rank}", fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
-                                        Spacer(Modifier.width(10.dp))
-                                        Column {
-                                            Text("${CategoryIconMapper.iconFor(cat.displayName)} ${cat.displayName}", fontWeight = FontWeight.Bold)
-                                            Text("${MoneyUtils.formatCount(cat.count, useArabic)} عملية • ${"%.1f".format(cat.percent)}%", style = MaterialTheme.typography.bodySmall)
-                                        }
-                                    }
-                                    Text(MoneyUtils.formatAmount(cat.totalMinor, useArabic), fontWeight = FontWeight.ExtraBold)
-                                }
-                            }
-                        }
-                    }
-                }
-                3 -> {
-                    item {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onShareBudgetLink, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.Default.Share, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("مشاركة الخطة")
-                            }
-                            if (canManageBudgets) {
-                                OutlinedButton(onClick = { showPasteLinkDialog = true }, modifier = Modifier.weight(1f)) {
-                                    Icon(AppIcons.Link, contentDescription = null)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("استيراد رابط")
-                                }
-                            }
-                        }
-                    }
-                    items(budgetPlanRows, key = { it.itemKey }) { row ->
-                        Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("${CategoryIconMapper.iconFor(row.displayName)} ${row.displayName}", fontWeight = FontWeight.Bold)
-                                    Text("المقترح الشهري: ${MoneyUtils.formatAmount(row.suggestedMonthlyMinor, useArabic)} (${row.activeMonthsCount} شهر)", style = MaterialTheme.typography.bodySmall)
-                                }
-                                if (canManageBudgets) {
-                                    TextButton(onClick = { onApplyPlanBudget(row.itemKey, row.displayName, row.suggestedMonthlyMinor) }) {
-                                        Text("اعتماد")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (budgetHistory.isNotEmpty()) {
-                        item {
-                            Text("سجل تغييرات الميزانية (${budgetHistory.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        }
-                        items(budgetHistory.take(15), key = { it.id }) { h ->
-                            Text(
-                                text = "• ${h.displayName}: ${MoneyUtils.formatNumber(h.oldValueMinor, useArabic)} ← ${MoneyUtils.formatNumber(h.newValueMinor, useArabic)} (${h.actorName})",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-            item { Spacer(Modifier.height(72.dp)) }
-        }
-    }
-
-    if (showPasteLinkDialog) {
-        var rawLink by remember { mutableStateOf("") }
-        ModalSoundEffect()
-        AlertDialog(
-            onDismissRequest = { showPasteLinkDialog = false },
-            title = { Text("استيراد خطة ميزانية مشتركة") },
-            text = {
-                OutlinedTextField(
-                    value = rawLink,
-                    onValueChange = { rawLink = it },
-                    label = { Text("ألصق رابط familyexpenses://budget?d=...") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    if (rawLink.isBlank()) {
-                        onMessage("⚠️ يرجى لصق الرابط أولاً")
-                    } else {
-                        onImportBudgetLink(rawLink)
-                        showPasteLinkDialog = false
-                    }
-                }) { Text("قراءة") }
-            },
-            dismissButton = { TextButton(onClick = { showPasteLinkDialog = false }) { Text("إلغاء") } }
-        )
-    }
-}
+import com.example.ui.theme.AppThemes
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

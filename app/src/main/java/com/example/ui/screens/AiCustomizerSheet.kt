@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AssistChip
@@ -49,22 +53,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.core.ai.AiConversationSession
 import com.example.core.ai.AiCustomizationProposal
 import com.example.core.audio.LocalSoundManager
 import com.example.core.audio.ModalSoundEffect
 import com.example.core.audio.SoundEvent
+import com.example.core.common.DateTimeUtils
+import com.example.core.common.MoneyUtils
+import com.example.ui.components.LuxuryExpandableSection
+import com.example.ui.icons.AppIcons
 import com.example.ui.theme.AppThemes
 import com.example.ui.theme.LocalFamilyColors
 import com.example.ui.viewmodel.AiChatMessage
 import com.example.ui.viewmodel.AiUiState
-import com.example.ui.icons.AppIcons
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,6 +86,12 @@ fun AiCustomizerSheet(
     messages: List<AiChatMessage>,
     pendingProposal: AiCustomizationProposal?,
     canUndo: Boolean,
+    sessions: List<AiConversationSession> = emptyList(),
+    activeSessionId: String? = null,
+    useArabicDigits: Boolean = false,
+    onSelectSession: (String) -> Unit = {},
+    onNewSession: () -> Unit = {},
+    onDeleteSession: (String) -> Unit = {},
     onSendPrompt: (String) -> Unit,
     onApplyProposal: () -> Unit,
     onDismissProposal: () -> Unit,
@@ -85,17 +102,20 @@ fun AiCustomizerSheet(
 ) {
     val clipboard = LocalClipboardManager.current
     val sound = LocalSoundManager.current
+    val haptics = LocalHapticFeedback.current
     val extColors = LocalFamilyColors.current
     var input by remember(initialPrompt) { mutableStateOf(initialPrompt.orEmpty()) }
+    var historyExpanded by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     ModalSoundEffect()
 
     val quickSuggestions = remember {
         listOf(
+            "حلّل مصاريفي هذا الشهر وأبرز أعلى بند",
+            "اقترح خطة توفير ذكية لمصاريف الأسرة",
             "فعّل الوضع الليلي وكبّر الخط قليلاً",
             "أضف زر سريع في الرئيسية للقهوة بـ 500 ريال",
             "غيّر الشريط المتحرك إلى: ميزانية الأسرة الشهرية",
-            "أخفِ الرسم البياني من الشاشة الرئيسية",
             "اكتب لي طلب إضافة ميزة مسح الفواتير بالكاميرا"
         )
     }
@@ -119,9 +139,9 @@ fun AiCustomizerSheet(
                 TopAppBar(
                     title = {
                         Column {
-                            Text("المساعد الذكي للتخصيص", fontWeight = FontWeight.Bold)
+                            Text("المساعد الذكي الشامل", fontWeight = FontWeight.Bold)
                             Text(
-                                text = "Gemini المجاني • الصلاحية: ${if (userRole == "OWNER") "مدير العائلة" else "محرر"}",
+                                text = "Gemini • محادثات، تحليل مالي، وتخصيص حي (${if (userRole == "OWNER") "مدير العائلة" else "محرر"})",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -141,8 +161,11 @@ fun AiCustomizerSheet(
                             }
                         }
                         if (messages.isNotEmpty()) {
-                            IconButton(onClick = onClearChat) {
-                                Icon(AppIcons.DeleteOutline, contentDescription = "مسح المحادثة")
+                            IconButton(onClick = {
+                                sound?.play(SoundEvent.TAP)
+                                onClearChat()
+                            }) {
+                                Icon(AppIcons.DeleteOutline, contentDescription = "بدء محادثة جديدة")
                             }
                         }
                     }
@@ -171,10 +194,127 @@ fun AiCustomizerSheet(
                             tint = androidx.compose.ui.graphics.Color.White
                         )
                         Text(
-                            text = "عدّل المظهر، الخطوط، أقسام الرئيسية، أو أضف أزرار اختصار حية. وللميزات البرمجية الجديدة أصيغ لك أمراً جاهزاً لنسخه هنا في AI Studio.",
+                            text = "اسألني عن مصاريفك وميزانيتك، تحدّث معي في أي موضوع، أو اطلب تعديل المظهر وإضافة اختصارات حية.",
                             style = MaterialTheme.typography.bodySmall,
                             color = androidx.compose.ui.graphics.Color.White
                         )
+                    }
+                }
+
+                // Collapsible Previous Conversations Section ("المحادثات السابقة")
+                Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    LuxuryExpandableSection(
+                        expanded = historyExpanded,
+                        title = "المحادثات السابقة",
+                        subtitle = if (sessions.isEmpty()) "لا توجد محادثات محفوظة بعد" else "اختر محادثة لاستكمالها أو ابدأ محادثة جديدة",
+                        badgeText = MoneyUtils.formatCount(sessions.size, useArabicDigits),
+                        icon = AppIcons.History,
+                        headerTestTag = "ai_history_toggle",
+                        contentTestTag = "ai_history_section",
+                        onToggle = { historyExpanded = !historyExpanded }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "سجل الجلسات (${MoneyUtils.formatCount(sessions.size, useArabicDigits)})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            TextButton(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    sound?.play(SoundEvent.TAP)
+                                    onNewSession()
+                                    historyExpanded = false
+                                },
+                                modifier = Modifier.testTag("ai_new_session_button")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("محادثة جديدة")
+                            }
+                        }
+
+                        if (sessions.isEmpty()) {
+                            Text(
+                                text = "سيتم حفظ محادثاتك تلقائياً هنا للرجوع إليها في أي وقت.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 190.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                sessions.take(8).forEach { session ->
+                                    val isCurrent = session.id == activeSessionId
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                        else MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                sound?.play(SoundEvent.TAP)
+                                                onSelectSession(session.id)
+                                                historyExpanded = false
+                                            }
+                                            .testTag("ai_history_item_${session.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = session.title,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = if (isCurrent) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${MoneyUtils.formatCount(session.messages.size, useArabicDigits)} رسالة • ${DateTimeUtils.formatShortArabicDate(session.updatedAtMillis, useArabicDigits)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    sound?.play(SoundEvent.TAP)
+                                                    onDeleteSession(session.id)
+                                                },
+                                                modifier = Modifier
+                                                    .size(32.dp)
+                                                    .testTag("ai_delete_session_${session.id}")
+                                            ) {
+                                                Icon(
+                                                    AppIcons.DeleteOutline,
+                                                    contentDescription = "حذف المحادثة",
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -183,12 +323,16 @@ fun AiCustomizerSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     quickSuggestions.forEach { suggestion ->
                         AssistChip(
-                            onClick = { input = suggestion },
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                sound?.play(SoundEvent.TAP)
+                                input = suggestion
+                            },
                             label = { Text(suggestion, maxLines = 1) }
                         )
                     }
@@ -216,12 +360,12 @@ fun AiCustomizerSheet(
                                     modifier = Modifier.padding(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text("كيف يمكنني تعديل التطبيق لك؟", fontWeight = FontWeight.Bold)
+                                    Text("كيف يمكنني مساعدتك اليوم؟", fontWeight = FontWeight.Bold)
                                     Text(
-                                        "• تغيير السمة، الوضع الليلي، حجم الخط، والأرقام.\n" +
-                                            "• إظهار أو إخفاء أقسام الشاشة الرئيسية.\n" +
-                                            "• إضافة أزرار اختصار سريعة أو لافتات في الرئيسية.\n" +
-                                            "• تجهيز وصف برمجي دقيق للميزات الجديدة التي تحتاج بناءً.",
+                                        "• تحليل مصاريفك وميزانياتك وتقديم خطط توفير مخصصة لبياناتك.\n" +
+                                            "• محادثات عامة والإجابة عن أي سؤال أو استفسار يومي.\n" +
+                                            "• تغيير السمة، الوضع الليلي، الخط، وإضافة اختصارات حية في الرئيسية.\n" +
+                                            "• حفظ جميع المحادثات تلقائياً في قسم «المحادثات السابقة» أعلاه.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

@@ -78,4 +78,9 @@ object AppIcons {
     val School: ImageVector get() = buildSchool()
     val WaterDrop: ImageVector get() = buildWaterDrop()
     val Wifi: ImageVector get() = buildWifi()
+    val Timeline: ImageVector get() = buildTimeline()
+    val History: ImageVector get() = buildHistory()
+    val ExpandMore: ImageVector get() = buildExpandMore()
+    val ExpandLess: ImageVector get() = buildExpandLess()
+    val Insights: ImageVector get() = buildInsights()
 }

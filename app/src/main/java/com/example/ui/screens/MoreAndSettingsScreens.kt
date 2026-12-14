@@ -1516,8 +1516,9 @@ fun TrashScreen(
                         }
                     }
 
-                    ExpenseDisplayMode.DETAILED_LIST -> {
-                        items(deletedExpenses, key = { it.id }) { exp ->
+                    ExpenseDisplayMode.DETAILED_LIST,
+                    ExpenseDisplayMode.TIMELINE -> {
+                        items(deletedExpenses, key = { "${displayMode.name}_${it.id}" }) { exp ->
                             MoreCard(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
@@ -1525,8 +1526,16 @@ fun TrashScreen(
                                     .testTag("trash_card_${exp.id}")
                             ) {
                                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("${CategoryIconMapper.iconFor(exp.itemName)} ${exp.itemName} — ${MoneyUtils.formatAmount(exp.amountMinor, useArabicDigits)}", fontWeight = FontWeight.Bold)
-                                    Text("المستفيد: ${exp.beneficiary} • حُذف في: ${DateTimeUtils.formatOfficialArabicDate(exp.deletedAt ?: exp.updatedAt, useArabicDigits)}", style = MaterialTheme.typography.bodySmall)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("${CategoryIconMapper.iconFor(exp.itemName, exp.categoryGroup)} ${exp.itemName}", fontWeight = FontWeight.Bold)
+                                        Text(MoneyUtils.formatAmount(exp.amountMinor, useArabicDigits), fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                                    }
+                                    val catPart = if (exp.categoryGroup.isNotBlank()) "الصنف: ${exp.categoryGroup} • " else ""
+                                    Text("${catPart}المستفيد: ${exp.beneficiary} • حُذف في: ${DateTimeUtils.formatOfficialArabicDate(exp.deletedAt ?: exp.updatedAt, useArabicDigits)}", style = MaterialTheme.typography.bodySmall)
                                     if (exp.notes.isNotBlank()) {
                                         Text("📝 ${exp.notes}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
@@ -1534,6 +1543,35 @@ fun TrashScreen(
                                         Button(onClick = { onRestore(exp.id) }, modifier = Modifier.weight(1f)) { Text("استرجاع") }
                                         OutlinedButton(onClick = { onPurge(exp.id) }, modifier = Modifier.weight(1f)) { Text("حذف نهائي", color = AppThemes.DangerRed) }
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    ExpenseDisplayMode.COMPACT_TABLE -> {
+                        items(deletedExpenses, key = { "table_${it.id}" }) { exp ->
+                            MoreCard(
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("trash_card_${exp.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${CategoryIconMapper.iconFor(exp.itemName, exp.categoryGroup)} ${exp.itemName}", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            "${exp.categoryGroup.ifBlank { "عام" }} • ${MoneyUtils.formatAmount(exp.amountMinor, useArabicDigits)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    TextButton(onClick = { onRestore(exp.id) }) { Text("استرجاع") }
+                                    TextButton(onClick = { onPurge(exp.id) }) { Text("حذف", color = AppThemes.DangerRed) }
                                 }
                             }
                         }

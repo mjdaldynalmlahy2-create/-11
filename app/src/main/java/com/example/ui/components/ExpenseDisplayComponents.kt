@@ -60,6 +60,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.audio.LocalSoundManager
+import com.example.core.audio.SoundEvent
 import com.example.core.common.CategoryIconMapper
 import com.example.core.common.DateTimeUtils
 import com.example.core.common.ExpenseDisplayMode
@@ -79,10 +81,14 @@ fun ExpenseDisplayModeBar(
     compact: Boolean = false,
     compactIconOnly: Boolean = false
 ) {
+    val sound = LocalSoundManager.current
+    val haptics = LocalHapticFeedback.current
     val items = listOf(
         Triple(ExpenseDisplayMode.GRID, AppIcons.GridView, "view_mode_grid"),
         Triple(ExpenseDisplayMode.MEDIUM_GRID, AppIcons.ViewModule, "view_mode_medium_grid"),
-        Triple(ExpenseDisplayMode.DETAILED_LIST, AppIcons.ViewList, "view_mode_detailed_list")
+        Triple(ExpenseDisplayMode.DETAILED_LIST, AppIcons.ViewList, "view_mode_detailed_list"),
+        Triple(ExpenseDisplayMode.TIMELINE, AppIcons.Timeline, "view_mode_timeline"),
+        Triple(ExpenseDisplayMode.COMPACT_TABLE, AppIcons.TableView, "view_mode_compact_table")
     )
 
     Surface(
@@ -94,7 +100,9 @@ fun ExpenseDisplayModeBar(
     ) {
         if (compactIconOnly) {
             Row(
-                modifier = Modifier.padding(3.dp),
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -116,7 +124,11 @@ fun ExpenseDisplayModeBar(
                         modifier = Modifier
                             .size(width = 32.dp, height = 32.dp)
                             .clip(RoundedCornerShape(9.dp))
-                            .clickable { onModeChange(mode) }
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                sound?.play(SoundEvent.TAP)
+                                onModeChange(mode)
+                            }
                             .testTag(tag)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -157,7 +169,11 @@ fun ExpenseDisplayModeBar(
                         modifier = Modifier
                             .heightIn(min = if (compact) 40.dp else 44.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { onModeChange(mode) }
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                sound?.play(SoundEvent.TAP)
+                                onModeChange(mode)
+                            }
                             .testTag(tag)
                     ) {
                         Row(
@@ -822,6 +838,373 @@ fun LazyListScope.renderExpensesByDisplayMode(
                         )
                     }
                 }
+            }
+        }
+
+        ExpenseDisplayMode.TIMELINE -> {
+            itemsIndexed(expenses, key = { _, it -> "${displayMode.name}_${it.id}" }) { idx, exp ->
+                val isSelected = exp.id in selectedIds
+                ExpenseTimelineCard(
+                    expense = exp,
+                    useArabicDigits = useArabicDigits,
+                    showHijri = showHijri,
+                    isFirst = idx == 0,
+                    isLast = idx == expenses.lastIndex,
+                    isHighlighted = exp.id == highlightedExpenseId,
+                    multiSelectMode = multiSelectMode,
+                    isSelected = isSelected,
+                    onCheckedChange = { checked -> onToggleSelect(exp.id, checked) },
+                    onClick = {
+                        if (multiSelectMode) {
+                            onToggleSelect(exp.id, !isSelected)
+                        } else {
+                            onOpenDetail(exp.id)
+                        }
+                    },
+                    modifier = Modifier.staggeredReveal(idx, "${revealScopeKey}_timeline")
+                )
+            }
+        }
+
+        ExpenseDisplayMode.COMPACT_TABLE -> {
+            if (expenses.isNotEmpty()) {
+                item(key = "${revealScopeKey}_table_header") {
+                    ExpenseCompactTableHeader()
+                }
+            }
+            itemsIndexed(expenses, key = { _, it -> "${displayMode.name}_${it.id}" }) { idx, exp ->
+                val isSelected = exp.id in selectedIds
+                ExpenseCompactTableRow(
+                    expense = exp,
+                    index = idx,
+                    useArabicDigits = useArabicDigits,
+                    isHighlighted = exp.id == highlightedExpenseId,
+                    multiSelectMode = multiSelectMode,
+                    isSelected = isSelected,
+                    onCheckedChange = { checked -> onToggleSelect(exp.id, checked) },
+                    onClick = {
+                        if (multiSelectMode) {
+                            onToggleSelect(exp.id, !isSelected)
+                        } else {
+                            onOpenDetail(exp.id)
+                        }
+                    },
+                    modifier = Modifier.staggeredReveal(idx, "${revealScopeKey}_table")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ExpenseTimelineCard(
+    expense: ExpenseEntity,
+    useArabicDigits: Boolean,
+    showHijri: Boolean,
+    isFirst: Boolean,
+    isLast: Boolean,
+    isHighlighted: Boolean = false,
+    multiSelectMode: Boolean = false,
+    isSelected: Boolean = false,
+    onCheckedChange: ((Boolean) -> Unit)? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val visual = CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup)
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .pressScale(interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .testTag("expense_timeline_card_${expense.id}"),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Chronological Rail
+        Column(
+            modifier = Modifier
+                .width(26.dp)
+                .fillMaxHeight(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .height(14.dp)
+                    .background(if (isFirst) Color.Transparent else visual.accentColor.copy(alpha = 0.35f))
+            )
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(visual.accentColor.copy(alpha = 0.2f))
+                    .border(2.dp, visual.accentColor, CircleShape)
+            )
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .weight(1f)
+                    .background(if (isLast) Color.Transparent else visual.accentColor.copy(alpha = 0.28f))
+            )
+        }
+
+        Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                else MaterialTheme.colorScheme.surface
+            ),
+            border = BorderStroke(
+                width = if (isHighlighted || isSelected) 1.5.dp else 1.dp,
+                color = if (isHighlighted || isSelected) visual.accentColor.copy(alpha = 0.7f)
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f)
+            ),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            modifier = Modifier
+                .weight(1f)
+                .padding(bottom = 6.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        CategoryIconBadge(
+                            itemName = expense.itemName,
+                            categoryGroup = expense.categoryGroup,
+                            size = 34.dp,
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                        Column {
+                            Text(
+                                text = expense.itemName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = DateTimeUtils.formatTime12Hour(expense.createdAt, useArabicDigits) +
+                                    " • " + DateTimeUtils.formatShortArabicDate(expense.spentAt, useArabicDigits) +
+                                    if (showHijri) " (${DateTimeUtils.formatHijriDate(expense.spentAt)})" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (multiSelectMode && onCheckedChange != null) {
+                            Checkbox(checked = isSelected, onCheckedChange = onCheckedChange)
+                        }
+                        Text(
+                            text = MoneyUtils.formatAmount(expense.amountMinor, useArabicDigits),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (expense.categoryGroup.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = visual.accentColor.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = expense.categoryGroup,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = visual.accentColor,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                    ) {
+                        Text(
+                            text = expense.beneficiary,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                    if (expense.notes.isNotBlank()) {
+                        Text(
+                            text = "• ${expense.notes}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ExpenseCompactTableHeader(modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("expense_table_header")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "البند والصنف",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.weight(1.4f)
+            )
+            Text(
+                text = "المستفيد / التاريخ",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "المبلغ",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@Composable
+fun ExpenseCompactTableRow(
+    expense: ExpenseEntity,
+    index: Int,
+    useArabicDigits: Boolean,
+    isHighlighted: Boolean = false,
+    multiSelectMode: Boolean = false,
+    isSelected: Boolean = false,
+    onCheckedChange: ((Boolean) -> Unit)? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val visual = CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup)
+    val interactionSource = remember { MutableInteractionSource() }
+    val rowBg = when {
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        index % 2 == 0 -> MaterialTheme.colorScheme.surface
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = rowBg,
+        border = BorderStroke(
+            width = if (isHighlighted || isSelected) 1.4.dp else 0.8.dp,
+            color = if (isHighlighted || isSelected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .pressScale(interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .testTag("expense_table_card_${expense.id}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (multiSelectMode && onCheckedChange != null) {
+                Checkbox(checked = isSelected, onCheckedChange = onCheckedChange)
+            }
+            Row(
+                modifier = Modifier.weight(1.4f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                CategoryIconBadge(
+                    itemName = expense.itemName,
+                    categoryGroup = expense.categoryGroup,
+                    size = 28.dp,
+                    shape = RoundedCornerShape(8.dp),
+                    showEmojiCorner = false
+                )
+                Column {
+                    Text(
+                        text = expense.itemName,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (expense.categoryGroup.isNotBlank()) {
+                        Text(
+                            text = expense.categoryGroup,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = visual.accentColor,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = expense.beneficiary,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = DateTimeUtils.formatIsoDate(expense.spentAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
+            ) {
+                Text(
+                    text = MoneyUtils.formatNumber(expense.amountMinor, useArabicDigits),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                )
             }
         }
     }

@@ -1,7 +1,11 @@
 package com.example
 
+import androidx.test.core.app.ApplicationProvider
+import com.example.core.ai.AiConversationSession
+import com.example.core.ai.AiConversationStore
 import com.example.core.ai.QuickButtonSpec
 import com.example.core.ai.mergeNewButton
+import com.example.ui.viewmodel.AiChatMessage
 import com.example.core.common.ArabicTextUtils
 import com.example.core.common.CategoryIconMapper
 import com.example.core.common.CustomQuickButton
@@ -412,5 +416,52 @@ class DomainAndSyncTest {
         assertEquals("وقود وطاقة", prediction.suggestedCategoryGroup)
         assertTrue(prediction.quickAmountsMinor.contains(500_000L))
         assertTrue(prediction.quickAmountsMinor.contains(400_000L))
+    }
+
+    @Test
+    fun `quick expense parser maps two-segment item dot subcategory to itemName and categoryGroup`() {
+        val ref = calMillis(2026, 12, 10)
+        val parsed = QuickExpenseParser.parse("خضروات . طماط 1500", ref)
+        assertEquals("خضروات", parsed.itemName)
+        assertEquals("طماط", parsed.categoryGroup)
+        assertEquals(150_000L, parsed.amountMinor)
+    }
+
+    @Test
+    fun `ai conversation store persists loads and deletes sessions`() {
+        val ctx = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
+        val store = AiConversationStore(ctx)
+        store.clearAll()
+
+        val s1 = AiConversationSession(
+            id = "session-1",
+            title = "تحليل مصاريف ديسمبر",
+            updatedAtMillis = 2_000_000L,
+            messages = listOf(
+                AiChatMessage(id = "m1", isUser = true, text = "حلّل مصاريفي"),
+                AiChatMessage(id = "m2", isUser = false, text = "إجمالي ديسمبر ممتاز", summaryBullets = listOf("البند الأعلى: خضروات"))
+            )
+        )
+        val s2 = AiConversationSession(
+            id = "session-2",
+            title = "خطة توفير",
+            updatedAtMillis = 1_000_000L,
+            messages = listOf(AiChatMessage(id = "m3", isUser = true, text = "اقترح توفير"))
+        )
+
+        store.upsertSession(s2)
+        val afterBoth = store.upsertSession(s1)
+        assertEquals(2, afterBoth.size)
+        assertEquals("session-1", afterBoth.first().id)
+
+        val reloaded = store.loadSessions()
+        assertEquals(2, reloaded.size)
+        assertEquals(2, reloaded.first().messages.size)
+        assertEquals("البند الأعلى: خضروات", reloaded.first().messages[1].summaryBullets.first())
+
+        val afterDelete = store.deleteSession("session-1")
+        assertEquals(1, afterDelete.size)
+        assertEquals("session-2", afterDelete.first().id)
+        store.clearAll()
     }
 }
