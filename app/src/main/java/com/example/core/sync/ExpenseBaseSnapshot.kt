@@ -23,6 +23,8 @@ data class ExpenseBaseSnapshot(
     val spentAt: Long,
     val deletedAt: Long?
 ) {
+    fun sameAs(other: ExpenseBaseSnapshot?): Boolean = this == other
+
     fun toJson(): String = JSONObject().apply {
         put("itemName", itemName)
         put("itemKey", itemKey)
@@ -45,6 +47,26 @@ data class ExpenseBaseSnapshot(
             spentAt = entity.spentAt,
             deletedAt = entity.deletedAt
         )
+
+        /**
+         * Rebuilds the ancestor from the remote side of a stored conflict payload.
+         * Used when the user keeps their local edit: the remote document becomes
+         * the new common ancestor, so the next round merges against it instead of
+         * re-reporting the same record.
+         */
+        fun fromConflictPayload(obj: JSONObject): ExpenseBaseSnapshot {
+            val name = obj.optString("itemName")
+            return ExpenseBaseSnapshot(
+                itemName = name,
+                itemKey = com.example.core.common.ArabicTextUtils.normalizeArabic(name),
+                beneficiary = obj.optString("beneficiary"),
+                amountMinor = obj.optLong("amountMinor"),
+                categoryGroup = obj.optString("categoryGroup"),
+                notes = obj.optString("notes"),
+                spentAt = obj.optLong("spentAtMillis"),
+                deletedAt = if (obj.isNull("deletedAtMillis")) null else obj.optLong("deletedAtMillis")
+            )
+        }
 
         /** Returns null when the stored value is missing or unreadable. */
         fun fromJson(raw: String?): ExpenseBaseSnapshot? {
