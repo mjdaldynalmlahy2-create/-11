@@ -19,7 +19,7 @@ on:
       - "build.gradle.kts"
       - "app/build.gradle.kts"
       - "settings.gradle.kts"
-      - "scripts/gradle-lock.init.gradle.kts"
+      - "scripts/gradle-lock.init.gradle"
 
 permissions:
   contents: read
@@ -71,7 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon --init-script scripts/gradle-lock.init.gradle.kts \
+          ./gradlew --no-daemon --init-script scripts/gradle-lock.init.gradle \
             :app:dependencies --write-locks
 
       - name: Show generated lockfiles
