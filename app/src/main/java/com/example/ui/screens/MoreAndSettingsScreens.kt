@@ -934,7 +934,7 @@ fun SettingsScreen(
                                     .sizeIn(minHeight = 48.dp)
                                     .testTag("role_password_save_button")
                             ) {
-                                Icon(AppIcons.Lock, contentDescription = null)
+                                Icon(Icons.Default.Lock, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
                                 Text(if (hasCustomManagerPass) "تغيير كلمة مرور المدير" else "تعيين كلمة مرور المدير")
                             }
