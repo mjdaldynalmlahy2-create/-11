@@ -24,5 +24,15 @@ gradle.projectsLoaded {
             // اقفل كل التهيئات القابلة للحل ليشمل القفل التبعيات العابرة أيضاً.
             lockAllConfigurations()
         }
+        // اقفل classpath إضافات البناء أيضاً (AGP/Kotlin/KSP/secrets/google-services).
+        // لماذا: root build.gradle.kts يحمل classpath الإضافات ولا يحمل dependencies،
+        // فأمر :app:dependencies لا يحلّه ولا يكتب له قفلاً، فيبقى build.gradle.kts
+        // بلا ملف اعتماديات محلول ويرجع فحص الاعتماديات "incomplete".
+        // هذا يُنتج buildscript-gradle.lockfile بجانب build.gradle.kts.
+        project.buildscript {
+            dependencyLocking {
+                lockAllConfigurations()
+            }
+        }
     }
 }
