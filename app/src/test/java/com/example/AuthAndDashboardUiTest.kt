@@ -160,13 +160,13 @@ class AuthAndDashboardUiTest {
     val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
     val security = SecurityManager(app)
 
-    assertTrue(security.verifyManagerRolePassword("1234@#"))
-    assertFalse(security.verifyManagerRolePassword("123#@"))
-    assertFalse(security.verifyManagerRolePassword(""))
+    assertTrue(runBlocking { security.verifyManagerRolePassword("1234@#") })
+    assertFalse(runBlocking { security.verifyManagerRolePassword("123#@") })
+    assertFalse(runBlocking { security.verifyManagerRolePassword("") })
 
-    assertTrue(security.verifyViewerRolePassword("123#@"))
-    assertFalse(security.verifyViewerRolePassword("1234@#"))
-    assertFalse(security.verifyViewerRolePassword(""))
+    assertTrue(runBlocking { security.verifyViewerRolePassword("123#@") })
+    assertFalse(runBlocking { security.verifyViewerRolePassword("1234@#") })
+    assertFalse(runBlocking { security.verifyViewerRolePassword("") })
 
     runBlocking(Dispatchers.IO) {
       val now = 1_700_000_000_000L
