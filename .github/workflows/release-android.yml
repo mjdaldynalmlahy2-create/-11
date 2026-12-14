@@ -155,9 +155,15 @@ jobs:
             -PappVersionName="$APP_VERSION_NAME" \
             -PappVersionCode="$APP_VERSION_CODE" \
             :app:testDebugUnitTest :app:assembleRelease \
-            --no-daemon --stacktrace >"$BUILD_LOG" 2>&1; then
+            --no-daemon --stacktrace --console=plain >"$BUILD_LOG" 2>&1; then
             DETAIL="$(tail -n 45 "$BUILD_LOG" | tr -d '\r' | tr '\n' '|' | sed 's/%/%25/g' | cut -c1-1600)"
             echo "::error title=Gradle release build failed::$DETAIL"
+            {
+              echo "### Gradle release build failed"
+              echo '```'
+              tail -n 80 "$BUILD_LOG"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
             tail -n 200 "$BUILD_LOG"
             exit 1
           fi
