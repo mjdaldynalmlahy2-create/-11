@@ -293,7 +293,15 @@ class SyncEngine(
                         db.syncAndDiagnosticsDao().deleteOp(op.id)
                         if (op.entityType == "EXPENSE") {
                             db.expenseDao().getById(op.entityId)?.let { exp ->
-                                db.expenseDao().upsert(exp.copy(syncState = SyncState.SYNCED, baseVersion = exp.version))
+                                db.expenseDao().upsert(
+                                    exp.copy(
+                                        syncState = SyncState.SYNCED,
+                                        baseVersion = exp.version,
+                                        // Local and remote now agree, so there is no
+                                        // outstanding ancestor to merge against.
+                                        baseSnapshotJson = null
+                                    )
+                                )
                             }
                         }
                     }
