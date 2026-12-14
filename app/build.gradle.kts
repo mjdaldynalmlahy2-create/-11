@@ -183,3 +183,29 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+
+// رفع إجباري للتبعيات العابرة التي تحمل ثغرات معروفة (Critical/High) كما رصدها فحص OSV.
+// نستخدم eachDependency لا force المطلق: يحافظ على نوع الحزمة (-jre تبقى -jre، -android تبقى -android)
+// فلا ينكسر lint ولا أدوات AGP، مع رفع الحد الأدنى إلى الإصدار المُصلَح.
+configurations.all {
+  resolutionStrategy.eachDependency {
+    if (requested.group == "io.netty" && requested.version?.startsWith("4.1.") == true) {
+      // netty-handler 4.1.93/4.1.110 مصابة بثغرة CRITICAL (SNI Routing Bypass).
+      useVersion("4.1.137.Final")
+    }
+    if (requested.group == "org.bouncycastle" && requested.name.startsWith("bc")) {
+      // bcprov/bcpkix/bcutil 1.79 و 1.81 مصابة بثغرتين CRITICAL (GOST keystream، Name Constraints bypass).
+      useVersion("1.85")
+    }
+    if (requested.group == "com.google.guava" && requested.name == "guava") {
+      // guava ≤33.6 مصابة بثغرة HIGH (إساءة تحكم بالذاكرة عند فك التسلسل).
+      val v = requested.version.orEmpty()
+      if (v.startsWith("32.") || v.startsWith("33.0") || v.startsWith("33.1") ||
+        v.startsWith("33.2") || v.startsWith("33.3") || v.startsWith("33.4") ||
+        v.startsWith("33.5") || v.startsWith("33.6")
+      ) {
+        useVersion(if (v.endsWith("-android")) "33.7.2-android" else "33.7.2-jre")
+      }
+    }
+  }
+}
