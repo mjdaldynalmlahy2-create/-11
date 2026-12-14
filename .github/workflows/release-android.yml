@@ -146,16 +146,37 @@ jobs:
             echo "SIGNING_CERT_SHA256=$SIGNING_CERT_SHA256"
           } >> "$GITHUB_ENV"
 
+      - name: Cache Robolectric android-all runtime
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository/org/robolectric
+            ~/.cache/robolectric
+          key: robolectric-${{ runner.os }}-android-all-16-i7
+
       - name: Run unit tests and assemble signed release APK
         shell: bash
         run: |
           set -o pipefail
           BUILD_LOG="$RUNNER_TEMP/gradle-release.log"
-          if ! gradle \
-            -PappVersionName="$APP_VERSION_NAME" \
-            -PappVersionCode="$APP_VERSION_CODE" \
-            :app:testDebugUnitTest :app:assembleRelease \
-            --no-daemon --stacktrace --console=plain >"$BUILD_LOG" 2>&1; then
+          BUILD_OK=0
+          for attempt in 1 2 3; do
+            if gradle \
+              -PappVersionName="$APP_VERSION_NAME" \
+              -PappVersionCode="$APP_VERSION_CODE" \
+              :app:testDebugUnitTest :app:assembleRelease \
+              --no-daemon --stacktrace --console=plain >"$BUILD_LOG" 2>&1; then
+              BUILD_OK=1
+              break
+            fi
+            if [ "$attempt" -lt 3 ] && grep -q "Failed to fetch maven artifact" "$BUILD_LOG"; then
+              echo "::warning title=Transient Robolectric download failure::Attempt $attempt could not download the Robolectric android-all runtime; retrying."
+              sleep 25
+              continue
+            fi
+            break
+          done
+          if [ "$BUILD_OK" -ne 1 ]; then
             DETAIL="$(awk '/What went wrong/{flag=1} flag{print} /^\* Try:/{flag=0}' "$BUILD_LOG" | head -n 30 | tr -d '\r' | tr '\n' '|' | sed 's/%/%25/g' | cut -c1-1500)"
             KOTLIN_ERRORS="$(grep -m 8 -E '^e: |^> Task .* FAILED|Execution failed for task' "$BUILD_LOG" | tr -d '\r' | tr '\n' '|' | sed 's/%/%25/g' | cut -c1-900)"
             echo "::error title=Gradle what went wrong::${DETAIL:-no-section}"
