@@ -2210,6 +2210,59 @@ class MainViewModel(
         emitSnackbar(if (enabled) "🔒 تم تفعيل قفل التطبيق" else "🔓 تم تعطيل قفل التطبيق")
     }
     fun setFlagSecureEnabled(enabled: Boolean) = viewModelScope.launch { repo.securityManager.setFlagSecureEnabled(enabled) }
+
+    /** True when the owner replaced the built-in manager password with a private one. */
+    val hasCustomManagerRolePassword: StateFlow<Boolean> =
+        repo.securityManager.hasCustomManagerRolePasswordFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val hasCustomViewerRolePassword: StateFlow<Boolean> =
+        repo.securityManager.hasCustomViewerRolePasswordFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    /**
+     * Sets a private manager/viewer role password. The password is hashed with PBKDF2
+     * and the digest is encrypted with the Android Keystore, so it stays on device.
+     */
+    fun setRolePassword(role: String, newPassword: String, currentPassword: String) = viewModelScope.launch {
+        val isManager = role == "MANAGER"
+        val verified = if (isManager) {
+            repo.securityManager.verifyManagerRolePassword(currentPassword)
+        } else {
+            repo.securityManager.verifyViewerRolePassword(currentPassword)
+        }
+        if (!verified) {
+            emitSnackbar("⚠️ كلمة المرور الحالية غير صحيحة")
+            return@launch
+        }
+        val result = if (isManager) {
+            repo.securityManager.setManagerRolePassword(newPassword)
+        } else {
+            repo.securityManager.setViewerRolePassword(newPassword)
+        }
+        emitSnackbar(
+            result.fold(
+                onSuccess = { "🔐 تم تحديث كلمة مرور ${if (isManager) "المدير" else "المشاهد"} بنجاح" },
+                onFailure = { "⚠️ ${it.localizedMessage ?: "تعذر حفظ كلمة المرور"}" }
+            )
+        )
+    }
+
+    fun resetRolePasswordToDefault(role: String, currentPassword: String) = viewModelScope.launch {
+        val isManager = role == "MANAGER"
+        val verified = if (isManager) {
+            repo.securityManager.verifyManagerRolePassword(currentPassword)
+        } else {
+            repo.securityManager.verifyViewerRolePassword(currentPassword)
+        }
+        if (!verified) {
+            emitSnackbar("⚠️ كلمة المرور الحالية غير صحيحة")
+            return@launch
+        }
+        if (isManager) repo.securityManager.clearManagerRolePassword()
+        else repo.securityManager.clearViewerRolePassword()
+        emitSnackbar("♻️ تمت استعادة كلمة المرور الافتراضية — يُنصح بتعيين كلمة خاصة بك")
+    }
     fun saveLocalPin(pin: String) = viewModelScope.launch {
         if (pin.length !in 4..12 || !pin.all(Char::isDigit)) {
             emitSnackbar("⚠️ يجب أن يتكون رمز PIN من 4 إلى 12 رقمًا")
