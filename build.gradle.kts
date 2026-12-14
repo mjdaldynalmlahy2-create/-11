@@ -36,3 +36,43 @@ plugins {
   alias(libs.plugins.secrets) apply false
   alias(libs.plugins.google.services) apply false
 }
+
+// ---------------------------------------------------------------------------
+// أداة جودة حقيقية على مستوى الجذر: ktlint CLI.
+//
+// لماذا هنا؟ ملف الجذر لم يكن يعلن أي اعتمادية مشروع (إضافات apply false فقط)،
+// فلا يُنشئ Gradle له configuration قابلة للحل ولا يُخرج gradle.lockfile،
+// ويرجع فحص الاعتماديات "incomplete" رغم فحصه buildscript-gradle.lockfile.
+// إعلان ktlint هنا يُنشئ configuration مشروع حقيقية (ktlintCli) فيصبح للجذر
+// ملف قفل فعلي يُفحص أمنياً، ونحصل في الوقت نفسه على فاحص تنسيق Kotlin:
+//   ./gradlew ktlintCheck
+// ملاحظة: المهمة غير موصولة بـ check عن قصد حتى لا يُفشل بناء قائم على
+// مخالفات تنسيق قديمة قبل معالجتها تدريجياً.
+// ---------------------------------------------------------------------------
+val ktlintCli: Configuration by configurations.creating {
+  isCanBeConsumed = false
+  isCanBeResolved = true
+  description = "ktlint CLI used by the ktlintCheck task (locked and scanned)."
+}
+
+dependencies {
+  add(ktlintCli.name, libs.ktlint.cli)
+}
+
+tasks.register<JavaExec>("ktlintCheck") {
+  group = "verification"
+  description = "Checks Kotlin code style with ktlint."
+  classpath = ktlintCli
+  mainClass.set("com.pinterest.ktlint.Main")
+  args("app/src/**/*.kt", "!**/build/**")
+}
+
+// يحلّ configuration الأداة دون تشغيل الفحص، حتى يكتب --write-locks ملف القفل
+// الجذري داخل مسار CI (buildEnvironment وحده لا يحلّ تهيئات المشروع الجذر).
+tasks.register("resolveQualityTooling") {
+  group = "verification"
+  description = "Resolves the ktlint configuration so dependency locking records it."
+  doLast {
+    logger.lifecycle("ktlint CLI artifacts resolved: ${ktlintCli.files.size}")
+  }
+}
