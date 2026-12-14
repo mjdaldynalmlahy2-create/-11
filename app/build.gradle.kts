@@ -105,6 +105,13 @@ android {
   }
 }
 
+// Room exports its schema JSON here on every build. Commit the generated files:
+// they are the source of truth for writing and reviewing migrations.
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
+  arg("room.generateKotlin", "true")
+}
+
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
 // to match the convention used in Web projects.
 secrets {
