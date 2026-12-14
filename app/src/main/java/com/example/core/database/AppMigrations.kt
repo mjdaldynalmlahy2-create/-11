@@ -1,6 +1,7 @@
 package com.example.core.database
 
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * Central registry of Room schema migrations.
@@ -20,11 +21,24 @@ import androidx.room.migration.Migration
 object AppMigrations {
 
     /**
+     * v1 → v2: adds `expenses.baseSnapshotJson`, the common ancestor used by the
+     * three-way field merge in [com.example.core.sync.SyncEngine.mergeExpense].
+     *
+     * Nullable with no default backfill on purpose: existing rows simply have no
+     * ancestor yet, and the merge falls back to whole-record conflict detection
+     * until the row is edited once (which captures a snapshot).
+     */
+    val MIGRATION_1_2 = object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `expenses` ADD COLUMN `baseSnapshotJson` TEXT")
+        }
+    }
+
+    /**
      * Every migration the app knows about, oldest first.
      *
-     * Currently empty because the database is still at version 1. It exists as
-     * the single registration point so the first real migration only needs one
-     * line here instead of a change to the builder call site.
+     * The database builder applies exactly this array, so a migration that is
+     * written but not registered here is silently never run.
      */
-    val ALL: Array<Migration> = emptyArray()
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2)
 }
