@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -107,6 +109,7 @@ fun CategoriesScreen(
     showHidden: Boolean,
     gridColumns: Int = 2,
     dateRangeFilter: DateRangeFilter = DateRangeFilter(),
+    listState: LazyListState = rememberLazyListState(),
     onDisplayModeChange: (ExpenseDisplayMode) -> Unit = {},
     onOpenDateRangePicker: () -> Unit = {},
     onClearDateRange: () -> Unit = {},
@@ -121,10 +124,14 @@ fun CategoriesScreen(
     val isOwner = settings.activeRole == "OWNER"
     val canManageBudgets = isOwner || settings.activeFamilyId.isBlank()
     val useArabic = settings.useArabicDigits
-    val monthsMult = if (dateRangeFilter.isActive) {
-        scopedExpenses.map { DateTimeUtils.yearMonthKey(it.spentAt) }.distinct().size.coerceAtLeast(1)
-    } else {
-        settings.selectedMonthsSet.size.coerceAtLeast(1)
+    val monthsMult = remember(dateRangeFilter.isActive, scopedExpenses, settings.selectedMonthsSet) {
+        if (dateRangeFilter.isActive) {
+            val mSet = HashSet<String>()
+            for (i in scopedExpenses.indices) mSet.add(DateTimeUtils.yearMonthKey(scopedExpenses[i].spentAt))
+            mSet.size.coerceAtLeast(1)
+        } else {
+            settings.selectedMonthsSet.size.coerceAtLeast(1)
+        }
     }
 
     var searchQuery by remember { mutableStateOf("") }
@@ -142,65 +149,64 @@ fun CategoriesScreen(
         )
     }
 
-    // Distinct sub-categories ("الأصناف") across all expenses in scope
-    val availableSubCategories = remember(scopedExpenses) {
-        scopedExpenses
-            .map { exp ->
-                exp.categoryGroup.trim().ifBlank { CategoryIconMapper.inferCategoryGroup(exp.itemName) }
-            }
-            .groupingBy { it }
-            .eachCount()
-            .entries
+    // Single pass over scopedExpenses for availableSubCategories + per-item sub-category breakdowns
+    val scopeBreakdown = remember(scopedExpenses) {
+        val globalCounts = HashMap<String, Int>()
+        val perItemSubs = HashMap<String, HashMap<String, Pair<Int, Long>>>()
+        for (i in scopedExpenses.indices) {
+            val exp = scopedExpenses[i]
+            val sub = exp.categoryGroup.trim().ifBlank { CategoryIconMapper.inferCategoryGroup(exp.itemName) }
+            globalCounts[sub] = (globalCounts[sub] ?: 0) + 1
+            val itemMap = perItemSubs.getOrPut(exp.itemKey) { HashMap() }
+            val prev = itemMap[sub]
+            itemMap[sub] = if (prev == null) (1 to exp.amountMinor) else ((prev.first + 1) to (prev.second + exp.amountMinor))
+        }
+        val sortedGlobal = globalCounts.entries
             .sortedByDescending { it.value }
             .map { it.key to it.value }
+        sortedGlobal to perItemSubs
     }
-
-    val expensesByItemKey = remember(scopedExpenses) {
-        scopedExpenses.groupBy { it.itemKey }
-    }
+    val availableSubCategories = scopeBreakdown.first
+    val perItemSubMaps = scopeBreakdown.second
 
     val filteredRows = remember(
         categories,
-        expensesByItemKey,
+        perItemSubMaps,
         searchQuery,
         selectedSubCategoryFilter,
         onlyExceededBudget,
         sortOrder
     ) {
         val normQuery = ArabicTextUtils.normalizeArabic(searchQuery)
-        val matched = categories.mapNotNull { cat ->
-            val itemExps = expensesByItemKey[cat.itemKey].orEmpty()
-            val subCounts = itemExps
-                .map { exp -> exp.categoryGroup.trim().ifBlank { CategoryIconMapper.inferCategoryGroup(exp.itemName) } }
-                .groupingBy { it }
-                .eachCount()
-                .entries
-                .sortedByDescending { it.value }
-                .map { it.key to it.value }
+        val matched = ArrayList<EnrichedCategoryRow>(categories.size)
+        for (cat in categories) {
+            if (onlyExceededBudget && cat.budgetEval?.status != BudgetHealthStatus.DANGER) continue
+            val subMap = perItemSubMaps[cat.itemKey]
+            val subCounts = if (subMap.isNullOrEmpty()) {
+                emptyList()
+            } else {
+                subMap.entries.sortedByDescending { it.value.first }.map { it.key to it.value.first }
+            }
 
-            val subMatchExps = if (selectedSubCategoryFilter != null) {
-                itemExps.filter { exp ->
-                    exp.categoryGroup.trim().ifBlank { CategoryIconMapper.inferCategoryGroup(exp.itemName) } == selectedSubCategoryFilter
-                }
-            } else itemExps
-
-            if (selectedSubCategoryFilter != null && subMatchExps.isEmpty()) return@mapNotNull null
-
-            if (onlyExceededBudget && cat.budgetEval?.status != BudgetHealthStatus.DANGER) return@mapNotNull null
+            val filterSub = selectedSubCategoryFilter
+            val filteredStats = if (filterSub != null) subMap?.get(filterSub) else null
+            if (filterSub != null && filteredStats == null) continue
 
             val queryOk = normQuery.isBlank() ||
                 ArabicTextUtils.normalizeArabic(cat.displayName).contains(normQuery) ||
                 subCounts.any { (sub, _) -> ArabicTextUtils.normalizeArabic(sub).contains(normQuery) }
-            if (!queryOk) return@mapNotNull null
+            if (!queryOk) continue
 
-            val effectiveTotal = if (selectedSubCategoryFilter != null) subMatchExps.sumOf { it.amountMinor } else cat.totalMinor
-            val effectiveCount = if (selectedSubCategoryFilter != null) subMatchExps.size else cat.count
-            EnrichedCategoryRow(
-                aggregation = cat,
-                displayTotalMinor = effectiveTotal,
-                displayCount = effectiveCount,
-                displayPercent = cat.percentOfScope,
-                subCategories = subCounts
+            val effectiveTotal = filteredStats?.second ?: cat.totalMinor
+            val effectiveCount = filteredStats?.first ?: cat.count
+            matched.add(
+                EnrichedCategoryRow(
+                    aggregation = cat,
+                    displayTotalMinor = effectiveTotal,
+                    displayCount = effectiveCount,
+                    displayPercent = cat.percentOfScope,
+                    subCategories = subCounts
+                )
             )
         }
         val sliceTotal = matched.sumOf { it.displayTotalMinor }.coerceAtLeast(1L).toDouble()
@@ -217,15 +223,23 @@ fun CategoriesScreen(
         }
     }
 
-    val filteredTotalMinor = remember(filteredRows) { filteredRows.sumOf { it.displayTotalMinor } }
-    val filteredOpsCount = remember(filteredRows) { filteredRows.sumOf { it.displayCount } }
-    val activeFilterCount = listOfNotNull(
-        selectedSubCategoryFilter,
-        if (onlyExceededBudget) "exceeded" else null,
-        if (sortOrder != CategorySortOrder.HIGHEST) sortOrder.name else null
-    ).size
+    val filteredTotals = remember(filteredRows) {
+        var sum = 0L
+        var cnt = 0
+        for (i in filteredRows.indices) {
+            sum += filteredRows[i].displayTotalMinor
+            cnt += filteredRows[i].displayCount
+        }
+        sum to cnt
+    }
+    val filteredTotalMinor = filteredTotals.first
+    val filteredOpsCount = filteredTotals.second
+    val activeFilterCount = (if (selectedSubCategoryFilter != null) 1 else 0) +
+        (if (onlyExceededBudget) 1 else 0) +
+        (if (sortOrder != CategorySortOrder.HIGHEST) 1 else 0)
 
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .testTag("categories_screen"),
@@ -454,7 +468,11 @@ fun CategoriesScreen(
                 ExpenseDisplayMode.GRID, ExpenseDisplayMode.MEDIUM_GRID -> {
                     val isMedium = settings.expenseDisplayMode == ExpenseDisplayMode.MEDIUM_GRID
                     val rows = filteredRows.chunked(gridColumns.coerceAtLeast(2))
-                    itemsIndexed(rows, key = { idx, chunk -> "cat_grid_${chunk.first().aggregation.itemKey}_$idx" }) { rowIdx, rowItems ->
+                    itemsIndexed(
+                        items = rows,
+                        key = { idx, chunk -> "cat_grid_${chunk.first().aggregation.itemKey}_$idx" },
+                        contentType = { _, _ -> if (isMedium) "cat_medium_grid" else "cat_grid" }
+                    ) { rowIdx, rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -478,7 +496,7 @@ fun CategoriesScreen(
                     }
                 }
                 ExpenseDisplayMode.COMPACT_TABLE -> {
-                    item {
+                    item(key = "cat_tbl_header", contentType = "cat_tbl_hdr") {
                         Surface(
                             shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
@@ -494,7 +512,11 @@ fun CategoriesScreen(
                             }
                         }
                     }
-                    itemsIndexed(filteredRows, key = { _, row -> "tbl_${row.aggregation.itemKey}" }) { index, row ->
+                    itemsIndexed(
+                        items = filteredRows,
+                        key = { _, row -> "tbl_${row.aggregation.itemKey}" },
+                        contentType = { _, _ -> "cat_tbl" }
+                    ) { index, row ->
                         CategoryTableRowCard(
                             row = row,
                             isEven = index % 2 == 0,
@@ -504,7 +526,11 @@ fun CategoriesScreen(
                     }
                 }
                 ExpenseDisplayMode.TIMELINE -> {
-                    itemsIndexed(filteredRows, key = { _, row -> "tl_${row.aggregation.itemKey}" }) { index, row ->
+                    itemsIndexed(
+                        items = filteredRows,
+                        key = { _, row -> "tl_${row.aggregation.itemKey}" },
+                        contentType = { _, _ -> "cat_tl" }
+                    ) { index, row ->
                         CategoryTimelineCard(
                             row = row,
                             useArabic = useArabic,
@@ -514,7 +540,11 @@ fun CategoriesScreen(
                     }
                 }
                 ExpenseDisplayMode.DETAILED_LIST -> {
-                    itemsIndexed(filteredRows, key = { _, row -> row.aggregation.itemKey }) { index, row ->
+                    itemsIndexed(
+                        items = filteredRows,
+                        key = { _, row -> row.aggregation.itemKey },
+                        contentType = { _, _ -> "cat_detail" }
+                    ) { index, row ->
                         CategoryDetailedCard(
                             row = row,
                             useArabic = useArabic,

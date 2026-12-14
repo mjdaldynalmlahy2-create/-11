@@ -89,6 +89,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -107,6 +108,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -136,11 +139,16 @@ data class DateRangeFilter(
         return this
     }
 
-    fun matches(spentAtMillis: Long): Boolean {
+    fun toEpochBounds(): Pair<Long, Long> {
         val norm = normalized()
-        val afterStart = norm.startMillis == null || spentAtMillis >= DateTimeUtils.startOfDayMillis(norm.startMillis)
-        val beforeEnd = norm.endMillis == null || spentAtMillis <= DateTimeUtils.endOfDayMillis(norm.endMillis)
-        return afterStart && beforeEnd
+        val start = norm.startMillis?.let { DateTimeUtils.startOfDayMillis(it) } ?: Long.MIN_VALUE
+        val end = norm.endMillis?.let { DateTimeUtils.endOfDayMillis(it) } ?: Long.MAX_VALUE
+        return start to end
+    }
+
+    fun matches(spentAtMillis: Long): Boolean {
+        val (start, end) = toEpochBounds()
+        return spentAtMillis in start..end
     }
 
     fun formatLabel(useArabicDigits: Boolean): String {
@@ -316,7 +324,7 @@ class MainViewModel(
     private val _aiUiState = MutableStateFlow<AiUiState>(AiUiState.Idle)
     val aiUiState: StateFlow<AiUiState> = _aiUiState.asStateFlow()
 
-    private val _aiSessions = MutableStateFlow(aiHistoryStore.loadSessions())
+    private val _aiSessions = MutableStateFlow<List<AiConversationSession>>(emptyList())
     val aiSessions: StateFlow<List<AiConversationSession>> = _aiSessions.asStateFlow()
 
     private val _activeAiSessionId = MutableStateFlow<String?>(null)
@@ -444,9 +452,9 @@ class MainViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // FTS4 search matching ids (>= 2 chars, 300ms debounce)
+    // FTS4 search matching ids (>= 2 chars, 250ms debounce, offloaded to Dispatchers.IO)
     private val ftsMatchedIds: StateFlow<Set<String>?> = _searchQuery
-        .debounce(300L)
+        .debounce(250L)
         .distinctUntilChanged()
         .flatMapLatest { q ->
             val trimmed = q.trim()
@@ -461,23 +469,29 @@ class MainViewModel(
                         .filter { it.isNotBlank() }
                     val ftsExpr = safeTokens.joinToString(" ") { "$it*" }
                     val matches = runCatching {
-                        if (ftsExpr.isNotBlank()) repo.db.expenseDao().searchFts(ftsExpr).map { it.id }.toSet()
+                        if (ftsExpr.isNotBlank()) repo.db.expenseDao().searchFts(ftsExpr).mapTo(HashSet()) { it.id }
                         else null
                     }.getOrNull()
                     emit(matches)
                 }
             }
         }
+        .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    // Available months list sorted newest first
+    // Available months list sorted newest first (background computation)
     val availableMonths: StateFlow<List<String>> = allActiveExpenses
-        .flatMapLatest { list ->
-            flowOf(list.map { DateTimeUtils.yearMonthKey(it.spentAt) }.distinct().sortedDescending())
+        .map { list ->
+            val months = HashSet<String>(24)
+            for (exp in list) {
+                months.add(DateTimeUtils.yearMonthKey(exp.spentAt))
+            }
+            months.sortedDescending()
         }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Scoped by selectedMonths / custom DateRangeFilter + hidden visibility
+    // Scoped by selectedMonths / custom DateRangeFilter + hidden visibility (background computation)
     val scopedExpenses: StateFlow<List<ExpenseEntity>> = combine(
         allActiveExpenses,
         settings,
@@ -488,32 +502,35 @@ class MainViewModel(
         val isViewer = s.activeRole == "VIEWER"
         val hiddenKeys = s.hiddenItemsSet
         val hasCustomRange = dateRange.isActive
-        all.filter { exp ->
-            val dateOk = if (hasCustomRange) {
-                dateRange.matches(exp.spentAt)
-            } else {
-                selectedMonths.isEmpty() || DateTimeUtils.yearMonthKey(exp.spentAt) in selectedMonths
-            }
-            val hiddenOk = when {
-                isViewer -> !exp.hidden && exp.itemKey !in hiddenKeys
-                showHidden -> true
-                else -> !exp.hidden && exp.itemKey !in hiddenKeys
-            }
-            dateOk && hiddenOk
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        val (rangeStart, rangeEnd) = if (hasCustomRange) dateRange.toEpochBounds() else (Long.MIN_VALUE to Long.MAX_VALUE)
+        val checkMonths = !hasCustomRange && selectedMonths.isNotEmpty()
+        val enforceHidden = isViewer || !showHidden
 
-    val availableBeneficiaries: StateFlow<List<String>> = scopedExpenses
-        .flatMapLatest { list ->
-            flowOf(
-                list.map { it.beneficiary.trim() }
-                    .filter { it.isNotBlank() }
-                    .distinct()
-            )
+        val out = ArrayList<ExpenseEntity>(all.size)
+        for (exp in all) {
+            if (hasCustomRange && exp.spentAt !in rangeStart..rangeEnd) continue
+            if (checkMonths && DateTimeUtils.yearMonthKey(exp.spentAt) !in selectedMonths) continue
+            if (enforceHidden && (exp.hidden || exp.itemKey in hiddenKeys)) continue
+            out.add(exp)
         }
+        out
+    }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Filtered + searched + sorted list for Expenses screen & Exports
+    val availableBeneficiaries: StateFlow<List<String>> = scopedExpenses
+        .map { list ->
+            val seen = LinkedHashSet<String>(16)
+            for (exp in list) {
+                val b = exp.beneficiary.trim()
+                if (b.isNotEmpty()) seen.add(b)
+            }
+            seen.toList()
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    // Filtered + searched + sorted list for Expenses screen & Exports (background computation)
     val filteredExpenses: StateFlow<List<ExpenseEntity>> = combine(
         scopedExpenses,
         _periodFilter,
@@ -522,35 +539,42 @@ class MainViewModel(
         ftsMatchedIds
     ) { scoped, period, catKeys, query, ftsIds ->
         val now = System.currentTimeMillis()
-        val todayKey = DateTimeUtils.dayKey(now)
-        val currentYm = DateTimeUtils.yearMonthKey(now)
+        val todayKey = if (period == PeriodFilter.TODAY) DateTimeUtils.dayKey(now) else ""
+        val currentYm = if (period == PeriodFilter.MONTH) DateTimeUtils.yearMonthKey(now) else ""
         val weekStart = now - 6L * 86_400_000L
 
-        val trimmed = query.trim().lowercase()
+        val trimmed = query.trim()
+        val hasQuery = trimmed.isNotEmpty()
+        val hasCats = catKeys.isNotEmpty()
 
-        scoped.filter { exp ->
+        val out = ArrayList<ExpenseEntity>(scoped.size)
+        for (exp in scoped) {
             val periodOk = when (period) {
                 PeriodFilter.ALL -> true
                 PeriodFilter.TODAY -> DateTimeUtils.dayKey(exp.spentAt) == todayKey
                 PeriodFilter.WEEK -> exp.spentAt >= weekStart
                 PeriodFilter.MONTH -> DateTimeUtils.yearMonthKey(exp.spentAt) == currentYm
             }
-            val catOk = catKeys.isEmpty() || exp.itemKey in catKeys
-            val searchOk = when {
-                trimmed.isEmpty() -> true
-                ftsIds != null -> exp.id in ftsIds ||
-                    exp.itemName.lowercase().contains(trimmed) ||
-                    exp.beneficiary.lowercase().contains(trimmed) ||
-                    exp.notes.lowercase().contains(trimmed) ||
+            if (!periodOk) continue
+            if (hasCats && exp.itemKey !in catKeys) continue
+            val searchOk = if (!hasQuery) {
+                true
+            } else if (ftsIds != null) {
+                exp.id in ftsIds ||
+                    exp.itemName.contains(trimmed, ignoreCase = true) ||
+                    exp.beneficiary.contains(trimmed, ignoreCase = true) ||
+                    exp.notes.contains(trimmed, ignoreCase = true) ||
                     exp.amountText.contains(trimmed)
-                else -> exp.itemName.lowercase().contains(trimmed) ||
-                    exp.beneficiary.lowercase().contains(trimmed) ||
-                    exp.notes.lowercase().contains(trimmed) ||
-                    exp.dateText.lowercase().contains(trimmed) ||
+            } else {
+                exp.itemName.contains(trimmed, ignoreCase = true) ||
+                    exp.beneficiary.contains(trimmed, ignoreCase = true) ||
+                    exp.notes.contains(trimmed, ignoreCase = true) ||
+                    exp.dateText.contains(trimmed, ignoreCase = true) ||
                     exp.amountText.contains(trimmed)
             }
-            periodOk && catOk && searchOk
+            if (searchOk) out.add(exp)
         }
+        out
     }.combine(_selectedBeneficiary) { list, ben ->
         val cleanBen = ben?.trim().orEmpty()
         if (cleanBen.isEmpty()) list else list.filter { it.beneficiary.trim() == cleanBen }
@@ -568,7 +592,16 @@ class MainViewModel(
             SortOption.HIGHEST -> list.sortedByDescending { it.amountMinor }
             SortOption.LOWEST -> list.sortedBy { it.amountMinor }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private class CatAggAcc(
+        val itemKey: String,
+        var latest: ExpenseEntity,
+        var totalMinor: Long = 0L,
+        var count: Int = 0
+    )
 
     val categoryAggregations: StateFlow<List<CategoryAggregation>> = combine(
         scopedExpenses,
@@ -576,73 +609,111 @@ class MainViewModel(
         settings,
         _dateRangeFilter
     ) { scoped, budgetList, s, dateRange ->
-        val grandTotal = scoped.sumOf { it.amountMinor }.coerceAtLeast(1L)
+        var grandTotalRaw = 0L
+        val accMap = HashMap<String, CatAggAcc>(64)
+        val distinctMonths = if (dateRange.isActive) HashSet<String>(16) else null
+
+        for (exp in scoped) {
+            grandTotalRaw += exp.amountMinor
+            distinctMonths?.add(DateTimeUtils.yearMonthKey(exp.spentAt))
+            val acc = accMap[exp.itemKey]
+            if (acc == null) {
+                accMap[exp.itemKey] = CatAggAcc(exp.itemKey, exp, exp.amountMinor, 1)
+            } else {
+                acc.totalMinor += exp.amountMinor
+                acc.count++
+                if (exp.spentAt > acc.latest.spentAt) {
+                    acc.latest = exp
+                }
+            }
+        }
+        val grandTotal = grandTotalRaw.coerceAtLeast(1L).toDouble()
         val budgetMap = budgetList.associateBy { it.itemKey }
         val hiddenSet = s.hiddenItemsSet
-        val monthsMult = if (dateRange.isActive) {
-            scoped.map { DateTimeUtils.yearMonthKey(it.spentAt) }.distinct().size.coerceAtLeast(1)
+        val monthsMult = if (distinctMonths != null) {
+            distinctMonths.size.coerceAtLeast(1)
         } else {
             s.selectedMonthsSet.size.coerceAtLeast(1)
         }
 
-        scoped.groupBy { it.itemKey }.map { (key, items) ->
-            val latest = items.maxByOrNull { it.spentAt }
-            val display = latest?.itemName ?: key
-            val total = items.sumOf { it.amountMinor }
+        accMap.values.map { acc ->
+            val key = acc.itemKey
+            val latest = acc.latest
+            val display = latest.itemName
             val budget = budgetMap[key]
             val eval = budget?.let {
-                BudgetCalculator.evaluate(key, display, total, it.monthlyBudgetMinor, monthsMult)
+                BudgetCalculator.evaluate(key, display, acc.totalMinor, it.monthlyBudgetMinor, monthsMult)
             }
             CategoryAggregation(
                 itemKey = key,
                 displayName = display,
-                totalMinor = total,
-                count = items.size,
-                percentOfScope = (total.toDouble() / grandTotal.toDouble()) * 100.0,
-                lastSpentAt = latest?.spentAt ?: 0L,
-                lastPurchaseDays = latest?.daysSinceLast,
-                isHidden = key in hiddenSet || (latest?.hidden == true),
+                totalMinor = acc.totalMinor,
+                count = acc.count,
+                percentOfScope = (acc.totalMinor.toDouble() / grandTotal) * 100.0,
+                lastSpentAt = latest.spentAt,
+                lastPurchaseDays = latest.daysSinceLast,
+                isHidden = key in hiddenSet || latest.hidden,
                 budgetEval = eval
             )
         }.sortedByDescending { it.totalMinor }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val monthlyComparison: StateFlow<MonthlyComparisonResult?> = combine(
         allActiveExpenses,
         _dateRangeFilter
     ) { all, dateRange ->
-        val target = if (dateRange.isActive) all.filter { dateRange.matches(it.spentAt) } else all
+        val target = if (dateRange.isActive) {
+            val (start, end) = dateRange.toEpochBounds()
+            all.filter { it.spentAt in start..end }
+        } else all
         ReportsEngine.computeMonthlyComparison(target)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val top10Categories: StateFlow<List<CategoryRankItem>> = scopedExpenses
-        .flatMapLatest { flowOf(ReportsEngine.computeTopCategories(it, 10)) }
+        .map { ReportsEngine.computeTopCategories(it, 10) }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val chartSlices: StateFlow<List<Pair<String, Long>>> = scopedExpenses
-        .flatMapLatest { flowOf(ReportsEngine.buildChartSlices(it)) }
+        .map { ReportsEngine.buildChartSlices(it) }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val budgetPlanRows: StateFlow<List<BudgetPlanRow>> = combine(
         allActiveExpenses,
         _dateRangeFilter
     ) { all, dateRange ->
-        val target = if (dateRange.isActive) all.filter { dateRange.matches(it.spentAt) } else all
+        val target = if (dateRange.isActive) {
+            val (start, end) = dateRange.toEpochBounds()
+            all.filter { it.spentAt in start..end }
+        } else all
         BudgetCalculator.calculateMonthlyPlan(target)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val duplicateGroups: StateFlow<List<DuplicateGroup>> = allActiveExpenses
-        .flatMapLatest { flowOf(DuplicateDetector.findDuplicateGroups(it)) }
+        .map { DuplicateDetector.findDuplicateGroups(it) }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val smartCorrections: StateFlow<List<SmartCorrectionSuggestion>> = combine(
         allActiveExpenses,
         ignoredCorrections
     ) { active, ignored ->
-        DuplicateDetector.findSmartCorrections(active, ignored.map { it.pairKey }.toSet())
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        DuplicateDetector.findSmartCorrections(active, ignored.mapTo(HashSet()) { it.pairKey })
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            _aiSessions.value = aiHistoryStore.loadSessions()
+        }
         observeAuthAndStartup()
         observeCloudRealtime()
         observeNotesForSoundAlerts()
@@ -2487,7 +2558,9 @@ class MainViewModel(
             updatedAtMillis = System.currentTimeMillis(),
             messages = msgs
         )
-        _aiSessions.value = aiHistoryStore.upsertSession(session)
+        viewModelScope.launch(Dispatchers.IO) {
+            _aiSessions.value = aiHistoryStore.upsertSession(session)
+        }
     }
 
     private fun buildAiWorkspaceSummary(currentSettings: AppUserSettings): String {
@@ -2678,9 +2751,11 @@ class MainViewModel(
     }
 
     fun deleteAiSession(sessionId: String) {
-        _aiSessions.value = aiHistoryStore.deleteSession(sessionId)
         if (_activeAiSessionId.value == sessionId) {
             clearAiConversation()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _aiSessions.value = aiHistoryStore.deleteSession(sessionId)
         }
     }
 

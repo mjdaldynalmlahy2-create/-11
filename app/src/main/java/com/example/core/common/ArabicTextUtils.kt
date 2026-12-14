@@ -1,48 +1,83 @@
 package com.example.core.common
 
 import java.security.MessageDigest
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.util.Collections
 import java.util.Locale
 
 object ArabicTextUtils {
-    private val DIACRITICS_REGEX = Regex("[\\u064B-\\u065F\\u0670]")
-    private val PUNCTUATION_TATWEEL_REGEX = Regex("[،,.ـ]")
-    private val MULTI_SPACE_REGEX = Regex("\\s+")
     private val EXTRACT_SPLIT_REGEX = Regex("[,،؛;•·🎯⚡💫🎪🎭🎨]+")
     private val LEADING_NUMBER_REGEX = Regex("^\\d+[\\s\\-_.]*")
     private val EDGE_NON_ALNUM_ARABIC_REGEX = Regex("^[^a-zA-Z0-9\\u0600-\\u06FF]+|[^a-zA-Z0-9\\u0600-\\u06FF]+$")
     private val INJECTED_REPEAT_REGEX = Regex("\\[?⚡\\s*صنف مكرر[^\\]\\n]*\\]?")
 
+    private val HEX_CHARS = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')
+    private val threadSha1 = ThreadLocal.withInitial { MessageDigest.getInstance("SHA-1") }
+    private val normalizeCache: MutableMap<String, String> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, String>(512, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 512
+        }
+    )
+
     fun normalizeArabic(raw: String): String {
         if (raw.isBlank()) return ""
-        var s = raw.trim()
-        // 1. Remove diacritics
-        s = DIACRITICS_REGEX.replace(s, "")
+        if (raw.length <= 64) {
+            normalizeCache[raw]?.let { return it }
+        }
+
+        // Pass 1: trim + strip Arabic diacritics [\u064B-\u065F\u0670]
+        var start = 0
+        var end = raw.length - 1
+        while (start <= end && raw[start].isWhitespace()) start++
+        while (end >= start && raw[end].isWhitespace()) end--
+        if (start > end) return ""
+
+        val noDiacritics = StringBuilder(end - start + 1)
+        for (i in start..end) {
+            val ch = raw[i]
+            val code = ch.code
+            if ((code in 0x064B..0x065F) || code == 0x0670) continue
+            noDiacritics.append(ch)
+        }
+
         // 2. Remove leading "ال" ONLY as a full prefix when >= 2 chars remain
-        if (s.startsWith("ال") && s.length >= 4) {
-            s = s.substring(2)
+        var offset = 0
+        if (noDiacritics.length >= 4 && noDiacritics[0] == 'ا' && noDiacritics[1] == 'ل') {
+            offset = 2
         }
-        // 3. Remove punctuation and tatweel
-        s = PUNCTUATION_TATWEEL_REGEX.replace(s, "")
-        // 4. Unify Arabic letters
-        val sb = StringBuilder(s.length)
-        for (ch in s) {
-            sb.append(
-                when (ch) {
-                    'ة' -> 'ه'
-                    'إ', 'أ', 'آ' -> 'ا'
-                    'ى' -> 'ي'
-                    'ئ', 'ؤ' -> 'ا'
-                    else -> ch
-                }
-            )
+
+        // Pass 2: remove punctuation/tatweel, unify Arabic letters, collapse spaces, lowercase ASCII
+        val out = StringBuilder(noDiacritics.length - offset)
+        var pendingSpace = false
+        for (i in offset until noDiacritics.length) {
+            val ch = noDiacritics[i]
+            if (ch == '،' || ch == ',' || ch == '.' || ch == 'ـ') continue
+            if (ch.isWhitespace()) {
+                if (out.isNotEmpty()) pendingSpace = true
+                continue
+            }
+            if (pendingSpace) {
+                out.append(' ')
+                pendingSpace = false
+            }
+            val mapped = when (ch) {
+                'ة' -> 'ه'
+                'إ', 'أ', 'آ', 'ئ', 'ؤ' -> 'ا'
+                'ى' -> 'ي'
+                in 'A'..'Z' -> (ch.code + 32).toChar()
+                else -> ch.lowercaseChar()
+            }
+            out.append(mapped)
         }
-        // 5. Collapse spaces, trim trailing dot, lowercase
-        return MULTI_SPACE_REGEX.replace(sb.toString(), " ")
-            .trim()
-            .trimEnd('.')
-            .lowercase(Locale.ROOT)
+
+        var outEnd = out.length
+        while (outEnd > 0 && (out[outEnd - 1] == ' ' || out[outEnd - 1] == '.')) {
+            outEnd--
+        }
+        val result = if (outEnd == out.length) out.toString() else out.substring(0, outEnd)
+        if (raw.length <= 64) {
+            normalizeCache[raw] = result
+        }
+        return result
     }
 
     fun extractItemNames(text: String): List<String> {
@@ -75,11 +110,16 @@ object ArabicTextUtils {
         amountMinor: Long,
         spentAtMillis: Long
     ): String {
-        val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val dayStr = dayFmt.format(Date(spentAtMillis))
+        val dayStr = DateTimeUtils.dayKey(spentAtMillis)
         val normBeneficiary = normalizeArabic(beneficiary.ifBlank { "غير محدد" })
         val payload = "${itemKey.lowercase(Locale.ROOT)}|$normBeneficiary|$amountMinor|$dayStr"
-        val digest = MessageDigest.getInstance("SHA-1").digest(payload.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
+        val digest = threadSha1.get()!!.apply { reset() }.digest(payload.toByteArray(Charsets.UTF_8))
+        val chars = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            chars[i * 2] = HEX_CHARS[v ushr 4]
+            chars[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(chars)
     }
 }

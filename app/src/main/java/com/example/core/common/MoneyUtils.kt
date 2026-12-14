@@ -6,8 +6,12 @@ import java.util.Locale
 import kotlin.math.roundToLong
 
 object MoneyUtils {
-    private val integerFormatter = DecimalFormat("#,##0", DecimalFormatSymbols(Locale.US))
-    private val decimalFormatter = DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale.US))
+    private val integerFormatter = ThreadLocal.withInitial {
+        DecimalFormat("#,##0", DecimalFormatSymbols(Locale.US))
+    }
+    private val decimalFormatter = ThreadLocal.withInitial {
+        DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale.US))
+    }
 
     fun toMinorUnits(amount: Double): Long = (amount * 100.0).roundToLong()
 
@@ -29,9 +33,9 @@ object MoneyUtils {
         useArabicDigits: Boolean = false
     ): String {
         val raw = if (amountMinor % 100L == 0L) {
-            integerFormatter.format(amountMinor / 100L)
+            integerFormatter.get()!!.format(amountMinor / 100L)
         } else {
-            decimalFormatter.format(amountMinor / 100.0)
+            decimalFormatter.get()!!.format(amountMinor / 100.0)
         }
         return if (useArabicDigits) toArabicDigits(raw) else raw
     }

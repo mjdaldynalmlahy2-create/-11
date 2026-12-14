@@ -268,10 +268,13 @@ fun ExpenseGridTileCard(
                 overflow = TextOverflow.Ellipsis
             )
             if (expense.categoryGroup.isNotBlank()) {
+                val catColor = remember(expense.itemName, expense.categoryGroup) {
+                    CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup).accentColor
+                }
                 Text(
                     text = expense.categoryGroup,
                     style = MaterialTheme.typography.labelSmall,
-                    color = CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup).accentColor,
+                    color = catColor,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -397,7 +400,9 @@ fun ExpenseMediumGridCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (expense.categoryGroup.isNotBlank()) {
-                    val catColor = CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup).accentColor
+                    val catColor = remember(expense.itemName, expense.categoryGroup) {
+                        CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup).accentColor
+                    }
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = catColor.copy(alpha = 0.12f)
@@ -480,22 +485,19 @@ fun ExpenseDetailedListCard(
     modifier: Modifier = Modifier
 ) {
     val reduceMotion = LocalReduceMotion.current
-    val highlightAlpha = remember(expense.id) { Animatable(0f) }
-    LaunchedEffect(isHighlighted) {
-        if (isHighlighted && !reduceMotion) {
-            highlightAlpha.snapTo(0.15f)
-            highlightAlpha.animateTo(
+    val highlightAlpha = if (isHighlighted && !reduceMotion) {
+        val anim = remember(expense.id) { Animatable(0.15f) }
+        LaunchedEffect(expense.id) {
+            anim.snapTo(0.15f)
+            anim.animateTo(
                 targetValue = 0f,
                 animationSpec = tween(durationMillis = 1200, easing = MotionTokens.LuxuryEasing)
             )
         }
-    }
+        anim.value
+    } else 0f
     val interactionSource = remember { MutableInteractionSource() }
-    val surfaceColor by animateColorAsState(
-        targetValue = MaterialTheme.colorScheme.surface,
-        animationSpec = tween(MotionTokens.FastMs),
-        label = "detailedRowSurface"
-    )
+    val surfaceColor = MaterialTheme.colorScheme.surface
 
     Card(
         shape = RoundedCornerShape(18.dp),
@@ -511,7 +513,10 @@ fun ExpenseDetailedListCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = highlightAlpha.value))
+                .then(
+                    if (highlightAlpha > 0f) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = highlightAlpha))
+                    else Modifier
+                )
         ) {
             Column(
                 modifier = Modifier
@@ -548,7 +553,9 @@ fun ExpenseDetailedListCard(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 if (expense.categoryGroup.isNotBlank()) {
-                                    val catColor = CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup).accentColor
+                                    val catColor = remember(expense.itemName, expense.categoryGroup) {
+                                        CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup).accentColor
+                                    }
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
                                         color = catColor.copy(alpha = 0.12f)
@@ -683,7 +690,11 @@ fun LazyListScope.renderExpensesByDisplayMode(
         ExpenseDisplayMode.MEDIUM_GRID -> {
             val cols = if (displayMode == ExpenseDisplayMode.GRID) gridColumns.coerceIn(2, 3) else 2
             val rows = expenses.chunked(cols)
-            itemsIndexed(rows, key = { _, row -> "${displayMode.name}_${row.first().id}" }) { rowIdx, rowItems ->
+            itemsIndexed(
+                items = rows,
+                key = { _, row -> "${displayMode.name}_${row.first().id}" },
+                contentType = { _, _ -> displayMode.name }
+            ) { rowIdx, rowItems ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -742,7 +753,11 @@ fun LazyListScope.renderExpensesByDisplayMode(
         }
 
         ExpenseDisplayMode.DETAILED_LIST -> {
-            itemsIndexed(expenses, key = { _, it -> "${displayMode.name}_${it.id}" }) { idx, exp ->
+            itemsIndexed(
+                items = expenses,
+                key = { _, it -> "${displayMode.name}_${it.id}" },
+                contentType = { _, _ -> displayMode.name }
+            ) { idx, exp ->
                 val itemEditable = canEditPredicate(exp) && onEditExpense != null
                 val itemDeletable = canDeletePredicate(exp) && onDeleteExpense != null
                 val reduceMotion = LocalReduceMotion.current
@@ -842,7 +857,11 @@ fun LazyListScope.renderExpensesByDisplayMode(
         }
 
         ExpenseDisplayMode.TIMELINE -> {
-            itemsIndexed(expenses, key = { _, it -> "${displayMode.name}_${it.id}" }) { idx, exp ->
+            itemsIndexed(
+                items = expenses,
+                key = { _, it -> "${displayMode.name}_${it.id}" },
+                contentType = { _, _ -> displayMode.name }
+            ) { idx, exp ->
                 val isSelected = exp.id in selectedIds
                 ExpenseTimelineCard(
                     expense = exp,
@@ -868,11 +887,15 @@ fun LazyListScope.renderExpensesByDisplayMode(
 
         ExpenseDisplayMode.COMPACT_TABLE -> {
             if (expenses.isNotEmpty()) {
-                item(key = "${revealScopeKey}_table_header") {
+                item(key = "${revealScopeKey}_table_header", contentType = "table_header") {
                     ExpenseCompactTableHeader()
                 }
             }
-            itemsIndexed(expenses, key = { _, it -> "${displayMode.name}_${it.id}" }) { idx, exp ->
+            itemsIndexed(
+                items = expenses,
+                key = { _, it -> "${displayMode.name}_${it.id}" },
+                contentType = { _, _ -> displayMode.name }
+            ) { idx, exp ->
                 val isSelected = exp.id in selectedIds
                 ExpenseCompactTableRow(
                     expense = exp,
@@ -910,7 +933,9 @@ fun ExpenseTimelineCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val visual = CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup)
+    val visual = remember(expense.itemName, expense.categoryGroup) {
+        CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup)
+    }
     val interactionSource = remember { MutableInteractionSource() }
 
     Row(
@@ -1114,7 +1139,9 @@ fun ExpenseCompactTableRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val visual = CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup)
+    val visual = remember(expense.itemName, expense.categoryGroup) {
+        CategoryIconMapper.visualFor(expense.itemName, expense.categoryGroup)
+    }
     val interactionSource = remember { MutableInteractionSource() }
     val rowBg = when {
         isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)

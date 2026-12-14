@@ -114,30 +114,38 @@ fun CategoryDetailScreen(
     var searchQuery by remember(itemKey) { mutableStateOf("") }
     var sortMode by remember { mutableStateOf(DetailSortMode.NEWEST) }
 
-    val baseMatching = remember(allExpenses, itemKey) {
-        allExpenses.filter { it.itemKey == itemKey }
-    }
-    val itemTotalMinor = remember(baseMatching) { baseMatching.sumOf { it.amountMinor } }
-    val displayName = baseMatching.firstOrNull()?.itemName ?: itemKey
-
-    // Breakdown by الصنف (categoryGroup) inside this البند
-    val subCategoryStats = remember(baseMatching, itemTotalMinor) {
-        val denom = itemTotalMinor.coerceAtLeast(1L).toDouble()
-        baseMatching
-            .groupBy { exp ->
-                exp.categoryGroup.trim().ifBlank { CategoryIconMapper.inferCategoryGroup(exp.itemName) }
+    val baseData = remember(allExpenses, itemKey) {
+        val list = ArrayList<ExpenseEntity>()
+        val subSums = HashMap<String, Long>()
+        val subCounts = HashMap<String, Int>()
+        var itemTotal = 0L
+        for (i in allExpenses.indices) {
+            val exp = allExpenses[i]
+            if (exp.itemKey == itemKey) {
+                list.add(exp)
+                itemTotal += exp.amountMinor
+                val sub = exp.categoryGroup.trim().ifBlank { CategoryIconMapper.inferCategoryGroup(exp.itemName) }
+                subSums[sub] = (subSums[sub] ?: 0L) + exp.amountMinor
+                subCounts[sub] = (subCounts[sub] ?: 0) + 1
             }
-            .map { (subName, list) ->
-                val subTotal = list.sumOf { it.amountMinor }
+        }
+        val denom = itemTotal.coerceAtLeast(1L).toDouble()
+        val stats = subSums.entries
+            .sortedByDescending { it.value }
+            .map { (subName, subTotal) ->
                 SubCategoryBreakdown(
                     name = subName,
                     totalMinor = subTotal,
-                    count = list.size,
+                    count = subCounts[subName] ?: 0,
                     sharePercent = (subTotal.toDouble() / denom) * 100.0
                 )
             }
-            .sortedByDescending { it.totalMinor }
+        Triple(list, itemTotal, stats)
     }
+    val baseMatching = baseData.first
+    val itemTotalMinor = baseData.second
+    val subCategoryStats = baseData.third
+    val displayName = baseMatching.firstOrNull()?.itemName ?: itemKey
 
     val matching = remember(baseMatching, selectedSubCategory, searchQuery, sortMode) {
         val normQuery = ArabicTextUtils.normalizeArabic(searchQuery)
@@ -158,23 +166,47 @@ fun CategoryDetailScreen(
         }
     }
 
-    val totalMinor = remember(matching) { matching.sumOf { it.amountMinor } }
-    val avgMinor = if (matching.isNotEmpty()) totalMinor / matching.size else 0L
-    val maxExpense = remember(matching) { matching.maxByOrNull { it.amountMinor } }
-    val minExpense = remember(matching) { matching.minByOrNull { it.amountMinor } }
-    val topBeneficiary = remember(matching) {
-        matching.groupBy { it.beneficiary.ifBlank { "المنزل" } }
-            .mapValues { (_, list) -> list.sumOf { it.amountMinor } to list.size }
-            .maxByOrNull { it.value.first }
-    }
-    val avgRepeatDays = remember(matching) {
-        if (matching.size < 2) null
-        else {
-            val sortedTimes = matching.map { it.spentAt }.sorted()
-            val spanDays = ((sortedTimes.last() - sortedTimes.first()).coerceAtLeast(0L) / 86_400_000.0)
-            (spanDays / (sortedTimes.size - 1)).roundToInt().coerceAtLeast(1)
+    val detailMetrics = remember(matching) {
+        var total = 0L
+        var maxExp: ExpenseEntity? = null
+        var minExp: ExpenseEntity? = null
+        var latestExp: ExpenseEntity? = null
+        var minTime = Long.MAX_VALUE
+        var maxTime = Long.MIN_VALUE
+        val benSums = HashMap<String, Long>()
+        val benCounts = HashMap<String, Int>()
+
+        for (i in matching.indices) {
+            val exp = matching[i]
+            val amt = exp.amountMinor
+            total += amt
+            if (maxExp == null || amt > maxExp.amountMinor) maxExp = exp
+            if (minExp == null || amt < minExp.amountMinor) minExp = exp
+            if (latestExp == null || exp.spentAt > latestExp.spentAt) latestExp = exp
+            if (exp.spentAt < minTime) minTime = exp.spentAt
+            if (exp.spentAt > maxTime) maxTime = exp.spentAt
+            val ben = exp.beneficiary.ifBlank { "المنزل" }
+            benSums[ben] = (benSums[ben] ?: 0L) + amt
+            benCounts[ben] = (benCounts[ben] ?: 0) + 1
         }
+        val topBen = benSums.maxByOrNull { it.value }?.let { entry ->
+            entry.key to (entry.value to (benCounts[entry.key] ?: 0))
+        }
+        val avgRepeat = if (matching.size < 2) null else {
+            val spanDays = ((maxTime - minTime).coerceAtLeast(0L) / 86_400_000.0)
+            (spanDays / (matching.size - 1)).roundToInt().coerceAtLeast(1)
+        }
+        arrayOf(total, maxExp, minExp, topBen, avgRepeat, latestExp)
     }
+    val totalMinor = detailMetrics[0] as Long
+    val avgMinor = if (matching.isNotEmpty()) totalMinor / matching.size else 0L
+    val maxExpense = detailMetrics[1] as ExpenseEntity?
+    val minExpense = detailMetrics[2] as ExpenseEntity?
+    @Suppress("UNCHECKED_CAST")
+    val topBeneficiary = (detailMetrics[3] as Pair<String, Pair<Long, Int>>?)?.let {
+        java.util.AbstractMap.SimpleEntry(it.first, it.second)
+    }
+    val avgRepeatDays = detailMetrics[4] as Int?
     val shareOfItemPct = if (itemTotalMinor > 0L) (totalMinor.toDouble() / itemTotalMinor.toDouble()) * 100.0 else 0.0
     val monthlyBreakdown = remember(matching) { ReportsEngine.computeMonthlyComparison(matching)?.months ?: emptyList() }
     var noteInput by remember { mutableStateOf("") }

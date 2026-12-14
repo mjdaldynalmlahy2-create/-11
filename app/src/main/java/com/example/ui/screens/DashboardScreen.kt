@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -96,6 +97,19 @@ private data class DistributionRowMetric(
     val sharePercent: Double
 )
 
+private data class DashboardComputedMetrics(
+    val totalMinor: Long,
+    val todayTotalMinor: Long,
+    val currentMonthTotal: Long,
+    val activeMonthCount: Int,
+    val activeDayCount: Int,
+    val distinctItemCount: Int,
+    val itemRows: List<DistributionRowMetric>,
+    val categoryGroupRows: List<DistributionRowMetric>
+)
+
+private class MutableDistAcc(val label: String, var sum: Long = 0L, var count: Int = 0)
+
 @Composable
 fun DashboardScreen(
     settings: AppUserSettings,
@@ -109,6 +123,7 @@ fun DashboardScreen(
     highlightedExpenseId: String? = null,
     gridColumns: Int = 2,
     dateRangeFilter: DateRangeFilter = DateRangeFilter(),
+    listState: LazyListState = rememberLazyListState(),
     onOpenDateRangePicker: () -> Unit = {},
     onClearDateRange: () -> Unit = {},
     onScrollDirectionChanged: (Boolean) -> Unit = {},
@@ -130,8 +145,6 @@ fun DashboardScreen(
     val useArabic = settings.useArabicDigits
     val hiddenSections = settings.hiddenDashboardSectionsSet
     val customButtons = settings.customQuickButtons
-    val totalMinor = remember(scopedExpenses) { scopedExpenses.sumOf { it.amountMinor } }
-    val listState = rememberLazyListState()
     var distByItem by remember { mutableStateOf(true) }
     @Suppress("UNUSED_EXPRESSION")
     onOpenAiAssistant
@@ -150,38 +163,127 @@ fun DashboardScreen(
             }
     }
 
-    val now = System.currentTimeMillis()
-    val todayKey = DateTimeUtils.dayKey(now)
-    val todayExpenses = remember(allActiveExpenses, todayKey) {
-        allActiveExpenses.filter { DateTimeUtils.dayKey(it.spentAt) == todayKey }
+    val now = remember(allActiveExpenses.size, scopedExpenses.size) { System.currentTimeMillis() }
+    val dateMeta = remember(now) {
+        val cal = Calendar.getInstance().apply { timeInMillis = now }
+        val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val remaining = (daysInMonth - cal.get(Calendar.DAY_OF_MONTH) + 1).coerceAtLeast(1)
+        val greet = if (cal.get(Calendar.HOUR_OF_DAY) < 12) "صباح الخير" else "مساء الخير"
+        arrayOf<Any>(remaining, greet, DateTimeUtils.dayKey(now), DateTimeUtils.yearMonthKey(now))
     }
-    val todayTotalMinor = remember(todayExpenses) { todayExpenses.sumOf { it.amountMinor } }
+    val remainingDays = dateMeta[0] as Int
+    val greeting = dateMeta[1] as String
+    val todayKey = dateMeta[2] as String
+    val currentYm = dateMeta[3] as String
 
-    val activeMonthCount = remember(scopedExpenses) {
-        scopedExpenses.map { DateTimeUtils.yearMonthKey(it.spentAt) }.distinct().size.coerceAtLeast(1)
+    val metrics = remember(scopedExpenses, allActiveExpenses, chartSlices, todayKey, currentYm) {
+        var todaySum = 0L
+        var currentMonthSum = 0L
+        for (i in allActiveExpenses.indices) {
+            val exp = allActiveExpenses[i]
+            val t = exp.spentAt
+            if (DateTimeUtils.yearMonthKey(t) == currentYm) {
+                currentMonthSum += exp.amountMinor
+            }
+            if (DateTimeUtils.dayKey(t) == todayKey) {
+                todaySum += exp.amountMinor
+            }
+        }
+
+        var scopedSum = 0L
+        val monthSet = HashSet<String>()
+        val daySet = HashSet<String>()
+        val itemAcc = HashMap<String, MutableDistAcc>()
+        val groupAcc = HashMap<String, MutableDistAcc>()
+
+        for (i in scopedExpenses.indices) {
+            val exp = scopedExpenses[i]
+            val amt = exp.amountMinor
+            scopedSum += amt
+            monthSet.add(DateTimeUtils.yearMonthKey(exp.spentAt))
+            daySet.add(DateTimeUtils.dayKey(exp.spentAt))
+
+            val itemEntry = itemAcc[exp.itemKey]
+            if (itemEntry == null) {
+                itemAcc[exp.itemKey] = MutableDistAcc(exp.itemName, amt, 1)
+            } else {
+                itemEntry.sum += amt
+                itemEntry.count++
+            }
+
+            val gName = exp.categoryGroup.trim().ifBlank { CategoryIconMapper.inferCategoryGroup(exp.itemName) }
+            val groupEntry = groupAcc[gName]
+            if (groupEntry == null) {
+                groupAcc[gName] = MutableDistAcc(gName, amt, 1)
+            } else {
+                groupEntry.sum += amt
+                groupEntry.count++
+            }
+        }
+
+        val distTotal = scopedSum.coerceAtLeast(1L).toDouble()
+        val itemRows = if (scopedExpenses.isEmpty()) {
+            val sliceTotal = chartSlices.sumOf { it.second }.coerceAtLeast(1L).toDouble()
+            chartSlices.take(5).map { (label, amt) ->
+                DistributionRowMetric(
+                    key = null,
+                    label = label,
+                    totalMinor = amt,
+                    count = 1,
+                    sharePercent = (amt.toDouble() / sliceTotal) * 100.0
+                )
+            }
+        } else {
+            itemAcc.entries
+                .sortedByDescending { it.value.sum }
+                .take(5)
+                .map { (key, acc) ->
+                    DistributionRowMetric(
+                        key = key,
+                        label = acc.label,
+                        totalMinor = acc.sum,
+                        count = acc.count,
+                        sharePercent = (acc.sum.toDouble() / distTotal) * 100.0
+                    )
+                }
+        }
+
+        val groupRows = groupAcc.entries
+            .sortedByDescending { it.value.sum }
+            .take(5)
+            .map { (gName, acc) ->
+                DistributionRowMetric(
+                    key = null,
+                    label = gName,
+                    totalMinor = acc.sum,
+                    count = acc.count,
+                    sharePercent = (acc.sum.toDouble() / distTotal) * 100.0
+                )
+            }
+
+        DashboardComputedMetrics(
+            totalMinor = scopedSum,
+            todayTotalMinor = todaySum,
+            currentMonthTotal = currentMonthSum,
+            activeMonthCount = monthSet.size.coerceAtLeast(1),
+            activeDayCount = daySet.size.coerceAtLeast(1),
+            distinctItemCount = itemAcc.size,
+            itemRows = itemRows,
+            categoryGroupRows = groupRows
+        )
     }
-    val activeDayCount = remember(scopedExpenses) {
-        scopedExpenses.map { DateTimeUtils.dayKey(it.spentAt) }.distinct().size.coerceAtLeast(1)
-    }
+
+    val totalMinor = metrics.totalMinor
+    val todayTotalMinor = metrics.todayTotalMinor
     val avgPerOpMinor = if (scopedExpenses.isNotEmpty()) totalMinor / scopedExpenses.size else 0L
-    val avgMonthlyMinor = totalMinor / activeMonthCount
-    val avgDailyMinor = totalMinor / activeDayCount
+    val avgMonthlyMinor = totalMinor / metrics.activeMonthCount
+    val avgDailyMinor = totalMinor / metrics.activeDayCount
     val topCat = top10Categories.firstOrNull()
 
-    // Daily safe limit based on overall monthly budget
-    val cal = Calendar.getInstance()
-    val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
-    val remainingDays = (daysInMonth - cal.get(Calendar.DAY_OF_MONTH) + 1).coerceAtLeast(1)
-    val currentYm = DateTimeUtils.yearMonthKey(now)
-    val currentMonthTotal = remember(allActiveExpenses, currentYm) {
-        allActiveExpenses.filter { DateTimeUtils.yearMonthKey(it.spentAt) == currentYm }.sumOf { it.amountMinor }
-    }
-    val monthlyEval = remember(currentMonthTotal, settings.monthlyBudgetMinor) {
-        BudgetCalculator.evaluate("__overall__", "الميزانية الشهرية", currentMonthTotal, settings.monthlyBudgetMinor, 1)
+    val monthlyEval = remember(metrics.currentMonthTotal, settings.monthlyBudgetMinor) {
+        BudgetCalculator.evaluate("__overall__", "الميزانية الشهرية", metrics.currentMonthTotal, settings.monthlyBudgetMinor, 1)
     }
     val dailySafeLimitMinor = monthlyEval?.let { (it.remainingMinor / remainingDays).coerceAtLeast(0L) }
-
-    val greeting = if (cal.get(Calendar.HOUR_OF_DAY) < 12) "صباح الخير" else "مساء الخير"
     val userLabel = settings.visitorName.ifBlank { settings.activeFamilyName.ifBlank { "عائلتي" } }
 
     LazyColumn(
@@ -475,7 +577,7 @@ fun DashboardScreen(
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         StatMiniCard("متوسط العملية", MoneyUtils.formatAmount(avgPerOpMinor, useArabic), "🧾", Modifier.weight(1f))
-                        StatMiniCard("عدد البنود", MoneyUtils.formatCount(scopedExpenses.map { it.itemKey }.distinct().size, useArabic), "📦", Modifier.weight(1f))
+                        StatMiniCard("عدد البنود", MoneyUtils.formatCount(metrics.distinctItemCount, useArabic), "📦", Modifier.weight(1f))
                     }
                     if (topCat != null && "top_category" !in hiddenSections) {
                         Card(
@@ -522,53 +624,10 @@ fun DashboardScreen(
         // Luxury Precision Distribution Card (البنود / الأصناف)
         if ((chartSlices.isNotEmpty() || scopedExpenses.isNotEmpty()) && "donut_chart" !in hiddenSections) {
             item {
-                val distTotal = totalMinor.coerceAtLeast(1L).toDouble()
-                val itemRows = remember(scopedExpenses, chartSlices, distTotal) {
-                    if (scopedExpenses.isEmpty()) {
-                        chartSlices.take(5).map { (label, amt) ->
-                            DistributionRowMetric(
-                                key = null,
-                                label = label,
-                                totalMinor = amt,
-                                count = 1,
-                                sharePercent = if (chartSlices.sumOf { it.second } > 0L) (amt.toDouble() / chartSlices.sumOf { it.second }.toDouble()) * 100.0 else 0.0
-                            )
-                        }
-                    } else {
-                        scopedExpenses.groupBy { it.itemKey }.entries
-                            .map { (key, list) ->
-                                val sum = list.sumOf { it.amountMinor }
-                                DistributionRowMetric(
-                                    key = key,
-                                    label = list.first().itemName,
-                                    totalMinor = sum,
-                                    count = list.size,
-                                    sharePercent = (sum.toDouble() / distTotal) * 100.0
-                                )
-                            }
-                            .sortedByDescending { it.totalMinor }
-                            .take(5)
-                    }
+                val activeRows = remember(distByItem, metrics) {
+                    if (distByItem) metrics.itemRows else metrics.categoryGroupRows.ifEmpty { metrics.itemRows }
                 }
-                val categoryGroupRows = remember(scopedExpenses, distTotal) {
-                    scopedExpenses.groupBy { exp ->
-                        exp.categoryGroup.trim().ifBlank { CategoryIconMapper.inferCategoryGroup(exp.itemName) }
-                    }.entries
-                        .map { (groupName, list) ->
-                            val sum = list.sumOf { it.amountMinor }
-                            DistributionRowMetric(
-                                key = null,
-                                label = groupName,
-                                totalMinor = sum,
-                                count = list.size,
-                                sharePercent = (sum.toDouble() / distTotal) * 100.0
-                            )
-                        }
-                        .sortedByDescending { it.totalMinor }
-                        .take(5)
-                }
-                val activeRows = if (distByItem) itemRows else categoryGroupRows.ifEmpty { itemRows }
-                val activeSlices = activeRows.map { it.label to it.totalMinor }
+                val activeSlices = remember(activeRows) { activeRows.map { it.label to it.totalMinor } }
 
                 Card(
                     shape = RoundedCornerShape(22.dp),

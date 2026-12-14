@@ -10,13 +10,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -209,45 +209,10 @@ internal fun AuthenticatedMainContent(
     val context = LocalContext.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val authState by vm.authState.collectAsStateWithLifecycle()
-    val allActive by vm.allActiveExpenses.collectAsStateWithLifecycle()
-    val scopedExpenses by vm.scopedExpenses.collectAsStateWithLifecycle()
-    val filteredExpenses by vm.filteredExpenses.collectAsStateWithLifecycle()
-    val deletedExpenses by vm.deletedExpenses.collectAsStateWithLifecycle()
     val conflictExpenses by vm.conflictExpenses.collectAsStateWithLifecycle()
-    val attachments by vm.allAttachments.collectAsStateWithLifecycle()
-    val budgets by vm.budgets.collectAsStateWithLifecycle()
-    val budgetHistory by vm.budgetHistory.collectAsStateWithLifecycle()
-    val receivables by vm.receivables.collectAsStateWithLifecycle()
-    val payments by vm.payments.collectAsStateWithLifecycle()
-    val notes by vm.notes.collectAsStateWithLifecycle()
-    val activityLogs by vm.activityLogs.collectAsStateWithLifecycle()
-    val errorLogs by vm.errorLogs.collectAsStateWithLifecycle()
-    val recurringTemplates by vm.recurringTemplates.collectAsStateWithLifecycle()
-    val members by vm.familyMembers.collectAsStateWithLifecycle()
-    val invites by vm.familyInvites.collectAsStateWithLifecycle()
-    val availableMonths by vm.availableMonths.collectAsStateWithLifecycle()
-    val categories by vm.categoryAggregations.collectAsStateWithLifecycle()
-    val top10 by vm.top10Categories.collectAsStateWithLifecycle()
-    val chartSlices by vm.chartSlices.collectAsStateWithLifecycle()
-    val monthlyComparison by vm.monthlyComparison.collectAsStateWithLifecycle()
-    val budgetPlanRows by vm.budgetPlanRows.collectAsStateWithLifecycle()
-    val duplicateGroups by vm.duplicateGroups.collectAsStateWithLifecycle()
-    val smartCorrections by vm.smartCorrections.collectAsStateWithLifecycle()
     val syncProgress by vm.syncProgress.collectAsStateWithLifecycle()
-    val pendingSyncCount by vm.pendingSyncCount.collectAsStateWithLifecycle()
-
-    val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
-    val periodFilter by vm.periodFilter.collectAsStateWithLifecycle()
     val dateRangeFilter by vm.dateRangeFilter.collectAsStateWithLifecycle()
-    val sortOption by vm.sortOption.collectAsStateWithLifecycle()
-    val selectedCategoryKeys by vm.selectedCategoryKeys.collectAsStateWithLifecycle()
-    val selectedBeneficiary by vm.selectedBeneficiary.collectAsStateWithLifecycle()
-    val amountFilter by vm.amountFilter.collectAsStateWithLifecycle()
-    val availableBeneficiaries by vm.availableBeneficiaries.collectAsStateWithLifecycle()
-    val showHidden by vm.showHiddenCategories.collectAsStateWithLifecycle()
-    val chartKind by vm.selectedChartKind.collectAsStateWithLifecycle()
-    val diagnostics by vm.diagnosticsResults.collectAsStateWithLifecycle()
-    val diagnosticsRunning by vm.diagnosticsRunning.collectAsStateWithLifecycle()
+
     val importPreview by vm.importPreview.collectAsStateWithLifecycle()
     val migrationReport by vm.migrationReport.collectAsStateWithLifecycle()
     val incomingBudget by vm.incomingBudgetPayload.collectAsStateWithLifecycle()
@@ -259,12 +224,6 @@ internal fun AuthenticatedMainContent(
     val biometricEnabled by vm.biometricEnabled.collectAsStateWithLifecycle()
     val appLockEnabled by vm.appLockEnabled.collectAsStateWithLifecycle()
     val flagSecureEnabled by vm.flagSecureEnabled.collectAsStateWithLifecycle()
-    val aiUiState by vm.aiUiState.collectAsStateWithLifecycle()
-    val aiSessions by vm.aiSessions.collectAsStateWithLifecycle()
-    val activeAiSessionId by vm.activeAiSessionId.collectAsStateWithLifecycle()
-    val aiMessages by vm.aiMessages.collectAsStateWithLifecycle()
-    val pendingAiProposal by vm.pendingAiProposal.collectAsStateWithLifecycle()
-    val lastAiUndoSnapshot by vm.lastAiUndoSnapshot.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(if (initialOpenExpenses) MainTab.EXPENSES else MainTab.HOME) }
     var reportsInitialTab by remember { mutableIntStateOf(0) }
@@ -277,6 +236,10 @@ internal fun AuthenticatedMainContent(
     var detailCategoryKey by remember { mutableStateOf<String?>(null) }
     var moreSubRoute by remember { mutableStateOf(MoreSubRoute.MENU) }
     var returnToSettingsFromSound by remember { mutableStateOf(false) }
+    val dashboardListState = rememberLazyListState()
+    val expensesListState = rememberLazyListState()
+    val categoriesListState = rememberLazyListState()
+    val reportsListState = rememberLazyListState()
     val moreMenuListState = rememberLazyListState()
     val settingsListState = rememberLazyListState()
     var showConflictsDialog by remember { mutableStateOf(false) }
@@ -387,29 +350,36 @@ internal fun AuthenticatedMainContent(
 
     if (currentTab == MainTab.MORE && moreSubRoute != MoreSubRoute.MENU) {
         when (moreSubRoute) {
-            MoreSubRoute.RECEIVABLES -> ReceivablesScreen(
-                receivables = receivables,
-                payments = payments,
-                canEdit = canEdit,
-                canDelete = isOwnerOrLocal,
-                useArabicDigits = settings.useArabicDigits,
-                onBack = { moreSubRoute = MoreSubRoute.MENU },
-                onAddReceivable = vm::addReceivable,
-                onRecordPayment = vm::recordPayment,
-                onDeleteReceivable = vm::deleteReceivable,
-                onMessage = vm::emitSnackbar
-            )
-            MoreSubRoute.NOTES -> NotesScreen(
-                notes = notes,
-                isOwner = isOwnerOrLocal,
-                useArabicDigits = settings.useArabicDigits,
-                onBack = { moreSubRoute = MoreSubRoute.MENU },
-                onAddNote = { t, type -> vm.addNote(t, type) },
-                onReplyNote = vm::replyNote,
-                onDeleteNote = vm::deleteNote,
-                onDeleteAll = vm::deleteAllNotes,
-                onMessage = vm::emitSnackbar
-            )
+            MoreSubRoute.RECEIVABLES -> {
+                val receivables by vm.receivables.collectAsStateWithLifecycle()
+                val payments by vm.payments.collectAsStateWithLifecycle()
+                ReceivablesScreen(
+                    receivables = receivables,
+                    payments = payments,
+                    canEdit = canEdit,
+                    canDelete = isOwnerOrLocal,
+                    useArabicDigits = settings.useArabicDigits,
+                    onBack = { moreSubRoute = MoreSubRoute.MENU },
+                    onAddReceivable = vm::addReceivable,
+                    onRecordPayment = vm::recordPayment,
+                    onDeleteReceivable = vm::deleteReceivable,
+                    onMessage = vm::emitSnackbar
+                )
+            }
+            MoreSubRoute.NOTES -> {
+                val notes by vm.notes.collectAsStateWithLifecycle()
+                NotesScreen(
+                    notes = notes,
+                    isOwner = isOwnerOrLocal,
+                    useArabicDigits = settings.useArabicDigits,
+                    onBack = { moreSubRoute = MoreSubRoute.MENU },
+                    onAddNote = { t, type -> vm.addNote(t, type) },
+                    onReplyNote = vm::replyNote,
+                    onDeleteNote = vm::deleteNote,
+                    onDeleteAll = vm::deleteAllNotes,
+                    onMessage = vm::emitSnackbar
+                )
+            }
             MoreSubRoute.THEMES -> ThemesGalleryScreen(
                 settings = settings,
                 onSelectTheme = vm::setTheme,
@@ -429,18 +399,23 @@ internal fun AuthenticatedMainContent(
                     }
                 }
             )
-            MoreSubRoute.CLEANUP -> SmartCleanupScreen(
-                duplicateGroups = duplicateGroups,
-                suggestions = smartCorrections,
-                categories = categories,
-                useArabicDigits = settings.useArabicDigits,
-                onBack = { moreSubRoute = MoreSubRoute.MENU },
-                onRemoveDupes = vm::removeDuplicates,
-                onMergeSuggestion = { sug -> vm.mergeCategories(listOf(sug.olderOrMinorName), sug.targetCanonicalName) },
-                onIgnoreSuggestion = vm::ignoreCorrection,
-                onManualMerge = vm::mergeCategories,
-                onMessage = vm::emitSnackbar
-            )
+            MoreSubRoute.CLEANUP -> {
+                val duplicateGroups by vm.duplicateGroups.collectAsStateWithLifecycle()
+                val smartCorrections by vm.smartCorrections.collectAsStateWithLifecycle()
+                val categories by vm.categoryAggregations.collectAsStateWithLifecycle()
+                SmartCleanupScreen(
+                    duplicateGroups = duplicateGroups,
+                    suggestions = smartCorrections,
+                    categories = categories,
+                    useArabicDigits = settings.useArabicDigits,
+                    onBack = { moreSubRoute = MoreSubRoute.MENU },
+                    onRemoveDupes = vm::removeDuplicates,
+                    onMergeSuggestion = { sug -> vm.mergeCategories(listOf(sug.olderOrMinorName), sug.targetCanonicalName) },
+                    onIgnoreSuggestion = vm::ignoreCorrection,
+                    onManualMerge = vm::mergeCategories,
+                    onMessage = vm::emitSnackbar
+                )
+            }
             MoreSubRoute.IMPORT_EXPORT -> ImportExportBackupScreen(
                 vm = vm,
                 dateRangeFilter = dateRangeFilter,
@@ -448,56 +423,78 @@ internal fun AuthenticatedMainContent(
                 onClearDateRange = vm::clearDateRangeFilter,
                 onBack = { moreSubRoute = MoreSubRoute.MENU }
             )
-            MoreSubRoute.TRASH -> TrashScreen(
-                deletedExpenses = deletedExpenses,
-                useArabicDigits = settings.useArabicDigits,
-                displayMode = settings.expenseDisplayMode,
-                onDisplayModeChange = vm::setExpenseDisplayMode,
-                onBack = { moreSubRoute = MoreSubRoute.MENU },
-                onRestore = vm::restoreExpense,
-                onPurge = vm::purgeExpenseForever,
-                onEmptyAll = vm::emptyTrash
-            )
-            MoreSubRoute.MEMBERS -> MembersAndInvitesScreen(
-                members = members,
-                invites = invites,
-                onBack = { moreSubRoute = MoreSubRoute.MENU },
-                onCreateInvite = vm::createInvite,
-                onRevokeInvite = vm::revokeInvite,
-                onUpdateMember = vm::updateMemberRoleStatus
-            )
-            MoreSubRoute.LOGS -> LogsAndDiagnosticsScreen(
-                mode = "LOGS",
-                diagnostics = diagnostics,
-                isRunning = diagnosticsRunning,
-                errorLogs = errorLogs,
-                activityLogs = activityLogs,
-                onRunDiagnostics = vm::runDiagnostics,
-                onClearErrors = vm::clearErrorLogs,
-                onClearActivity = vm::clearActivityLogs,
-                onBack = { moreSubRoute = MoreSubRoute.MENU }
-            )
-            MoreSubRoute.DIAGNOSTICS -> LogsAndDiagnosticsScreen(
-                mode = "DIAGNOSTICS",
-                diagnostics = diagnostics,
-                isRunning = diagnosticsRunning,
-                errorLogs = errorLogs,
-                activityLogs = activityLogs,
-                onRunDiagnostics = vm::runDiagnostics,
-                onClearErrors = vm::clearErrorLogs,
-                onClearActivity = vm::clearActivityLogs,
-                onBack = { moreSubRoute = MoreSubRoute.MENU }
-            )
-            MoreSubRoute.RECURRING -> RecurringExpensesScreen(
-                templates = recurringTemplates,
-                useArabicDigits = settings.useArabicDigits,
-                onAddRecurring = vm::addRecurring,
-                onLogNow = vm::logRecurringNow,
-                onToggleRecurring = vm::toggleRecurring,
-                onDeleteRecurring = vm::deleteRecurring,
-                onMessage = vm::emitSnackbar,
-                onBack = { moreSubRoute = MoreSubRoute.MENU }
-            )
+            MoreSubRoute.TRASH -> {
+                val deletedExpenses by vm.deletedExpenses.collectAsStateWithLifecycle()
+                TrashScreen(
+                    deletedExpenses = deletedExpenses,
+                    useArabicDigits = settings.useArabicDigits,
+                    displayMode = settings.expenseDisplayMode,
+                    onDisplayModeChange = vm::setExpenseDisplayMode,
+                    onBack = { moreSubRoute = MoreSubRoute.MENU },
+                    onRestore = vm::restoreExpense,
+                    onPurge = vm::purgeExpenseForever,
+                    onEmptyAll = vm::emptyTrash
+                )
+            }
+            MoreSubRoute.MEMBERS -> {
+                val members by vm.familyMembers.collectAsStateWithLifecycle()
+                val invites by vm.familyInvites.collectAsStateWithLifecycle()
+                MembersAndInvitesScreen(
+                    members = members,
+                    invites = invites,
+                    onBack = { moreSubRoute = MoreSubRoute.MENU },
+                    onCreateInvite = vm::createInvite,
+                    onRevokeInvite = vm::revokeInvite,
+                    onUpdateMember = vm::updateMemberRoleStatus
+                )
+            }
+            MoreSubRoute.LOGS -> {
+                val diagnostics by vm.diagnosticsResults.collectAsStateWithLifecycle()
+                val diagnosticsRunning by vm.diagnosticsRunning.collectAsStateWithLifecycle()
+                val errorLogs by vm.errorLogs.collectAsStateWithLifecycle()
+                val activityLogs by vm.activityLogs.collectAsStateWithLifecycle()
+                LogsAndDiagnosticsScreen(
+                    mode = "LOGS",
+                    diagnostics = diagnostics,
+                    isRunning = diagnosticsRunning,
+                    errorLogs = errorLogs,
+                    activityLogs = activityLogs,
+                    onRunDiagnostics = vm::runDiagnostics,
+                    onClearErrors = vm::clearErrorLogs,
+                    onClearActivity = vm::clearActivityLogs,
+                    onBack = { moreSubRoute = MoreSubRoute.MENU }
+                )
+            }
+            MoreSubRoute.DIAGNOSTICS -> {
+                val diagnostics by vm.diagnosticsResults.collectAsStateWithLifecycle()
+                val diagnosticsRunning by vm.diagnosticsRunning.collectAsStateWithLifecycle()
+                val errorLogs by vm.errorLogs.collectAsStateWithLifecycle()
+                val activityLogs by vm.activityLogs.collectAsStateWithLifecycle()
+                LogsAndDiagnosticsScreen(
+                    mode = "DIAGNOSTICS",
+                    diagnostics = diagnostics,
+                    isRunning = diagnosticsRunning,
+                    errorLogs = errorLogs,
+                    activityLogs = activityLogs,
+                    onRunDiagnostics = vm::runDiagnostics,
+                    onClearErrors = vm::clearErrorLogs,
+                    onClearActivity = vm::clearActivityLogs,
+                    onBack = { moreSubRoute = MoreSubRoute.MENU }
+                )
+            }
+            MoreSubRoute.RECURRING -> {
+                val recurringTemplates by vm.recurringTemplates.collectAsStateWithLifecycle()
+                RecurringExpensesScreen(
+                    templates = recurringTemplates,
+                    useArabicDigits = settings.useArabicDigits,
+                    onAddRecurring = vm::addRecurring,
+                    onLogNow = vm::logRecurringNow,
+                    onToggleRecurring = vm::toggleRecurring,
+                    onDeleteRecurring = vm::deleteRecurring,
+                    onMessage = vm::emitSnackbar,
+                    onBack = { moreSubRoute = MoreSubRoute.MENU }
+                )
+            }
             MoreSubRoute.SETTINGS -> SettingsScreen(
                 vm = vm,
                 settings = settings,
@@ -668,175 +665,202 @@ internal fun AuthenticatedMainContent(
                             )
 
                             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                val latestExpenseId = scopedExpenses.firstOrNull()?.id
                                 AnimatedContent(
                                     targetState = currentTab,
                                     transitionSpec = {
                                         if (reduceMotion) {
-                                            fadeIn(tween(1)) togetherWith fadeOut(tween(1))
+                                            (fadeIn(tween(1)) togetherWith fadeOut(tween(1)))
+                                                .using(SizeTransform(clip = false))
                                         } else {
                                             (fadeIn(
                                                 animationSpec = tween(
-                                                    durationMillis = MotionTokens.NormalMs,
+                                                    durationMillis = 140,
                                                     easing = MotionTokens.LuxuryEasing
                                                 )
-                                            ) + scaleIn(
-                                                initialScale = 0.98f,
+                                            ) togetherWith fadeOut(
                                                 animationSpec = tween(
-                                                    durationMillis = MotionTokens.NormalMs,
-                                                    easing = MotionTokens.LuxuryEasing
-                                                )
-                                            ) + slideInVertically(
-                                                animationSpec = tween(
-                                                    durationMillis = MotionTokens.NormalMs,
-                                                    easing = MotionTokens.LuxuryEasing
-                                                )
-                                            ) { (it * 0.03f).toInt() }) togetherWith (fadeOut(
-                                                animationSpec = tween(
-                                                    durationMillis = MotionTokens.exitDuration(MotionTokens.NormalMs),
+                                                    durationMillis = 110,
                                                     easing = MotionTokens.AccelerateEasing
                                                 )
-                                            ) + scaleOut(
-                                                targetScale = 0.98f,
-                                                animationSpec = tween(
-                                                    durationMillis = MotionTokens.exitDuration(MotionTokens.NormalMs),
-                                                    easing = MotionTokens.AccelerateEasing
-                                                )
-                                            ))
+                                            )).using(SizeTransform(clip = false))
                                         }
                                     },
                                     label = "mainTabFadeThrough"
                                 ) { activeTab ->
                                     when (activeTab) {
-                                        MainTab.HOME -> DashboardScreen(
-                                            settings = settings,
-                                            scopedExpenses = scopedExpenses,
-                                            allActiveExpenses = allActive,
-                                            availableMonths = availableMonths,
-                                            top10Categories = top10,
-                                            chartSlices = chartSlices,
-                                            pendingSyncCount = pendingSyncCount,
-                                            canUseAi = canEdit,
-                                            highlightedExpenseId = latestExpenseId,
-                                            gridColumns = gridColumns,
-                                            dateRangeFilter = dateRangeFilter,
-                                            onOpenDateRangePicker = { showDateRangeDialog = true },
-                                            onClearDateRange = vm::clearDateRangeFilter,
-                                            onScrollDirectionChanged = { isFabCollapsed = it },
-                                            onDisplayModeChange = vm::setExpenseDisplayMode,
-                                            onToggleMonth = vm::toggleMonthSelection,
-                                            onClearMonths = vm::clearMonthSelection,
-                                            onSyncNow = vm::syncNow,
-                                            onOpenExpenseDetail = { detailExpenseId = it },
-                                            onOpenAllExpenses = { currentTab = MainTab.EXPENSES },
-                                            onOpenTop10Report = {
-                                                reportsInitialTab = 2
-                                                currentTab = MainTab.REPORTS
-                                            },
-                                            onOpenCategoryDetail = { detailCategoryKey = it },
-                                            onOpenAiAssistant = { preset ->
-                                                aiInitialPrompt = preset
-                                                showAiSheet = true
-                                            },
-                                            onTriggerQuickButton = { btn ->
-                                                vm.triggerCustomQuickButton(btn) { manualBtn ->
-                                                    editingExpense = null
-                                                    prefillQuickButton = manualBtn
+                                        MainTab.HOME -> {
+                                            val allActive by vm.allActiveExpenses.collectAsStateWithLifecycle()
+                                            val scopedExpenses by vm.scopedExpenses.collectAsStateWithLifecycle()
+                                            val availableMonths by vm.availableMonths.collectAsStateWithLifecycle()
+                                            val top10 by vm.top10Categories.collectAsStateWithLifecycle()
+                                            val chartSlices by vm.chartSlices.collectAsStateWithLifecycle()
+                                            val pendingSyncCount by vm.pendingSyncCount.collectAsStateWithLifecycle()
+                                            val latestExpenseId = scopedExpenses.firstOrNull()?.id
+                                            DashboardScreen(
+                                                settings = settings,
+                                                scopedExpenses = scopedExpenses,
+                                                allActiveExpenses = allActive,
+                                                availableMonths = availableMonths,
+                                                top10Categories = top10,
+                                                chartSlices = chartSlices,
+                                                pendingSyncCount = pendingSyncCount,
+                                                canUseAi = canEdit,
+                                                highlightedExpenseId = latestExpenseId,
+                                                gridColumns = gridColumns,
+                                                dateRangeFilter = dateRangeFilter,
+                                                listState = dashboardListState,
+                                                onOpenDateRangePicker = { showDateRangeDialog = true },
+                                                onClearDateRange = vm::clearDateRangeFilter,
+                                                onScrollDirectionChanged = { isFabCollapsed = it },
+                                                onDisplayModeChange = vm::setExpenseDisplayMode,
+                                                onToggleMonth = vm::toggleMonthSelection,
+                                                onClearMonths = vm::clearMonthSelection,
+                                                onSyncNow = vm::syncNow,
+                                                onOpenExpenseDetail = { detailExpenseId = it },
+                                                onOpenAllExpenses = { currentTab = MainTab.EXPENSES },
+                                                onOpenTop10Report = {
+                                                    reportsInitialTab = 2
+                                                    currentTab = MainTab.REPORTS
+                                                },
+                                                onOpenCategoryDetail = { detailCategoryKey = it },
+                                                onOpenAiAssistant = { preset ->
+                                                    aiInitialPrompt = preset
+                                                    showAiSheet = true
+                                                },
+                                                onTriggerQuickButton = { btn ->
+                                                    vm.triggerCustomQuickButton(btn) { manualBtn ->
+                                                        editingExpense = null
+                                                        prefillQuickButton = manualBtn
+                                                        showAddSheet = true
+                                                    }
+                                                },
+                                                onRemoveQuickButton = vm::removeCustomQuickButton,
+                                                onLoadDemoYear = vm::loadFullYearDemoData
+                                            )
+                                        }
+                                        MainTab.EXPENSES -> {
+                                            val scopedExpenses by vm.scopedExpenses.collectAsStateWithLifecycle()
+                                            val filteredExpenses by vm.filteredExpenses.collectAsStateWithLifecycle()
+                                            val categories by vm.categoryAggregations.collectAsStateWithLifecycle()
+                                            val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
+                                            val periodFilter by vm.periodFilter.collectAsStateWithLifecycle()
+                                            val sortOption by vm.sortOption.collectAsStateWithLifecycle()
+                                            val selectedCategoryKeys by vm.selectedCategoryKeys.collectAsStateWithLifecycle()
+                                            val selectedBeneficiary by vm.selectedBeneficiary.collectAsStateWithLifecycle()
+                                            val availableBeneficiaries by vm.availableBeneficiaries.collectAsStateWithLifecycle()
+                                            val amountFilter by vm.amountFilter.collectAsStateWithLifecycle()
+                                            val latestExpenseId = scopedExpenses.firstOrNull()?.id
+                                            ExpensesListScreen(
+                                                settings = settings,
+                                                expenses = filteredExpenses,
+                                                categories = categories,
+                                                searchQuery = searchQuery,
+                                                periodFilter = periodFilter,
+                                                sortOption = sortOption,
+                                                selectedCategoryKeys = selectedCategoryKeys,
+                                                selectedBeneficiary = selectedBeneficiary,
+                                                availableBeneficiaries = availableBeneficiaries,
+                                                amountFilter = amountFilter,
+                                                dateRangeFilter = dateRangeFilter,
+                                                currentUserUid = authState.firebaseUid,
+                                                highlightedExpenseId = latestExpenseId,
+                                                listState = expensesListState,
+                                                onScrollDirectionChanged = { isFabCollapsed = it },
+                                                onDisplayModeChange = vm::setExpenseDisplayMode,
+                                                onSearchChange = vm::setSearchQuery,
+                                                onPeriodChange = vm::setPeriodFilter,
+                                                onOpenDateRangePicker = { showDateRangeDialog = true },
+                                                onClearDateRange = vm::clearDateRangeFilter,
+                                                onSortChange = vm::setSortOption,
+                                                onToggleCategory = vm::toggleCategoryFilter,
+                                                onClearCategories = vm::clearCategoryFilters,
+                                                onBeneficiaryChange = vm::setBeneficiaryFilter,
+                                                onAmountFilterChange = vm::setAmountFilter,
+                                                onResetFilters = vm::resetAllExpenseFilters,
+                                                onOpenDetail = { detailExpenseId = it },
+                                                onEditExpense = {
+                                                    editingExpense = it
                                                     showAddSheet = true
-                                                }
-                                            },
-                                            onRemoveQuickButton = vm::removeCustomQuickButton,
-                                            onLoadDemoYear = vm::loadFullYearDemoData
-                                        )
-                                        MainTab.EXPENSES -> ExpensesListScreen(
-                                            settings = settings,
-                                            expenses = filteredExpenses,
-                                            categories = categories,
-                                            searchQuery = searchQuery,
-                                            periodFilter = periodFilter,
-                                            sortOption = sortOption,
-                                            selectedCategoryKeys = selectedCategoryKeys,
-                                            selectedBeneficiary = selectedBeneficiary,
-                                            availableBeneficiaries = availableBeneficiaries,
-                                            amountFilter = amountFilter,
-                                            dateRangeFilter = dateRangeFilter,
-                                            currentUserUid = authState.firebaseUid,
-                                            highlightedExpenseId = latestExpenseId,
-                                            onScrollDirectionChanged = { isFabCollapsed = it },
-                                            onDisplayModeChange = vm::setExpenseDisplayMode,
-                                            onSearchChange = vm::setSearchQuery,
-                                            onPeriodChange = vm::setPeriodFilter,
-                                            onOpenDateRangePicker = { showDateRangeDialog = true },
-                                            onClearDateRange = vm::clearDateRangeFilter,
-                                            onSortChange = vm::setSortOption,
-                                            onToggleCategory = vm::toggleCategoryFilter,
-                                            onClearCategories = vm::clearCategoryFilters,
-                                            onBeneficiaryChange = vm::setBeneficiaryFilter,
-                                            onAmountFilterChange = vm::setAmountFilter,
-                                            onResetFilters = vm::resetAllExpenseFilters,
-                                            onOpenDetail = { detailExpenseId = it },
-                                            onEditExpense = {
-                                                editingExpense = it
-                                                showAddSheet = true
-                                            },
-                                            onDeleteExpense = vm::deleteExpenseWithUndo,
-                                            onDeleteBatch = vm::deleteBatchWithUndo
-                                        )
-                                        MainTab.CATEGORIES -> CategoriesScreen(
-                                            settings = settings,
-                                            categories = categories,
-                                            scopedExpenses = scopedExpenses,
-                                            budgets = budgets,
-                                            showHidden = showHidden,
-                                            gridColumns = gridColumns,
-                                            dateRangeFilter = dateRangeFilter,
-                                            onDisplayModeChange = vm::setExpenseDisplayMode,
-                                            onOpenDateRangePicker = { showDateRangeDialog = true },
-                                            onClearDateRange = vm::clearDateRangeFilter,
-                                            onToggleShowHidden = vm::toggleShowHidden,
-                                            onToggleHideCategory = vm::toggleHiddenItem,
-                                            onSaveBudget = { k, d, m -> vm.saveItemBudget(k, d, m) },
-                                            onOpenCategoryDetail = { detailCategoryKey = it },
-                                            onMessage = vm::emitSnackbar
-                                        )
-                                        MainTab.REPORTS -> ReportsScreen(
-                                            settings = settings,
-                                            chartKind = chartKind,
-                                            chartSlices = chartSlices,
-                                            monthlyComparison = monthlyComparison,
-                                            top10 = top10,
-                                            budgetPlanRows = budgetPlanRows,
-                                            budgetHistory = budgetHistory,
-                                            scopedExpenses = scopedExpenses,
-                                            initialTab = reportsInitialTab,
-                                            dateRangeFilter = dateRangeFilter,
-                                            onOpenDateRangePicker = { showDateRangeDialog = true },
-                                            onClearDateRange = vm::clearDateRangeFilter,
-                                            onChartKindChange = vm::setChartKind,
-                                            onShareWhatsApp = vm::shareWhatsAppReport,
-                                            onExportExcel = vm::exportExcelFileAndShare,
-                                            onExportPdf = vm::exportPdfFileAndShare,
-                                            onApplyPlanBudget = { k, d, m -> vm.saveItemBudget(k, d, m, BudgetChangeSource.PLAN, "من خطة الميزانية") },
-                                            onShareBudgetLink = vm::shareBudgetPlanLink,
-                                            onImportBudgetLink = { raw ->
-                                                val payload = BudgetCalculator.decodeShareLink(raw)
-                                                if (payload == null) vm.emitSnackbar("⚠️ الرابط غير صالح")
-                                                else vm.handleIncomingDeepLink(android.net.Uri.parse(raw))
-                                            },
-                                            onMessage = vm::emitSnackbar
-                                        )
-                                        MainTab.MORE -> MoreMenuScreen(
-                                            settings = settings,
-                                            deletedCount = deletedExpenses.size,
-                                            conflictCount = conflictExpenses.size,
-                                            listState = moreMenuListState,
-                                            onNavigate = {
-                                                returnToSettingsFromSound = false
-                                                moreSubRoute = it
-                                            },
-                                            onOpenConflicts = { showConflictsDialog = true },
-                                            onSyncNow = vm::syncNow
-                                        )
+                                                },
+                                                onDeleteExpense = vm::deleteExpenseWithUndo,
+                                                onDeleteBatch = vm::deleteBatchWithUndo
+                                            )
+                                        }
+                                        MainTab.CATEGORIES -> {
+                                            val categories by vm.categoryAggregations.collectAsStateWithLifecycle()
+                                            val scopedExpenses by vm.scopedExpenses.collectAsStateWithLifecycle()
+                                            val budgets by vm.budgets.collectAsStateWithLifecycle()
+                                            val showHidden by vm.showHiddenCategories.collectAsStateWithLifecycle()
+                                            CategoriesScreen(
+                                                settings = settings,
+                                                categories = categories,
+                                                scopedExpenses = scopedExpenses,
+                                                budgets = budgets,
+                                                showHidden = showHidden,
+                                                gridColumns = gridColumns,
+                                                dateRangeFilter = dateRangeFilter,
+                                                listState = categoriesListState,
+                                                onDisplayModeChange = vm::setExpenseDisplayMode,
+                                                onOpenDateRangePicker = { showDateRangeDialog = true },
+                                                onClearDateRange = vm::clearDateRangeFilter,
+                                                onToggleShowHidden = vm::toggleShowHidden,
+                                                onToggleHideCategory = vm::toggleHiddenItem,
+                                                onSaveBudget = { k, d, m -> vm.saveItemBudget(k, d, m) },
+                                                onOpenCategoryDetail = { detailCategoryKey = it },
+                                                onMessage = vm::emitSnackbar
+                                            )
+                                        }
+                                        MainTab.REPORTS -> {
+                                            val chartKind by vm.selectedChartKind.collectAsStateWithLifecycle()
+                                            val chartSlices by vm.chartSlices.collectAsStateWithLifecycle()
+                                            val monthlyComparison by vm.monthlyComparison.collectAsStateWithLifecycle()
+                                            val top10 by vm.top10Categories.collectAsStateWithLifecycle()
+                                            val budgetPlanRows by vm.budgetPlanRows.collectAsStateWithLifecycle()
+                                            val budgetHistory by vm.budgetHistory.collectAsStateWithLifecycle()
+                                            val scopedExpenses by vm.scopedExpenses.collectAsStateWithLifecycle()
+                                            ReportsScreen(
+                                                settings = settings,
+                                                chartKind = chartKind,
+                                                chartSlices = chartSlices,
+                                                monthlyComparison = monthlyComparison,
+                                                top10 = top10,
+                                                budgetPlanRows = budgetPlanRows,
+                                                budgetHistory = budgetHistory,
+                                                scopedExpenses = scopedExpenses,
+                                                initialTab = reportsInitialTab,
+                                                dateRangeFilter = dateRangeFilter,
+                                                listState = reportsListState,
+                                                onOpenDateRangePicker = { showDateRangeDialog = true },
+                                                onClearDateRange = vm::clearDateRangeFilter,
+                                                onChartKindChange = vm::setChartKind,
+                                                onShareWhatsApp = vm::shareWhatsAppReport,
+                                                onExportExcel = vm::exportExcelFileAndShare,
+                                                onExportPdf = vm::exportPdfFileAndShare,
+                                                onApplyPlanBudget = { k, d, m -> vm.saveItemBudget(k, d, m, BudgetChangeSource.PLAN, "من خطة الميزانية") },
+                                                onShareBudgetLink = vm::shareBudgetPlanLink,
+                                                onImportBudgetLink = { raw ->
+                                                    val payload = BudgetCalculator.decodeShareLink(raw)
+                                                    if (payload == null) vm.emitSnackbar("⚠️ الرابط غير صالح")
+                                                    else vm.handleIncomingDeepLink(android.net.Uri.parse(raw))
+                                                },
+                                                onMessage = vm::emitSnackbar
+                                            )
+                                        }
+                                        MainTab.MORE -> {
+                                            val deletedExpenses by vm.deletedExpenses.collectAsStateWithLifecycle()
+                                            MoreMenuScreen(
+                                                settings = settings,
+                                                deletedCount = deletedExpenses.size,
+                                                conflictCount = conflictExpenses.size,
+                                                listState = moreMenuListState,
+                                                onNavigate = {
+                                                    returnToSettingsFromSound = false
+                                                    moreSubRoute = it
+                                                },
+                                                onOpenConflicts = { showConflictsDialog = true },
+                                                onSyncNow = vm::syncNow
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -872,6 +896,8 @@ internal fun AuthenticatedMainContent(
             )
         ) {
             detailExpenseId?.let { id ->
+                val allActive by vm.allActiveExpenses.collectAsStateWithLifecycle()
+                val attachments by vm.allAttachments.collectAsStateWithLifecycle()
                 val exp = allActive.firstOrNull { it.id == id }
                 val expAtts = attachments.filter { it.expenseId == id }
                 val canEditExpense = canEdit && (isOwnerOrLocal || exp?.createdBy == authState.firebaseUid)
@@ -911,6 +937,8 @@ internal fun AuthenticatedMainContent(
             )
         ) {
             detailCategoryKey?.let { key ->
+                val scopedExpenses by vm.scopedExpenses.collectAsStateWithLifecycle()
+                val budgets by vm.budgets.collectAsStateWithLifecycle()
                 CategoryDetailScreen(
                     itemKey = key,
                     allExpenses = scopedExpenses,
@@ -942,6 +970,7 @@ internal fun AuthenticatedMainContent(
 
     // Modal Overlays & Dialogs
     if (showAddSheet) {
+        val allActive by vm.allActiveExpenses.collectAsStateWithLifecycle()
         AddEditExpenseSheet(
             editingExpense = editingExpense,
             existingExpenses = allActive,
@@ -966,6 +995,12 @@ internal fun AuthenticatedMainContent(
     }
 
     if (showAiSheet && canEdit) {
+        val aiUiState by vm.aiUiState.collectAsStateWithLifecycle()
+        val aiSessions by vm.aiSessions.collectAsStateWithLifecycle()
+        val activeAiSessionId by vm.activeAiSessionId.collectAsStateWithLifecycle()
+        val aiMessages by vm.aiMessages.collectAsStateWithLifecycle()
+        val pendingAiProposal by vm.pendingAiProposal.collectAsStateWithLifecycle()
+        val lastAiUndoSnapshot by vm.lastAiUndoSnapshot.collectAsStateWithLifecycle()
         AiCustomizerSheet(
             userRole = settings.activeRole,
             initialPrompt = aiInitialPrompt,

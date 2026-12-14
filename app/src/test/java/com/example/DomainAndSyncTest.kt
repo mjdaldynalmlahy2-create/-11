@@ -464,4 +464,64 @@ class DomainAndSyncTest {
         assertEquals("session-2", afterDelete.first().id)
         store.clearAll()
     }
+
+    @Test
+    fun `two-year 2500 expense analytics pipeline executes accurately and rapidly`() {
+        val baseTime = calMillis(2025, 1, 1, 12, 0)
+        val itemNames = listOf("خضروات", "خبز", "بنزين", "كهرباء", "ماء", "دواء", "لحوم", "مواصلات", "إيجار", "إنترنت", "قهوة", "فواكه")
+        val subCats = listOf("طماط", "روتي", "أوكتان", "فاتورة", "تحلية", "مسكن", "بلدي", "أجرة", "شهري", "ألياف", "عربية", "موسمية")
+        val beneficiaries = listOf("المنزل", "الأب", "الأم", "المدير")
+        val dayMs = 86_400_000L
+
+        val expenses = ArrayList<ExpenseEntity>(2500)
+        for (i in 0 until 2500) {
+            val spentAt = baseTime + (i % 720) * dayMs + (i % 12) * 3_600_000L
+            val name = itemNames[i % itemNames.size]
+            val sub = subCats[i % subCats.size]
+            val ben = beneficiaries[i % beneficiaries.size]
+            val key = ArabicTextUtils.normalizeArabic(name)
+            val minor = ((i % 20) + 1) * 50_000L
+            expenses.add(
+                ExpenseEntity(
+                    id = "EXP_$i",
+                    itemName = name,
+                    itemKey = key,
+                    categoryGroup = sub,
+                    beneficiary = ben,
+                    amountMinor = minor,
+                    notes = "",
+                    dateText = DateTimeUtils.formatOfficialArabicDate(spentAt),
+                    amountText = MoneyUtils.formatNumber(minor),
+                    spentAt = spentAt,
+                    createdAt = spentAt,
+                    createdBy = "owner",
+                    createdByName = "مدير",
+                    updatedAt = spentAt,
+                    updatedBy = "owner",
+                    editedManually = false,
+                    contentSig = ArabicTextUtils.computeContentSig(key, ben, minor, spentAt),
+                    syncState = SyncState.SYNCED
+                )
+            )
+        }
+
+        val startNs = System.nanoTime()
+        val top10 = ReportsEngine.computeTopCategories(expenses, 10)
+        val comparison = ReportsEngine.computeMonthlyComparison(expenses)
+        val slices = ReportsEngine.buildChartSlices(expenses)
+        val plan = BudgetCalculator.calculateMonthlyPlan(expenses)
+        val dupes = DuplicateDetector.findDuplicateGroups(expenses)
+        val mapperHits = expenses.sumOf { CategoryIconMapper.visualFor(it.itemName, it.categoryGroup).emoji.length }
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+
+        assertEquals(10, top10.size)
+        assertNotNull(comparison)
+        assertTrue(comparison!!.months.size >= 12)
+        assertTrue(slices.isNotEmpty())
+        assertEquals(itemNames.size, plan.size)
+        assertTrue(dupes.isNotEmpty())
+        assertTrue(mapperHits > 2500)
+        assertTrue("Expected < 2000ms for 2,500 expenses, got ${elapsedMs}ms", elapsedMs < 2000L)
+    }
 }
+

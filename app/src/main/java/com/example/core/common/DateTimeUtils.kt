@@ -1,14 +1,13 @@
 package com.example.core.common
 
 import android.os.Build
-import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.chrono.HijrahDate
 import java.time.temporal.ChronoField
 import java.util.Calendar
-import java.util.Date
+import java.util.Collections
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.floor
@@ -44,7 +43,59 @@ object DateTimeUtils {
         "رجب", "شعبان", "رمضان", "شوال", "ذو القعدة", "ذو الحجة"
     )
 
+    private val ISO_DATE_REGEX = Regex("^(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})(?:[T\\s].*)?$")
+    private val DMY_DATE_REGEX = Regex("^(\\d{1,2})[-/](\\d{1,2})[-/](\\d{2}|\\d{4})$")
+    private val DM_DATE_REGEX = Regex("^(\\d{1,2})[-/](\\d{1,2})$")
+    private val NAMED_MONTH_REGEX = Regex("^(\\d{1,2})\\s+([\\p{L}]+)(?:\\s+(\\d{4}))?$")
+
+    private val UTC_TIME_ZONE: TimeZone = TimeZone.getTimeZone("UTC")
+    private val ADEN_TIME_ZONE: TimeZone = TimeZone.getTimeZone("Asia/Aden")
+
+    private val threadCalMap = ThreadLocal.withInitial { HashMap<String, Calendar>(4) }
+    private val threadStrictCalMap = ThreadLocal.withInitial { HashMap<String, Calendar>(4) }
+
+    private val hijriCache: MutableMap<Int, String> = Collections.synchronizedMap(
+        object : LinkedHashMap<Int, String>(256, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, String>?): Boolean = size > 256
+        }
+    )
+
+    private fun scratchCal(timeZone: TimeZone): Calendar {
+        val map = threadCalMap.get()!!
+        val id = timeZone.id
+        var cal = map[id]
+        if (cal == null) {
+            cal = Calendar.getInstance(timeZone)
+            map[id] = cal
+        } else if (cal.timeZone.rawOffset != timeZone.rawOffset) {
+            cal.timeZone = timeZone
+        }
+        return cal
+    }
+
+    private fun strictCal(timeZone: TimeZone): Calendar {
+        val map = threadStrictCalMap.get()!!
+        val id = timeZone.id
+        var cal = map[id]
+        if (cal == null) {
+            cal = Calendar.getInstance(timeZone).apply { isLenient = false }
+            map[id] = cal
+        } else {
+            cal.isLenient = false
+        }
+        return cal
+    }
+
     fun toLatinDigits(input: String): String {
+        var hasNonLatin = false
+        for (i in 0 until input.length) {
+            val ch = input[i]
+            if ((ch in '٠'..'٩') || (ch in '۰'..'۹')) {
+                hasNonLatin = true
+                break
+            }
+        }
+        if (!hasNonLatin) return input
         val sb = StringBuilder(input.length)
         for (ch in input) {
             when (ch) {
@@ -69,7 +120,7 @@ object DateTimeUtils {
         if (input.isEmpty()) return null
 
         val lower = input.lowercase(Locale.ROOT)
-        val refCal = Calendar.getInstance(timeZone).apply { timeInMillis = referenceMillis }
+        val refCal = scratchCal(timeZone).apply { timeInMillis = referenceMillis }
 
         if (lower == "اليوم" || lower == "today") {
             return noonMillis(refCal.get(Calendar.YEAR), refCal.get(Calendar.MONTH) + 1, refCal.get(Calendar.DAY_OF_MONTH), timeZone)
@@ -88,8 +139,7 @@ object DateTimeUtils {
         }
 
         // YYYY-MM-DD or YYYY/MM/DD
-        val isoRegex = Regex("^(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})(?:[T\\s].*)?$")
-        isoRegex.matchEntire(input)?.let { m ->
+        ISO_DATE_REGEX.matchEntire(input)?.let { m ->
             val y = m.groupValues[1].toInt()
             val mo = m.groupValues[2].toInt()
             val d = m.groupValues[3].toInt()
@@ -97,8 +147,7 @@ object DateTimeUtils {
         }
 
         // D/M/YYYY or D/M/YY or D-M-YYYY or D-M-YY
-        val dmyRegex = Regex("^(\\d{1,2})[-/](\\d{1,2})[-/](\\d{2}|\\d{4})$")
-        dmyRegex.matchEntire(input)?.let { m ->
+        DMY_DATE_REGEX.matchEntire(input)?.let { m ->
             val d = m.groupValues[1].toInt()
             val mo = m.groupValues[2].toInt()
             val yRaw = m.groupValues[3]
@@ -107,8 +156,7 @@ object DateTimeUtils {
         }
 
         // D/M or D-M (current year)
-        val dmRegex = Regex("^(\\d{1,2})[-/](\\d{1,2})$")
-        dmRegex.matchEntire(input)?.let { m ->
+        DM_DATE_REGEX.matchEntire(input)?.let { m ->
             val d = m.groupValues[1].toInt()
             val mo = m.groupValues[2].toInt()
             val y = refCal.get(Calendar.YEAR)
@@ -116,8 +164,7 @@ object DateTimeUtils {
         }
 
         // Named month: "14 يناير 2026" or "14 January 2026" (optional year)
-        val namedMonthRegex = Regex("^(\\d{1,2})\\s+([\\p{L}]+)(?:\\s+(\\d{4}))?$")
-        namedMonthRegex.matchEntire(lower)?.let { m ->
+        NAMED_MONTH_REGEX.matchEntire(lower)?.let { m ->
             val d = m.groupValues[1].toInt()
             val monthToken = m.groupValues[2]
             val y = m.groupValues[3].takeIf { it.isNotEmpty() }?.toInt() ?: refCal.get(Calendar.YEAR)
@@ -143,8 +190,7 @@ object DateTimeUtils {
     }
 
     private fun noonMillis(year: Int, month: Int, day: Int, timeZone: TimeZone): Long? {
-        val cal = Calendar.getInstance(timeZone).apply {
-            isLenient = false
+        val cal = strictCal(timeZone).apply {
             clear()
             set(year, month - 1, day, 12, 0, 0)
             set(Calendar.MILLISECOND, 0)
@@ -167,21 +213,25 @@ object DateTimeUtils {
     }
 
     fun isSameDay(millis1: Long, millis2: Long, timeZone: TimeZone = TimeZone.getDefault()): Boolean {
-        val c1 = Calendar.getInstance(timeZone).apply { timeInMillis = millis1 }
-        val c2 = Calendar.getInstance(timeZone).apply { timeInMillis = millis2 }
-        return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
-            c1.get(Calendar.DAY_OF_YEAR) == c2.get(Calendar.DAY_OF_YEAR)
+        val cal = scratchCal(timeZone)
+        cal.timeInMillis = millis1
+        val y1 = cal.get(Calendar.YEAR)
+        val d1 = cal.get(Calendar.DAY_OF_YEAR)
+        cal.timeInMillis = millis2
+        return y1 == cal.get(Calendar.YEAR) && d1 == cal.get(Calendar.DAY_OF_YEAR)
     }
 
     fun isSameMonth(millis1: Long, millis2: Long, timeZone: TimeZone = TimeZone.getDefault()): Boolean {
-        val c1 = Calendar.getInstance(timeZone).apply { timeInMillis = millis1 }
-        val c2 = Calendar.getInstance(timeZone).apply { timeInMillis = millis2 }
-        return c1.get(Calendar.YEAR) == c2.get(Calendar.YEAR) &&
-            c1.get(Calendar.MONTH) == c2.get(Calendar.MONTH)
+        val cal = scratchCal(timeZone)
+        cal.timeInMillis = millis1
+        val y1 = cal.get(Calendar.YEAR)
+        val m1 = cal.get(Calendar.MONTH)
+        cal.timeInMillis = millis2
+        return y1 == cal.get(Calendar.YEAR) && m1 == cal.get(Calendar.MONTH)
     }
 
     fun startOfDayMillis(millis: Long, timeZone: TimeZone = TimeZone.getDefault()): Long {
-        return Calendar.getInstance(timeZone).apply {
+        return scratchCal(timeZone).apply {
             timeInMillis = millis
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
@@ -191,7 +241,7 @@ object DateTimeUtils {
     }
 
     fun endOfDayMillis(millis: Long, timeZone: TimeZone = TimeZone.getDefault()): Long {
-        return Calendar.getInstance(timeZone).apply {
+        return scratchCal(timeZone).apply {
             timeInMillis = millis
             set(Calendar.HOUR_OF_DAY, 23)
             set(Calendar.MINUTE, 59)
@@ -215,7 +265,7 @@ object DateTimeUtils {
         useArabicDigits: Boolean = false,
         timeZone: TimeZone = TimeZone.getDefault()
     ): String {
-        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = millis }
+        val cal = scratchCal(timeZone).apply { timeInMillis = millis }
         val dayOfWeek = ARABIC_DAYS[cal.get(Calendar.DAY_OF_WEEK) - 1]
         val day = cal.get(Calendar.DAY_OF_MONTH)
         val month = ARABIC_MONTHS[cal.get(Calendar.MONTH)]
@@ -229,7 +279,7 @@ object DateTimeUtils {
         useArabicDigits: Boolean = false,
         timeZone: TimeZone = TimeZone.getDefault()
     ): String {
-        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = millis }
+        val cal = scratchCal(timeZone).apply { timeInMillis = millis }
         val day = cal.get(Calendar.DAY_OF_MONTH)
         val month = ARABIC_MONTHS[cal.get(Calendar.MONTH)]
         val year = cal.get(Calendar.YEAR)
@@ -241,13 +291,14 @@ object DateTimeUtils {
         utcMillis: Long,
         localZone: TimeZone = TimeZone.getDefault()
     ): Long {
-        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
-            timeInMillis = utcMillis
-        }
+        val utcCal = scratchCal(UTC_TIME_ZONE).apply { timeInMillis = utcMillis }
+        val y = utcCal.get(Calendar.YEAR)
+        val mo = utcCal.get(Calendar.MONTH) + 1
+        val d = utcCal.get(Calendar.DAY_OF_MONTH)
         return noonMillis(
-            year = utcCal.get(Calendar.YEAR),
-            month = utcCal.get(Calendar.MONTH) + 1,
-            day = utcCal.get(Calendar.DAY_OF_MONTH),
+            year = y,
+            month = mo,
+            day = d,
             timeZone = localZone
         ) ?: utcMillis
     }
@@ -256,19 +307,13 @@ object DateTimeUtils {
         localMillis: Long,
         localZone: TimeZone = TimeZone.getDefault()
     ): Long {
-        val localCal = Calendar.getInstance(localZone).apply {
-            timeInMillis = localMillis
-        }
-        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        val localCal = scratchCal(localZone).apply { timeInMillis = localMillis }
+        val y = localCal.get(Calendar.YEAR)
+        val m = localCal.get(Calendar.MONTH)
+        val d = localCal.get(Calendar.DAY_OF_MONTH)
+        val utcCal = scratchCal(UTC_TIME_ZONE).apply {
             clear()
-            set(
-                localCal.get(Calendar.YEAR),
-                localCal.get(Calendar.MONTH),
-                localCal.get(Calendar.DAY_OF_MONTH),
-                0,
-                0,
-                0
-            )
+            set(y, m, d, 0, 0, 0)
             set(Calendar.MILLISECOND, 0)
         }
         return utcCal.timeInMillis
@@ -279,7 +324,7 @@ object DateTimeUtils {
         monthOffset: Int = 0,
         timeZone: TimeZone = TimeZone.getDefault()
     ): Long {
-        return Calendar.getInstance(timeZone).apply {
+        return scratchCal(timeZone).apply {
             timeInMillis = referenceMillis
             add(Calendar.MONTH, monthOffset)
             set(Calendar.DAY_OF_MONTH, 1)
@@ -295,7 +340,7 @@ object DateTimeUtils {
         monthOffset: Int = 0,
         timeZone: TimeZone = TimeZone.getDefault()
     ): Long {
-        return Calendar.getInstance(timeZone).apply {
+        return scratchCal(timeZone).apply {
             timeInMillis = referenceMillis
             add(Calendar.MONTH, monthOffset)
             set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
@@ -311,16 +356,21 @@ object DateTimeUtils {
         useArabicDigits: Boolean = false,
         timeZone: TimeZone = TimeZone.getDefault()
     ): String {
-        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = millis }
+        val cal = scratchCal(timeZone).apply { timeInMillis = millis }
         val hour24 = cal.get(Calendar.HOUR_OF_DAY)
         val minute = cal.get(Calendar.MINUTE)
-        val period = if (hour24 < 12) "ص" else "م"
+        val period = if (hour24 < 12) 'ص' else 'م'
         val hour12 = when {
             hour24 == 0 -> 12
             hour24 > 12 -> hour24 - 12
             else -> hour24
         }
-        val formatted = String.format(Locale.US, "%02d:%02d %s", hour12, minute, period)
+        val sb = StringBuilder(7)
+        if (hour12 < 10) sb.append('0')
+        sb.append(hour12).append(':')
+        if (minute < 10) sb.append('0')
+        sb.append(minute).append(' ').append(period)
+        val formatted = sb.toString()
         return if (useArabicDigits) MoneyUtils.toArabicDigits(formatted) else formatted
     }
 
@@ -328,43 +378,70 @@ object DateTimeUtils {
         millis: Long = System.currentTimeMillis(),
         useArabicDigits: Boolean = false
     ): String {
-        return formatTime12Hour(millis, useArabicDigits, TimeZone.getTimeZone("Asia/Aden"))
+        return formatTime12Hour(millis, useArabicDigits, ADEN_TIME_ZONE)
     }
 
     fun formatYearMonthLabel(yearMonth: String): String {
-        val parts = yearMonth.split("-")
-        if (parts.size != 2) return yearMonth
-        val year = parts[0]
-        val monthIdx = (parts[1].toIntOrNull() ?: 1) - 1
-        val monthName = ARABIC_MONTHS.getOrElse(monthIdx) { parts[1] }
+        val dashIdx = yearMonth.indexOf('-')
+        if (dashIdx <= 0 || dashIdx >= yearMonth.length - 1) return yearMonth
+        val year = yearMonth.substring(0, dashIdx)
+        val monthStr = yearMonth.substring(dashIdx + 1)
+        val monthIdx = (monthStr.toIntOrNull() ?: 1) - 1
+        val monthName = ARABIC_MONTHS.getOrElse(monthIdx) { monthStr }
         return "$monthName $year"
     }
 
     fun yearMonthKey(millis: Long, timeZone: TimeZone = TimeZone.getDefault()): String {
-        val fmt = SimpleDateFormat("yyyy-MM", Locale.US).apply { this.timeZone = timeZone }
-        return fmt.format(Date(millis))
+        val cal = scratchCal(timeZone).apply { timeInMillis = millis }
+        val y = cal.get(Calendar.YEAR)
+        val m = cal.get(Calendar.MONTH) + 1
+        val sb = StringBuilder(7)
+        if (y < 1000) sb.append(y.toString().padStart(4, '0')) else sb.append(y)
+        sb.append('-')
+        if (m < 10) sb.append('0')
+        sb.append(m)
+        return sb.toString()
     }
 
     fun dayKey(millis: Long, timeZone: TimeZone = TimeZone.getDefault()): String {
-        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { this.timeZone = timeZone }
-        return fmt.format(Date(millis))
+        val cal = scratchCal(timeZone).apply { timeInMillis = millis }
+        val y = cal.get(Calendar.YEAR)
+        val m = cal.get(Calendar.MONTH) + 1
+        val d = cal.get(Calendar.DAY_OF_MONTH)
+        val sb = StringBuilder(10)
+        if (y < 1000) sb.append(y.toString().padStart(4, '0')) else sb.append(y)
+        sb.append('-')
+        if (m < 10) sb.append('0')
+        sb.append(m)
+        sb.append('-')
+        if (d < 10) sb.append('0')
+        sb.append(d)
+        return sb.toString()
     }
 
     fun formatIsoDate(millis: Long, timeZone: TimeZone = TimeZone.getDefault()): String = dayKey(millis, timeZone)
 
     fun formatHijriDate(millis: Long): String {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val localDate = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
+        val cal = scratchCal(TimeZone.getDefault()).apply { timeInMillis = millis }
+        val y = cal.get(Calendar.YEAR)
+        val m = cal.get(Calendar.MONTH) + 1
+        val d = cal.get(Calendar.DAY_OF_MONTH)
+        val cacheKey = y * 10000 + m * 100 + d
+        hijriCache[cacheKey]?.let { return it }
+
+        val computed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val localDate = LocalDate.of(y, m, d)
             val hijri = HijrahDate.from(localDate)
-            val d = hijri.get(ChronoField.DAY_OF_MONTH)
-            val m = HIJRI_MONTHS.getOrElse(hijri.get(ChronoField.MONTH_OF_YEAR) - 1) { "" }
-            val y = hijri.get(ChronoField.YEAR)
-            "$d $m $y هـ"
+            val hd = hijri.get(ChronoField.DAY_OF_MONTH)
+            val hm = HIJRI_MONTHS.getOrElse(hijri.get(ChronoField.MONTH_OF_YEAR) - 1) { "" }
+            val hy = hijri.get(ChronoField.YEAR)
+            "$hd $hm $hy هـ"
         } else {
-            val cal = Calendar.getInstance().apply { timeInMillis = millis }
-            val local = jdToHijri(gregorianToJd(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH)))
+            val local = jdToHijri(gregorianToJd(y, m, d))
             "${local.third} ${HIJRI_MONTHS.getOrElse(local.second - 1) { "" }} ${local.first} هـ"
         }
+        hijriCache[cacheKey] = computed
+        return computed
     }
 
     private fun gregorianToJd(y: Int, m: Int, d: Int): Int {
@@ -387,7 +464,7 @@ object DateTimeUtils {
     }
 
     fun remainingDaysInCurrentMonth(nowMillis: Long = System.currentTimeMillis()): Int {
-        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val cal = scratchCal(TimeZone.getDefault()).apply { timeInMillis = nowMillis }
         val maxDay = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
         val today = cal.get(Calendar.DAY_OF_MONTH)
         return (maxDay - today + 1).coerceAtLeast(1)

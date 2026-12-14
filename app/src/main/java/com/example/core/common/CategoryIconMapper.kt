@@ -59,7 +59,24 @@ object CategoryIconMapper {
     private data class KeywordRule(
         val keywords: List<String>,
         val style: CategoryVisualStyle
+    ) {
+        val normalizedKeywords: List<String> by lazy {
+            keywords.map { ArabicTextUtils.normalizeArabic(it) }.filter { it.isNotEmpty() }.distinct()
+        }
+        val normalizedKeywordSet: Set<String> by lazy {
+            normalizedKeywords.toHashSet()
+        }
+    }
+
+    private val visualCache: MutableMap<String, CategoryVisualStyle> = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, CategoryVisualStyle>(512, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CategoryVisualStyle>?): Boolean = size > 512
+        }
     )
+
+    private val normalizedGroupSet: Set<String> by lazy {
+        CATEGORY_GROUPS.map { ArabicTextUtils.normalizeArabic(it.name) }.toHashSet()
+    }
 
     private val RULES: List<KeywordRule> by lazy {
         listOf(
@@ -178,47 +195,54 @@ object CategoryIconMapper {
                 listOf("فاتوره", "فاتورة", "فواتير", "سداد", "رسوم", "ضريبه", "دفع", "حواله", "تحويل", "قرض", "دين"),
                 CategoryVisualStyle("💳", AppIcons.Payments, ColorTelecom, "فواتير واتصالات")
             )
-        )
+        ).also { rules ->
+            // Force eager pre-normalization once when RULES initializes
+            rules.forEach { it.normalizedKeywordSet }
+        }
     }
 
     fun visualFor(name: String, categoryGroup: String = ""): CategoryVisualStyle {
+        val cacheKey = if (name.length <= 64 && categoryGroup.length <= 48) {
+            "$name\u0000$categoryGroup"
+        } else null
+        if (cacheKey != null) {
+            visualCache[cacheKey]?.let { return it }
+        }
+
         val normItem = ArabicTextUtils.normalizeArabic(name)
         val normGroup = ArabicTextUtils.normalizeArabic(categoryGroup)
 
-        if (normItem.isNotBlank()) {
-            findMatchingRule(normItem)?.let { return it }
+        val resolved = (if (normItem.isNotEmpty()) findMatchingRule(normItem) else null)
+            ?: (if (normGroup.isNotEmpty()) findMatchingRule(normGroup) else null)
+            ?: CategoryVisualStyle(
+                emoji = "🧾",
+                vector = AppIcons.ReceiptLong,
+                accentColor = ColorDefault,
+                suggestedGroup = categoryGroup.ifBlank { "أخرى" }
+            )
+
+        if (cacheKey != null) {
+            visualCache[cacheKey] = resolved
         }
-        if (normGroup.isNotBlank()) {
-            findMatchingRule(normGroup)?.let { return it }
-        }
-        return CategoryVisualStyle(
-            emoji = "🧾",
-            vector = AppIcons.ReceiptLong,
-            accentColor = ColorDefault,
-            suggestedGroup = categoryGroup.ifBlank { "أخرى" }
-        )
+        return resolved
     }
 
     private fun findMatchingRule(normalizedText: String): CategoryVisualStyle? {
-        val tokens = normalizedText.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val tokens = if (normalizedText.indexOf(' ') >= 0) normalizedText.split(' ') else listOf(normalizedText)
         // Exact token match first so "خبز" matches bread even before substring collisions
         for (rule in RULES) {
-            if (rule.keywords.any { kw ->
-                    val normKw = ArabicTextUtils.normalizeArabic(kw)
-                    tokens.any { it == normKw } || normalizedText == normKw
-                }
-            ) {
+            val kwSet = rule.normalizedKeywordSet
+            if (normalizedText in kwSet || tokens.any { it.isNotEmpty() && it in kwSet }) {
                 return rule.style
             }
         }
         // Prefix or substring match second
         for (rule in RULES) {
-            if (rule.keywords.any { kw ->
-                    val normKw = ArabicTextUtils.normalizeArabic(kw)
-                    normalizedText.contains(normKw)
+            val kws = rule.normalizedKeywords
+            for (i in kws.indices) {
+                if (normalizedText.contains(kws[i])) {
+                    return rule.style
                 }
-            ) {
-                return rule.style
             }
         }
         return null
@@ -234,7 +258,7 @@ object CategoryIconMapper {
 
     fun isKnownCategoryGroup(text: String): Boolean {
         val norm = ArabicTextUtils.normalizeArabic(text)
-        if (norm.isBlank()) return false
-        return CATEGORY_GROUPS.any { ArabicTextUtils.normalizeArabic(it.name) == norm }
+        if (norm.isEmpty()) return false
+        return norm in normalizedGroupSet
     }
 }

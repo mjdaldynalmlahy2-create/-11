@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -114,6 +115,7 @@ fun ExpensesListScreen(
     dateRangeFilter: DateRangeFilter = DateRangeFilter(),
     currentUserUid: String? = null,
     highlightedExpenseId: String? = null,
+    listState: LazyListState = rememberLazyListState(),
     onScrollDirectionChanged: (Boolean) -> Unit = {},
     onDisplayModeChange: (ExpenseDisplayMode) -> Unit = {},
     onSearchChange: (String) -> Unit,
@@ -140,7 +142,6 @@ fun ExpensesListScreen(
     var showAdvancedFilters by remember { mutableStateOf(false) }
     var multiSelectMode by remember { mutableStateOf(false) }
     val selectedIds = remember { mutableStateListOf<String>() }
-    val listState = rememberLazyListState()
 
     val activeFilterCount = (if (dateRangeFilter.isActive) 1 else 0) +
         (if (periodFilter != PeriodFilter.ALL) 1 else 0) +

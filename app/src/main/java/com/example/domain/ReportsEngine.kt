@@ -50,18 +50,36 @@ data class CategoryRankItem(
 
 object ReportsEngine {
 
+    private class MutableItemStats(
+        val key: String,
+        var displayName: String,
+        var latestCreatedAt: Long,
+        var totalMinor: Long = 0L,
+        var count: Int = 0
+    )
+
     fun computeMonthlyComparison(expenses: List<ExpenseEntity>): MonthlyComparisonResult? {
-        val active = expenses.filter { it.deletedAt == null }
-        val byMonth = active.groupBy { DateTimeUtils.yearMonthKey(it.spentAt) }
+        val byMonth = HashMap<String, MutableList<ExpenseEntity>>()
+        val monthTotals = HashMap<String, Long>()
+        for (exp in expenses) {
+            if (exp.deletedAt != null) continue
+            val ym = DateTimeUtils.yearMonthKey(exp.spentAt)
+            byMonth.getOrPut(ym) { ArrayList() }.add(exp)
+            monthTotals[ym] = (monthTotals[ym] ?: 0L) + exp.amountMinor
+        }
         if (byMonth.size < 2) return null
 
         val sortedKeysDesc = byMonth.keys.sortedDescending()
         val last12Keys = sortedKeysDesc.take(12).reversed()
-        val maxTotal = last12Keys.maxOf { ym -> byMonth[ym]?.sumOf { it.amountMinor } ?: 0L }.coerceAtLeast(1L)
+        var maxTotal = 1L
+        for (ym in last12Keys) {
+            val t = monthTotals[ym] ?: 0L
+            if (t > maxTotal) maxTotal = t
+        }
 
         val monthSummaries = last12Keys.map { ym ->
             val list = byMonth[ym].orEmpty()
-            val total = list.sumOf { it.amountMinor }
+            val total = monthTotals[ym] ?: 0L
             MonthSummary(
                 yearMonth = ym,
                 label = DateTimeUtils.formatYearMonthLabel(ym),
@@ -71,37 +89,80 @@ object ReportsEngine {
             )
         }
 
-        val allTotals = sortedKeysDesc.map { ym -> byMonth[ym]?.sumOf { it.amountMinor } ?: 0L }
-        val avg = if (allTotals.isNotEmpty()) allTotals.sum() / allTotals.size else 0L
+        var sumAll = 0L
+        for (ym in sortedKeysDesc) {
+            sumAll += monthTotals[ym] ?: 0L
+        }
+        val avg = if (sortedKeysDesc.isNotEmpty()) sumAll / sortedKeysDesc.size else 0L
         val highest = monthSummaries.maxByOrNull { it.totalMinor }
         val lowest = monthSummaries.minByOrNull { it.totalMinor }
 
         val peakItems = highest?.let { peak ->
-            byMonth[peak.yearMonth].orEmpty()
-                .groupBy { it.itemKey }
-                .map { (_, list) -> (list.maxByOrNull { it.createdAt }?.itemName ?: "") to list.sumOf { it.amountMinor } }
-                .sortedByDescending { it.second }
+            val map = HashMap<String, MutableItemStats>()
+            for (exp in byMonth[peak.yearMonth].orEmpty()) {
+                val existing = map[exp.itemKey]
+                if (existing == null) {
+                    map[exp.itemKey] = MutableItemStats(exp.itemKey, exp.itemName, exp.createdAt, exp.amountMinor, 1)
+                } else {
+                    existing.totalMinor += exp.amountMinor
+                    existing.count++
+                    if (exp.createdAt > existing.latestCreatedAt) {
+                        existing.latestCreatedAt = exp.createdAt
+                        existing.displayName = exp.itemName
+                    }
+                }
+            }
+            map.values
+                .sortedByDescending { it.totalMinor }
                 .take(5)
+                .map { it.displayName to it.totalMinor }
         } ?: emptyList()
 
         // Compare oldest vs newest month for item trends (threshold ±15% per Spec 8.7 & 15.4)
         val oldestKey = sortedKeysDesc.last()
         val newestKey = sortedKeysDesc.first()
-        val oldestByItem = byMonth[oldestKey].orEmpty().groupBy { it.itemKey }
-        val newestByItem = byMonth[newestKey].orEmpty().groupBy { it.itemKey }
-        val allKeys = (oldestByItem.keys + newestByItem.keys).distinct()
+        val oldestStats = HashMap<String, MutableItemStats>()
+        for (exp in byMonth[oldestKey].orEmpty()) {
+            val s = oldestStats[exp.itemKey]
+            if (s == null) {
+                oldestStats[exp.itemKey] = MutableItemStats(exp.itemKey, exp.itemName, exp.createdAt, exp.amountMinor, 1)
+            } else {
+                s.totalMinor += exp.amountMinor
+                if (exp.createdAt > s.latestCreatedAt) {
+                    s.latestCreatedAt = exp.createdAt
+                    s.displayName = exp.itemName
+                }
+            }
+        }
+        val newestStats = HashMap<String, MutableItemStats>()
+        for (exp in byMonth[newestKey].orEmpty()) {
+            val s = newestStats[exp.itemKey]
+            if (s == null) {
+                newestStats[exp.itemKey] = MutableItemStats(exp.itemKey, exp.itemName, exp.createdAt, exp.amountMinor, 1)
+            } else {
+                s.totalMinor += exp.amountMinor
+                if (exp.createdAt > s.latestCreatedAt) {
+                    s.latestCreatedAt = exp.createdAt
+                    s.displayName = exp.itemName
+                }
+            }
+        }
+        val allKeys = LinkedHashSet<String>(oldestStats.size + newestStats.size)
+        allKeys.addAll(oldestStats.keys)
+        allKeys.addAll(newestStats.keys)
 
-        val trends = allKeys.mapNotNull { key ->
-            val oldSum = oldestByItem[key]?.sumOf { it.amountMinor } ?: 0L
-            val newSum = newestByItem[key]?.sumOf { it.amountMinor } ?: 0L
-            if (oldSum == 0L && newSum == 0L) return@mapNotNull null
-            val display = newestByItem[key]?.maxByOrNull { it.createdAt }?.itemName
-                ?: oldestByItem[key]?.maxByOrNull { it.createdAt }?.itemName
-                ?: key
+        val trends = ArrayList<ItemMonthlyTrend>(allKeys.size)
+        for (key in allKeys) {
+            val oldSt = oldestStats[key]
+            val newSt = newestStats[key]
+            val oldSum = oldSt?.totalMinor ?: 0L
+            val newSum = newSt?.totalMinor ?: 0L
+            if (oldSum == 0L && newSum == 0L) continue
+            val display = newSt?.displayName ?: oldSt?.displayName ?: key
             val pct = if (oldSum > 0L) ((newSum - oldSum).toDouble() / oldSum.toDouble()) * 100.0 else 100.0
-            val dir = evaluateMonthlyTrend(oldSum, newSum)
-            ItemMonthlyTrend(key, display, oldSum, newSum, pct, dir)
-        }.sortedByDescending { abs(it.changePercent) }
+            trends.add(ItemMonthlyTrend(key, display, oldSum, newSum, pct, evaluateMonthlyTrend(oldSum, newSum)))
+        }
+        trends.sortByDescending { abs(it.changePercent) }
 
         return MonthlyComparisonResult(
             months = monthSummaries,
@@ -124,25 +185,35 @@ object ReportsEngine {
     }
 
     fun computeTopCategories(expenses: List<ExpenseEntity>, limit: Int = 10): List<CategoryRankItem> {
-        val active = expenses.filter { it.deletedAt == null }
-        val grandTotal = active.sumOf { it.amountMinor }.coerceAtLeast(1L)
-        return active.groupBy { it.itemKey }
-            .entries
-            .map { (key, list) ->
-                val total = list.sumOf { it.amountMinor }
-                val name = list.maxByOrNull { it.createdAt }?.itemName ?: key
-                Triple(key, name, list) to total
+        var grandTotalRaw = 0L
+        val byItem = HashMap<String, MutableItemStats>()
+        for (exp in expenses) {
+            if (exp.deletedAt != null) continue
+            grandTotalRaw += exp.amountMinor
+            val st = byItem[exp.itemKey]
+            if (st == null) {
+                byItem[exp.itemKey] = MutableItemStats(exp.itemKey, exp.itemName, exp.createdAt, exp.amountMinor, 1)
+            } else {
+                st.totalMinor += exp.amountMinor
+                st.count++
+                if (exp.createdAt > st.latestCreatedAt) {
+                    st.latestCreatedAt = exp.createdAt
+                    st.displayName = exp.itemName
+                }
             }
-            .sortedByDescending { it.second }
+        }
+        val grandTotal = grandTotalRaw.coerceAtLeast(1L).toDouble()
+        return byItem.values
+            .sortedByDescending { it.totalMinor }
             .take(limit)
-            .mapIndexed { idx, (meta, total) ->
+            .mapIndexed { idx, st ->
                 CategoryRankItem(
                     rank = idx + 1,
-                    itemKey = meta.first,
-                    displayName = meta.second,
-                    totalMinor = total,
-                    count = meta.third.size,
-                    percent = (total.toDouble() / grandTotal.toDouble()) * 100.0
+                    itemKey = st.key,
+                    displayName = st.displayName,
+                    totalMinor = st.totalMinor,
+                    count = st.count,
+                    percent = (st.totalMinor.toDouble() / grandTotal) * 100.0
                 )
             }
     }
@@ -153,7 +224,10 @@ object ReportsEngine {
             return ranked.map { it.displayName to it.totalMinor }
         }
         val top8 = ranked.take(8).map { it.displayName to it.totalMinor }
-        val otherSum = ranked.drop(8).sumOf { it.totalMinor }
+        var otherSum = 0L
+        for (i in 8 until ranked.size) {
+            otherSum += ranked[i].totalMinor
+        }
         return top8 + ("أخرى" to otherSum)
     }
 

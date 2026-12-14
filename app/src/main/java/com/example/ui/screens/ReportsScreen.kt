@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,6 +83,14 @@ import com.example.ui.theme.AppThemes
 import com.example.ui.viewmodel.ChartKind
 import com.example.ui.viewmodel.DateRangeFilter
 
+private data class ReportsScopedMetrics(
+    val subCategorySlices: List<Pair<String, Long>>,
+    val totalScopedMinor: Long,
+    val distinctItemsCount: Int,
+    val beneficiaryTotals: List<Pair<Triple<String, Long, Int>, Double>>,
+    val largestOps: List<ExpenseEntity>
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReportsScreen(
@@ -94,6 +104,7 @@ fun ReportsScreen(
     scopedExpenses: List<ExpenseEntity> = emptyList(),
     initialTab: Int = 0,
     dateRangeFilter: DateRangeFilter = DateRangeFilter(),
+    listState: LazyListState = rememberLazyListState(),
     onOpenDateRangePicker: () -> Unit = {},
     onClearDateRange: () -> Unit = {},
     onChartKindChange: (ChartKind) -> Unit,
@@ -114,38 +125,82 @@ fun ReportsScreen(
     val canManageBudgets = settings.activeRole == "OWNER" || settings.activeFamilyId.isBlank()
     var showPasteLinkDialog by remember { mutableStateOf(false) }
 
-    val subCategorySlices = remember(scopedExpenses) {
-        if (scopedExpenses.isEmpty()) emptyList()
-        else {
-            val grouped = scopedExpenses.groupBy { exp ->
-                exp.categoryGroup.trim().ifBlank { CategoryIconMapper.inferCategoryGroup(exp.itemName) }
-            }.map { (cat, list) -> cat to list.sumOf { it.amountMinor } }
-                .sortedByDescending { it.second }
-            if (grouped.size <= 8) grouped
-            else grouped.take(8) + ("أخرى" to grouped.drop(8).sumOf { it.second })
+    val reportMetrics = remember(scopedExpenses, chartSlices, top10) {
+        if (scopedExpenses.isEmpty()) {
+            ReportsScopedMetrics(
+                subCategorySlices = emptyList(),
+                totalScopedMinor = chartSlices.sumOf { it.second },
+                distinctItemsCount = top10.size,
+                beneficiaryTotals = emptyList(),
+                largestOps = emptyList()
+            )
+        } else {
+            val subCatSums = HashMap<String, Long>()
+            val benSums = HashMap<String, Long>()
+            val benCounts = HashMap<String, Int>()
+            val itemKeys = HashSet<String>()
+            val top5 = ArrayList<ExpenseEntity>(6)
+            var totalMinor = 0L
+
+            for (i in scopedExpenses.indices) {
+                val exp = scopedExpenses[i]
+                val amt = exp.amountMinor
+                totalMinor += amt
+                itemKeys.add(exp.itemKey)
+
+                val sub = exp.categoryGroup.trim().ifBlank { CategoryIconMapper.inferCategoryGroup(exp.itemName) }
+                subCatSums[sub] = (subCatSums[sub] ?: 0L) + amt
+
+                val ben = exp.beneficiary.ifBlank { "المنزل" }
+                benSums[ben] = (benSums[ben] ?: 0L) + amt
+                benCounts[ben] = (benCounts[ben] ?: 0) + 1
+
+                if (top5.size < 5 || amt > top5.last().amountMinor) {
+                    var insertAt = top5.size
+                    for (j in top5.indices) {
+                        if (amt > top5[j].amountMinor) {
+                            insertAt = j
+                            break
+                        }
+                    }
+                    top5.add(insertAt, exp)
+                    if (top5.size > 5) top5.removeAt(5)
+                }
+            }
+
+            val groupedSubs = subCatSums.entries
+                .sortedByDescending { it.value }
+                .map { it.key to it.value }
+            val subSlices = if (groupedSubs.size <= 8) groupedSubs
+            else groupedSubs.take(8) + ("أخرى" to groupedSubs.drop(8).sumOf { it.second })
+
+            val denom = totalMinor.coerceAtLeast(1L).toDouble()
+            val benTotals = benSums.entries
+                .sortedByDescending { it.value }
+                .take(5)
+                .map { (name, sum) ->
+                    val cnt = benCounts[name] ?: 0
+                    Triple(name, sum, cnt) to ((sum.toDouble() / denom) * 100.0)
+                }
+
+            ReportsScopedMetrics(
+                subCategorySlices = subSlices,
+                totalScopedMinor = totalMinor,
+                distinctItemsCount = itemKeys.size,
+                beneficiaryTotals = benTotals,
+                largestOps = top5
+            )
         }
     }
-    val activeSlices = if (groupBySubCategory && subCategorySlices.isNotEmpty()) subCategorySlices else chartSlices
 
-    val totalScopedMinor = remember(scopedExpenses, chartSlices) {
-        if (scopedExpenses.isNotEmpty()) scopedExpenses.sumOf { it.amountMinor } else chartSlices.sumOf { it.second }
-    }
+    val subCategorySlices = reportMetrics.subCategorySlices
+    val activeSlices = if (groupBySubCategory && subCategorySlices.isNotEmpty()) subCategorySlices else chartSlices
+    val totalScopedMinor = reportMetrics.totalScopedMinor
     val opsCount = if (scopedExpenses.isNotEmpty()) scopedExpenses.size else top10.sumOf { it.count }
     val avgOpMinor = if (opsCount > 0) totalScopedMinor / opsCount else 0L
-    val distinctItemsCount = if (scopedExpenses.isNotEmpty()) scopedExpenses.map { it.itemKey }.distinct().size else top10.size
-    val beneficiaryTotals = remember(scopedExpenses, totalScopedMinor) {
-        val denom = totalScopedMinor.coerceAtLeast(1L).toDouble()
-        scopedExpenses.groupBy { it.beneficiary.ifBlank { "المنزل" } }
-            .map { (name, list) ->
-                val sum = list.sumOf { it.amountMinor }
-                Triple(name, sum, list.size) to ((sum.toDouble() / denom) * 100.0)
-            }
-            .sortedByDescending { it.first.second }
-            .take(5)
-    }
-    val largestOps = remember(scopedExpenses) {
-        scopedExpenses.sortedByDescending { it.amountMinor }.take(5)
-    }
+    val distinctItemsCount = reportMetrics.distinctItemsCount
+    val beneficiaryTotals = reportMetrics.beneficiaryTotals
+    val largestOps = reportMetrics.largestOps
 
     Column(
         modifier = Modifier
@@ -169,6 +224,7 @@ fun ReportsScreen(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)

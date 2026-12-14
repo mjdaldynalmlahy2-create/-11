@@ -43,19 +43,23 @@ fun CategoryIconBadge(
         CategoryIconMapper.visualFor(itemName, categoryGroup)
     }
     val tint = if (onDarkSurface) Color.White else style.accentColor
-    val bgBrush = if (onDarkSurface) {
-        Brush.linearGradient(
-            listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.14f))
-        )
-    } else {
-        Brush.linearGradient(
-            listOf(style.accentColor.copy(alpha = 0.18f), style.accentColor.copy(alpha = 0.08f))
-        )
+    val bgBrush = remember(style, onDarkSurface) {
+        if (onDarkSurface) {
+            Brush.linearGradient(
+                listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.14f))
+            )
+        } else {
+            Brush.linearGradient(
+                listOf(style.accentColor.copy(alpha = 0.18f), style.accentColor.copy(alpha = 0.08f))
+            )
+        }
     }
-    val borderColor = if (onDarkSurface) {
-        Color.White.copy(alpha = 0.38f)
-    } else {
-        style.accentColor.copy(alpha = 0.28f)
+    val borderColor = remember(style, onDarkSurface) {
+        if (onDarkSurface) {
+            Color.White.copy(alpha = 0.38f)
+        } else {
+            style.accentColor.copy(alpha = 0.28f)
+        }
     }
 
     Box(modifier = modifier.size(size)) {

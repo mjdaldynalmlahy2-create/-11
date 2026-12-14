@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -16,16 +15,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -56,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -68,6 +65,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -108,16 +106,7 @@ fun Modifier.pressScale(
     if (!enabled || reduceMotion) return@composed this
 
     val source = interactionSource ?: remember { MutableInteractionSource() }
-    var isPressed by remember(source) { mutableStateOf(false) }
-
-    LaunchedEffect(source) {
-        source.interactions.collect { interaction ->
-            when (interaction) {
-                is PressInteraction.Press -> isPressed = true
-                is PressInteraction.Release, is PressInteraction.Cancel -> isPressed = false
-            }
-        }
-    }
+    val isPressed by source.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
         targetValue = if (isPressed) pressedScale else 1f,
@@ -140,18 +129,20 @@ fun Modifier.staggeredReveal(
     index: Int,
     revealKey: Any = Unit
 ): Modifier = composed {
+    if (index >= MotionTokens.MaxStaggerItems) return@composed this
     val reduceMotion = LocalReduceMotion.current
-    var played by rememberSaveable(revealKey, index) { mutableStateOf(false) }
-    if (reduceMotion || played) return@composed this
+    if (reduceMotion) return@composed this
 
-    val alphaAnim = remember { Animatable(0f) }
-    val offsetAnim = remember { Animatable(12f) }
+    var played by rememberSaveable(revealKey, index) { mutableStateOf(false) }
+    if (played) return@composed this
+
+    val progress = remember { Animatable(0f) }
 
     LaunchedEffect(revealKey, index) {
         if (!played) {
             val delayMs = MotionTokens.staggerDelayMs(index)
             if (delayMs > 0) delay(delayMs.toLong())
-            alphaAnim.animateTo(
+            progress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(MotionTokens.NormalMs, easing = MotionTokens.LuxuryEasing)
             )
@@ -159,20 +150,10 @@ fun Modifier.staggeredReveal(
         }
     }
 
-    LaunchedEffect(revealKey, index) {
-        if (!played) {
-            val delayMs = MotionTokens.staggerDelayMs(index)
-            if (delayMs > 0) delay(delayMs.toLong())
-            offsetAnim.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(MotionTokens.NormalMs, easing = MotionTokens.LuxuryEasing)
-            )
-        }
-    }
-
     this.graphicsLayer {
-        alpha = alphaAnim.value
-        translationY = offsetAnim.value * density
+        val p = progress.value
+        alpha = p
+        translationY = (1f - p) * 12f * density
     }
 }
 
@@ -273,40 +254,40 @@ fun LivingMeshGradientBox(
         modifier = modifier
             .clip(shape)
             .background(ext.primaryGradient)
+            .drawWithCache {
+                val r1 = size.maxDimension * 0.72f
+                val r2 = size.maxDimension * 0.78f
+                val brush1 = Brush.radialGradient(
+                    colors = listOf(spec.accent.copy(alpha = 0.55f), Color.Transparent),
+                    center = Offset.Zero,
+                    radius = r1.coerceAtLeast(1f)
+                )
+                val brush2 = Brush.radialGradient(
+                    colors = listOf(spec.secondary.copy(alpha = 0.60f), Color.Transparent),
+                    center = Offset.Zero,
+                    radius = r2.coerceAtLeast(1f)
+                )
+                val scrimColor = Color.Black.copy(alpha = 0.14f)
+                onDrawBehind {
+                    val cx1 = size.width * (0.22f + 0.18f * cos(phase))
+                    val cy1 = size.height * (0.28f + 0.20f * sin(phase))
+                    translate(left = cx1, top = cy1) {
+                        drawCircle(brush = brush1, radius = r1, center = Offset.Zero)
+                    }
+                    val cx2 = size.width * (0.78f + 0.16f * sin(phase * 0.8f))
+                    val cy2 = size.height * (0.74f + 0.18f * cos(phase * 0.8f))
+                    translate(left = cx2, top = cy2) {
+                        drawCircle(brush = brush2, radius = r2, center = Offset.Zero)
+                    }
+                    drawRect(color = scrimColor)
+                }
+            }
             .border(
                 width = 1.dp,
                 color = Color.White.copy(alpha = 0.22f),
                 shape = shape
             )
     ) {
-        Canvas(modifier = Modifier.matchParentSize()) {
-            val cx1 = size.width * (0.22f + 0.18f * cos(phase))
-            val cy1 = size.height * (0.28f + 0.20f * sin(phase))
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(spec.accent.copy(alpha = 0.55f), Color.Transparent),
-                    center = Offset(cx1, cy1),
-                    radius = size.maxDimension * 0.72f
-                ),
-                radius = size.maxDimension * 0.72f,
-                center = Offset(cx1, cy1)
-            )
-
-            val cx2 = size.width * (0.78f + 0.16f * sin(phase * 0.8f))
-            val cy2 = size.height * (0.74f + 0.18f * cos(phase * 0.8f))
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(spec.secondary.copy(alpha = 0.60f), Color.Transparent),
-                    center = Offset(cx2, cy2),
-                    radius = size.maxDimension * 0.78f
-                ),
-                radius = size.maxDimension * 0.78f,
-                center = Offset(cx2, cy2)
-            )
-
-            // Contrast guard overlay to guarantee WCAG AA readability for white text
-            drawRect(color = Color.Black.copy(alpha = 0.14f))
-        }
         content()
     }
 }
@@ -424,37 +405,16 @@ fun OdometerAmountText(
             modifier = modifier
         )
     } else {
-        // Preserve LTR digit slot ordering while showing Arabic currency cleanly
+        // Preserve LTR digit ordering while showing Arabic currency cleanly without per-digit subcomposition churn
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Row(
-                modifier = modifier,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                formatted.forEachIndexed { idx, ch ->
-                    AnimatedContent(
-                        targetState = ch,
-                        transitionSpec = {
-                            (slideInVertically(
-                                animationSpec = tween(MotionTokens.FastMs, easing = MotionTokens.LuxuryEasing)
-                            ) { h -> h / 2 } + fadeIn(tween(MotionTokens.FastMs)))
-                                .togetherWith(
-                                    slideOutVertically(
-                                        animationSpec = tween(MotionTokens.exitDuration(MotionTokens.FastMs), easing = MotionTokens.AccelerateEasing)
-                                    ) { h -> -h / 2 } + fadeOut(tween(MotionTokens.exitDuration(MotionTokens.FastMs)))
-                                )
-                        },
-                        label = "digit_$idx"
-                    ) { charState ->
-                        Text(
-                            text = charState.toString(),
-                            style = style,
-                            color = color,
-                            fontWeight = fontWeight,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
+            Text(
+                text = formatted,
+                style = style,
+                color = color,
+                fontWeight = fontWeight,
+                maxLines = 1,
+                modifier = modifier
+            )
         }
     }
 }

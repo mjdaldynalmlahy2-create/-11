@@ -89,12 +89,16 @@ object BudgetCalculator {
         budgets: Map<String, ItemBudgetEntity>,
         monthsMultiplier: Int = 1
     ): Pair<Long, Int> {
-        val grouped = expensesInScope.groupBy { it.itemKey }
+        if (budgets.isEmpty()) return 0L to 0
+        val spentByKey = HashMap<String, Long>(budgets.size.coerceAtLeast(16))
+        for (exp in expensesInScope) {
+            spentByKey[exp.itemKey] = (spentByKey[exp.itemKey] ?: 0L) + exp.amountMinor
+        }
         var exceededTotal = 0L
         var exceededCount = 0
         for ((key, budget) in budgets) {
             if (budget.monthlyBudgetMinor <= 0L) continue
-            val spent = grouped[key]?.sumOf { it.amountMinor } ?: 0L
+            val spent = spentByKey[key] ?: 0L
             val eval = evaluate(key, budget.displayName, spent, budget.monthlyBudgetMinor, monthsMultiplier)
             if (eval != null && eval.exceededMinor > 0L) {
                 exceededTotal += eval.exceededMinor
@@ -104,27 +108,46 @@ object BudgetCalculator {
         return exceededTotal to exceededCount
     }
 
+    private class PlanAcc(
+        val key: String,
+        var displayName: String,
+        var latestCreatedAt: Long,
+        var totalMinor: Long = 0L,
+        val months: HashSet<String> = HashSet()
+    )
+
     fun calculateMonthlyPlan(
         expenses: List<ExpenseEntity>,
         upToYearMonth: String? = null
     ): List<BudgetPlanRow> {
-        val filtered = if (upToYearMonth.isNullOrBlank()) {
-            expenses
-        } else {
-            expenses.filter { DateTimeUtils.yearMonthKey(it.spentAt) <= upToYearMonth }
+        val checkUpTo = !upToYearMonth.isNullOrBlank()
+        val accMap = HashMap<String, PlanAcc>()
+        for (exp in expenses) {
+            val ym = DateTimeUtils.yearMonthKey(exp.spentAt)
+            if (checkUpTo && ym > upToYearMonth!!) continue
+            val acc = accMap[exp.itemKey]
+            if (acc == null) {
+                accMap[exp.itemKey] = PlanAcc(exp.itemKey, exp.itemName, exp.createdAt, exp.amountMinor).apply {
+                    months.add(ym)
+                }
+            } else {
+                acc.totalMinor += exp.amountMinor
+                acc.months.add(ym)
+                if (exp.createdAt > acc.latestCreatedAt) {
+                    acc.latestCreatedAt = exp.createdAt
+                    acc.displayName = exp.itemName
+                }
+            }
         }
-        return filtered.groupBy { it.itemKey }
-            .map { (key, list) ->
-                val display = list.maxByOrNull { it.createdAt }?.itemName ?: key
-                val total = list.sumOf { it.amountMinor }
-                val months = list.map { DateTimeUtils.yearMonthKey(it.spentAt) }.distinct().size.coerceAtLeast(1)
-                val avg = (total.toDouble() / months.toDouble()).roundToLong()
+        return accMap.values
+            .map { acc ->
+                val monthsCount = acc.months.size.coerceAtLeast(1)
                 BudgetPlanRow(
-                    itemKey = key,
-                    displayName = display,
-                    totalMinor = total,
-                    activeMonthsCount = months,
-                    suggestedMonthlyMinor = avg
+                    itemKey = acc.key,
+                    displayName = acc.displayName,
+                    totalMinor = acc.totalMinor,
+                    activeMonthsCount = monthsCount,
+                    suggestedMonthlyMinor = (acc.totalMinor.toDouble() / monthsCount.toDouble()).roundToLong()
                 )
             }
             .sortedByDescending { it.suggestedMonthlyMinor }
