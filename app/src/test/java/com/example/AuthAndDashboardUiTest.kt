@@ -263,6 +263,10 @@ class AuthAndDashboardUiTest {
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("nav_tab_more").performClick()
     composeRule.waitForIdle()
+    // The More menu is a LazyColumn, so items below the fold are not composed yet.
+    // Scroll the list to the item instead of scrolling the (still missing) node.
+    composeRule.onNodeWithTag("more_menu_screen").performScrollToNode(hasTestTag("more_item_sound"))
+    composeRule.waitForIdle()
     composeRule.onNodeWithTag("more_item_sound").performScrollTo().performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("sound_settings_screen").assertIsDisplayed()
