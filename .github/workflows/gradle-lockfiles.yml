@@ -13,13 +13,14 @@ name: Generate Gradle dependency lockfiles
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, appjet]
     paths:
       - "gradle/libs.versions.toml"
       - "build.gradle.kts"
       - "app/build.gradle.kts"
       - "settings.gradle.kts"
       - "scripts/gradle-lock.init.gradle"
+      - ".github/workflows/gradle-lockfiles.yml"
 
 permissions:
   contents: write
