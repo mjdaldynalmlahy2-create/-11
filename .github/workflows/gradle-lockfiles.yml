@@ -103,26 +103,44 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # يفتح PR تلقائياً بالملفات المولّدة، فتكتمل الفجوة بدمج واحد
-      # بدل تنزيل يدوي من الـartifact.
-      - name: Open pull request with generated lockfiles
-        uses: peter-evans/create-pull-request@v6
-        with:
-          branch: chore/gradle-dependency-lockfiles
-          delete-branch: true
-          add-paths: |
-            **/gradle.lockfile
-            **/buildscript-gradle.lockfile
-          commit-message: "build: add generated Gradle dependency lockfiles"
-          title: "build: add generated Gradle dependency lockfiles"
-          body: |
-            ملفات `gradle.lockfile` مولّدة آلياً من رسم اعتماديات Gradle الحقيقي.
+      # إنشاء PR عبر action خارجي يفشل عندما يكون إعداد المستودع
+      # "Allow GitHub Actions to create and approve pull requests" معطّلاً —
+      # وهذا ما حدث فعلاً: توليد الـlockfiles نجح وفشلت خطوة الـPR فقط.
+      # لذلك ندفع الفرع بأنفسنا (يكفي contents: write)، ثم نحاول فتح PR
+      # كخطوة اختيارية حتى لا يفشل المسار إذا مُنع إنشاء الطلبات.
+      - name: Commit and push generated lockfiles to a branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          BRANCH="chore/gradle-dependency-lockfiles"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mapfile -t FILES < <(find . -path ./.git -prune -o \
+            \( -name 'gradle.lockfile' -o -name 'buildscript-gradle.lockfile' \) -print)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "::error::No lockfiles were generated."
+            exit 1
+          fi
+          printf 'lockfile: %s\n' "${FILES[@]}"
+          git checkout -B "$BRANCH"
+          git add -- "${FILES[@]}"
+          if git diff --cached --quiet; then
+            echo "::notice::Lockfiles already committed on $BRANCH — nothing to push."
+          else
+            git commit -m "build: add generated Gradle dependency lockfiles"
+            git push --force origin "$BRANCH"
+            echo "::notice::Pushed $BRANCH with ${#FILES[@]} lockfile(s)."
+          fi
 
-            الغرض: تمكين فحص الثغرات الآلي من تغطية شجرة Maven/Gradle كاملة،
-            بما فيها التبعيات العابرة التي لا يراها الماسح بدون lockfile.
-
-            راجع الملفات ثم ادمج الطلب. بعد الدمج سيغطي فحص الاعتماديات
-            (`security`) شجرة Gradle، ويجب أن تزول تحذيرات
-            "No resolved dependency file for app/build.gradle.kts".
-
-            > مولّد تلقائياً — لا تُعدّله يدوياً؛ أعد تشغيل المسار بدل ذلك.
+      - name: Open pull request (best effort)
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr create \
+            --base "${{ github.ref_name }}" \
+            --head chore/gradle-dependency-lockfiles \
+            --title 'build: add generated Gradle dependency lockfiles' \
+            --body 'ملفات gradle.lockfile مولّدة آلياً من رسم اعتماديات Gradle الحقيقي. الغرض: تمكين فحص الثغرات من تغطية شجرة Maven/Gradle كاملة بما فيها التبعيات العابرة. بعد الدمج يجب أن تزول تحذيرات "No resolved dependency file for app/build.gradle.kts".' \
+          || echo "::notice::PR creation is not permitted here; the branch chore/gradle-dependency-lockfiles is pushed and ready to merge."
