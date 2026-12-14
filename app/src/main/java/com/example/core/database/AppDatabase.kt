@@ -59,7 +59,7 @@ class RoomTypeConverters {
         IgnoreCorrectionEntity::class
     ],
     version = 1,
-    exportSchema = false
+    exportSchema = true
 )
 @TypeConverters(RoomTypeConverters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -81,7 +81,12 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "family_expenses_v2.db"
-                ).build().also { INSTANCE = it }
+                )
+                    // Never destroy user data on a schema change: every version bump
+                    // must add its migration to AppMigrations.ALL.
+                    .addMigrations(*AppMigrations.ALL)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }
