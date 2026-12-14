@@ -79,13 +79,18 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
+          # buildEnvironment يحلّ classpath إضافات البناء (AGP/Kotlin/KSP/secrets)
+          # فيكتب buildscript-gradle.lockfile للجذر، و:dependencies يحلّ شجرة :app.
+          # بدون buildEnvironment يبقى build.gradle.kts الجذري بلا ملف محلول،
+          # فيرجع فحص الاعتماديات "incomplete" لعدم وجود resolved dependency file له.
           ./gradlew --no-daemon --init-script scripts/gradle-lock.init.gradle \
-            :app:dependencies --write-locks
+            buildEnvironment :app:dependencies --write-locks
 
       - name: Show generated lockfiles
         run: |
           set -euo pipefail
-          found=$(find . -name "gradle.lockfile" -not -path "./.git/*" | sort)
+          found=$(find . -path ./.git -prune -o \
+            \( -name 'gradle.lockfile' -o -name 'buildscript-gradle.lockfile' \) -print | sort)
           if [[ -z "$found" ]]; then
             echo "No gradle.lockfile was generated — locking did not take effect." >&2
             exit 1
