@@ -1,0 +1,71 @@
+# مراقبة ثغرات الاعتماديات — بما فيها شجرة Gradle/Android.
+#
+# لماذا هذا الملف موجود:
+#   فحص الاعتماديات المحلي (OSV) يقرأ ملفات قفل محلولة. مشروع الأندرويد هنا لا
+#   يوفّر gradle.lockfile (توليده يحتاج Gradle + Android SDK)، لذا تبقى التبعيات
+#   العابرة لـ Maven خارج تغطية الفحص المحلي.
+#
+#   Dependabot يحلّ رسم اعتماديات Gradle على خوادم GitHub (حيث تتوفر البنية
+#   اللازمة) ويقارن كل عقدة — المباشرة والعابرة — بقاعدة الثغرات. بهذا تصبح
+#   شجرة الأندرويد مراقَبة باستمرار دون الحاجة إلى SDK محلياً.
+#
+# آلية العمل:
+#   - تحديث أمني → PR تلقائي عند ظهور ثغرة في أي عقدة (مباشرة أو عابرة).
+#   - تحديث إصدار عادي → PR أسبوعي مجمّع، لا يفتح PR لكل حزمة.
+#   - مراجعة PR قبل الدمج، ثم شغّل مسار gradle-lockfiles لتحديث ملفات القفل.
+
+version: 2
+
+updates:
+  # شجرة Gradle/Android: المباشرة والعابرة. هذا هو المصدر الحقيقي لتغطية
+  # حزم Maven التي لا يراها الفحص المحلي.
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "android"
+    groups:
+      androidx:
+        patterns:
+          - "androidx.*"
+      firebase:
+        patterns:
+          - "com.google.firebase*"
+          - "com.google.android.gms*"
+      kotlin:
+        patterns:
+          - "org.jetbrains.kotlin*"
+          - "org.jetbrains.kotlinx*"
+
+  # أدوات Node التطويرية (firebase-tools واختبارات قواعد Firestore).
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    labels:
+      - "dependencies"
+      - "npm"
+
+  # إجراءات GitHub نفسها — سطح هجوم منفصل عن الكود.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "ci"
+    labels:
+      - "dependencies"
+      - "ci"
