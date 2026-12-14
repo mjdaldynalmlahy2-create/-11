@@ -179,6 +179,24 @@ npm run test:firestore
 
 > لا تعتبر التبعيات العابرة لـ Gradle مفحوصة قبل إضافة `gradle.lockfile` للمستودع.
 
+#### أداة ktlint وقفل الجذر
+
+ملف `build.gradle.kts` الجذري يعلن الآن أداة جودة حقيقية — ktlint CLI
+(`com.pinterest.ktlint:ktlint-cli`) في configuration مستقلة اسمها `ktlintCli`:
+
+```bash
+./gradlew ktlintCheck   # فحص تنسيق Kotlin في app/src
+```
+
+لماذا هناك؟ الجذر لم يكن يعلن أي اعتمادية مشروع، فلا يُخرج Gradle له
+`gradle.lockfile`، ويبقى فحص الاعتماديات `incomplete` رغم فحصه
+`buildscript-gradle.lockfile`. وجود `ktlintCli` يجعل للجذر رسم اعتماديات
+محلولاً فعلياً يُقفل ويُفحص أمنياً. المهمة `resolveQualityTooling` تحلّ هذا
+الـconfiguration بلا تشغيل الفحص، ويستدعيها مسار CI لتوليد القفل.
+
+> `ktlintCheck` غير موصولة بـ `check` عن قصد: وصلها يُفشل أي بناء على مخالفات
+> تنسيق قائمة لم تُعالج بعد. وصلها خطوة لاحقة بعد تنظيف تدريجي.
+
 #### إصلاحات أُنجزت في أدوات التطوير
 
 رُقّي `firebase-tools` من 15.37.0 إلى 15.39.0، وأُضيفت `overrides` مستهدفة في `package.json`:
