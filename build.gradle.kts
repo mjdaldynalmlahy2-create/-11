@@ -53,6 +53,17 @@ val ktlintCli: Configuration by configurations.creating {
   isCanBeConsumed = false
   isCanBeResolved = true
   description = "ktlint CLI used by the ktlintCheck task (locked and scanned)."
+  // ktlint-cli ينشر نسختين من نفس الحزمة: runtimeElements (bundling=external،
+  // حزمة عادية بتبعياتها) وshadowRuntimeElements (bundling=shadowed، fat jar).
+  // بدون تحديد السمة يفشل الحلّ بـ"Cannot choose between the available variants".
+  // نختار external: الحزمة العادية + تبعياتها العابرة، وهو ما يجب أن يُقفل ويُفحص.
+  attributes {
+    attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage::class.java, Usage.JAVA_RUNTIME))
+    attribute(
+      Bundling.BUNDLING_ATTRIBUTE,
+      objects.named(Bundling::class.java, Bundling.EXTERNAL),
+    )
+  }
 }
 
 dependencies {
@@ -72,7 +83,11 @@ tasks.register<JavaExec>("ktlintCheck") {
 tasks.register("resolveQualityTooling") {
   group = "verification"
   description = "Resolves the ktlint configuration so dependency locking records it."
+  // لا تُسند configuration إلى متغير داخل doLast: التقاط كائن من نطاق السكربت
+  // يمنع حفظ configuration cache (cannot serialize Gradle script object references).
+  // inputs.files يحلّ التهيئة أثناء لقطة المدخلات، فيسجّل --write-locks القفل الجذري.
+  inputs.files(ktlintCli)
   doLast {
-    logger.lifecycle("ktlint CLI artifacts resolved: ${ktlintCli.files.size}")
+    logger.lifecycle("ktlint CLI artifacts resolved: ${inputs.files.files.size}")
   }
 }
