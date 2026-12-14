@@ -1,0 +1,38 @@
+// سكربت تهيئة Gradle (Groovy init script) لتوليد ملفات قفل الاعتماديات.
+//
+// الاستخدام (محلياً أو في CI):
+//   ./gradlew --init-script scripts/gradle-lock.init.gradle :app:dependencies --write-locks
+//
+// لماذا init script وليس تعديلاً في build.gradle.kts؟
+//   - لا يُفعّل القفل في البناء العادي، فلا يكسر `assembleDebug` قبل وجود lockfiles.
+//   - يُستخدم فقط عند توليد القفل أو فحص الاعتماديات.
+//
+// لماذا Groovy وليس Kotlin DSL؟
+//   في init script من نوع .kts يكون مستقبِل `projectsLoaded` هو `Gradle` لا `Project`،
+//   لذا لا يتوفر `allprojects` مباشرة. صيغة Groovy تتجنب هذا الالتباس.
+//
+// المخرجات: gradle.lockfile (و buildscript-gradle.lockfile عند الحاجة)، وهي صيغة
+// يدعمها OSV-Scanner فتغطي شجرة Maven/Gradle كاملة بما فيها التبعيات العابرة.
+//
+// في CI: يشغّله .github/workflows/gradle-lockfiles.yml (JDK 21 + Android SDK)،
+// ثم يفتح PR تلقائياً بالملفات المولّدة. لا يحتاج أي سر: المشروع يضبط
+// MissingGoogleServicesStrategy.WARN، فغياب google-services.json لا يُفشل التهيئة.
+
+gradle.projectsLoaded {
+    rootProject.allprojects { project ->
+        project.dependencyLocking {
+            // اقفل كل التهيئات القابلة للحل ليشمل القفل التبعيات العابرة أيضاً.
+            lockAllConfigurations()
+        }
+        // اقفل classpath إضافات البناء أيضاً (AGP/Kotlin/KSP/secrets/google-services).
+        // لماذا: root build.gradle.kts يحمل classpath الإضافات ولا يحمل dependencies،
+        // فأمر :app:dependencies لا يحلّه ولا يكتب له قفلاً، فيبقى build.gradle.kts
+        // بلا ملف اعتماديات محلول ويرجع فحص الاعتماديات "incomplete".
+        // هذا يُنتج buildscript-gradle.lockfile بجانب build.gradle.kts.
+        project.buildscript {
+            dependencyLocking {
+                lockAllConfigurations()
+            }
+        }
+    }
+}
