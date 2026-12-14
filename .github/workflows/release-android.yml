@@ -175,6 +175,36 @@ jobs:
           fi
           tail -n 25 "$BUILD_LOG"
 
+      - name: Report unit test failures
+        if: failure()
+        shell: bash
+        run: |
+          set +e
+          shopt -s nullglob
+          FOUND=0
+          for f in app/build/test-results/testDebugUnitTest/*.xml; do
+            FOUND=1
+            python3 - "$f" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          path = sys.argv[1]
+          try:
+              root = ET.parse(path).getroot()
+          except Exception as exc:
+              print(f"::error title=unreadable test report::[{path}] {exc}")
+              raise SystemExit(0)
+          for case in root.iter("testcase"):
+              for tag in ("failure", "error"):
+                  for node in case.findall(tag):
+                      name = f"{case.get('classname')}.{case.get('name')}"
+                      text = (node.get('message') or node.text or "no message")
+                      text = " ".join(text.split())[:400].replace("%", "%25")
+                      print(f"::error title=FAILED {name}::{text}")
+          PY
+          done
+          if [ "$FOUND" -eq 0 ]; then
+            echo "::error title=No unit test reports::app/build/test-results/testDebugUnitTest was empty, so the failure is in compilation or task configuration."
+          fi
+
       - name: Verify APK signature and create update manifest
         shell: bash
         run: |
