@@ -548,6 +548,10 @@ fun SettingsScreen(
     var reminderTime by remember(settings.reminderTime) { mutableStateOf(settings.reminderTime) }
     var pinInput by remember { mutableStateOf("") }
     var secretPassInput by remember { mutableStateOf("") }
+    var roleCurrentPass by remember { mutableStateOf("") }
+    var roleNewPass by remember { mutableStateOf("") }
+    val hasCustomManagerPass by vm.hasCustomManagerRolePassword.collectAsStateWithLifecycle()
+    val hasCustomViewerPass by vm.hasCustomViewerRolePassword.collectAsStateWithLifecycle()
     var showDeleteAllDialog by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -875,6 +879,84 @@ fun SettingsScreen(
                                     },
                                     modifier = Modifier.testTag("secret_access_password_save_button")
                                 ) { Text("حفظ") }
+                            }
+                        }
+                        if (settings.activeRole == "OWNER") {
+                            HorizontalDivider()
+                            Text(
+                                "🔑 كلمة مرور الدور",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                if (hasCustomManagerPass) {
+                                    "كلمة مرور المدير خاصة بهذا الجهاز ولا يمكن استخراجها من التطبيق."
+                                } else {
+                                    "⚠️ ما زلت تستخدم كلمة مرور المدير الافتراضية المعروفة. عيّن كلمة خاصة بك الآن لحماية بيانات عائلتك."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (hasCustomManagerPass) MaterialTheme.colorScheme.onSurfaceVariant else AppThemes.WarnAmber
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = roleCurrentPass,
+                                    onValueChange = { roleCurrentPass = it },
+                                    label = { Text("كلمة المرور الحالية") },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("role_current_password_input")
+                                )
+                                OutlinedTextField(
+                                    value = roleNewPass,
+                                    onValueChange = { roleNewPass = it },
+                                    label = { Text("كلمة المرور الجديدة (8 أحرف+)") },
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("role_new_password_input")
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    vm.setRolePassword("MANAGER", roleNewPass, roleCurrentPass)
+                                    if (roleNewPass.trim().length >= 8) {
+                                        roleCurrentPass = ""
+                                        roleNewPass = ""
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .sizeIn(minHeight = 48.dp)
+                                    .testTag("role_password_save_button")
+                            ) {
+                                Icon(AppIcons.Lock, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (hasCustomManagerPass) "تغيير كلمة مرور المدير" else "تعيين كلمة مرور المدير")
+                            }
+                            Text(
+                                if (hasCustomViewerPass) "كلمة مرور المشاهد مخصّصة لهذا الجهاز." else "كلمة مرور المشاهد ما زالت الافتراضية.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (hasCustomViewerPass) MaterialTheme.colorScheme.onSurfaceVariant else AppThemes.WarnAmber
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    vm.setRolePassword("VIEWER", roleNewPass, roleCurrentPass)
+                                    if (roleNewPass.trim().length >= 8) {
+                                        roleCurrentPass = ""
+                                        roleNewPass = ""
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .sizeIn(minHeight = 48.dp)
+                                    .testTag("viewer_role_password_save_button")
+                            ) {
+                                Text("تعيين كلمة مرور المشاهد من الحقلين أعلاه")
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
