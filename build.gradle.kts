@@ -37,6 +37,19 @@ plugins {
   alias(libs.plugins.google.services) apply false
 }
 
+// قيود على تهيئات المشروع الجذرية (ktlintCli).
+//
+// ktlint-cli 1.8.0 يجرّ logback 1.3.16، وفيه 3 ثغرات منخفضة (فك تسلسل/تحميل
+// أصناف) أصلحتها 1.5.x. القاعدة غير مشروطة لأن الإصدار يصل عابراً.
+configurations.configureEach {
+  resolutionStrategy {
+    force(
+      "ch.qos.logback:logback-classic:1.5.34",
+      "ch.qos.logback:logback-core:1.5.34",
+    )
+  }
+}
+
 // ---------------------------------------------------------------------------
 // أداة جودة حقيقية على مستوى الجذر: ktlint CLI.
 //
