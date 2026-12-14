@@ -22,7 +22,8 @@ on:
       - "scripts/gradle-lock.init.gradle"
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
 
 concurrency:
   group: gradle-lock-${{ github.ref }}
@@ -94,3 +95,27 @@ jobs:
             **/buildscript-gradle.lockfile
           if-no-files-found: error
           retention-days: 30
+
+      # يفتح PR تلقائياً بالملفات المولّدة، فتكتمل الفجوة بدمج واحد
+      # بدل تنزيل يدوي من الـartifact.
+      - name: Open pull request with generated lockfiles
+        uses: peter-evans/create-pull-request@v6
+        with:
+          branch: chore/gradle-dependency-lockfiles
+          delete-branch: true
+          add-paths: |
+            **/gradle.lockfile
+            **/buildscript-gradle.lockfile
+          commit-message: "build: add generated Gradle dependency lockfiles"
+          title: "build: add generated Gradle dependency lockfiles"
+          body: |
+            ملفات `gradle.lockfile` مولّدة آلياً من رسم اعتماديات Gradle الحقيقي.
+
+            الغرض: تمكين فحص الثغرات الآلي من تغطية شجرة Maven/Gradle كاملة،
+            بما فيها التبعيات العابرة التي لا يراها الماسح بدون lockfile.
+
+            راجع الملفات ثم ادمج الطلب. بعد الدمج سيغطي فحص الاعتماديات
+            (`security`) شجرة Gradle، ويجب أن تزول تحذيرات
+            "No resolved dependency file for app/build.gradle.kts".
+
+            > مولّد تلقائياً — لا تُعدّله يدوياً؛ أعد تشغيل المسار بدل ذلك.
