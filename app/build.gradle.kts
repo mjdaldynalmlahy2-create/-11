@@ -207,5 +207,13 @@ configurations.all {
         useVersion(if (v.endsWith("-android")) "33.7.2-android" else "33.7.2-jre")
       }
     }
+    if (requested.group == "org.apache.commons" && requested.name == "commons-lang3") {
+      // 3.16.0 مصابة بـMODERATE (Uncontrolled Recursion).
+      useVersion("3.18.0")
+    }
+    if (requested.group == "org.apache.httpcomponents" && requested.name == "httpclient") {
+      // 4.5.6 مصابة بـMODERATE (XSS).
+      useVersion("4.5.13")
+    }
   }
 }
