@@ -76,16 +76,30 @@ jobs:
           yes | sdkmanager --licenses >/dev/null
 
       - name: Resolve dependency graph and write lockfiles
+        shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
           chmod +x gradlew
           # buildEnvironment يحلّ classpath إضافات البناء (AGP/Kotlin/KSP/secrets)
           # فيكتب buildscript-gradle.lockfile للجذر، و:dependencies يحلّ شجرة :app.
           # resolveQualityTooling يحلّ configuration الأداة الجذرية (ktlintCli) فيكتب
           # gradle.lockfile الجذري — بدونه يبقى الجذر بلا ملف اعتماديات محلول
           # ويرجع فحص الاعتماديات "incomplete" رغم فحص buildscript lockfile.
-          ./gradlew --no-daemon --init-script scripts/gradle-lock.init.gradle \
-            buildEnvironment :app:dependencies resolveQualityTooling --write-locks
+          LOG="$RUNNER_TEMP/gradle-lock.log"
+          status=0
+          ./gradlew --no-daemon --stacktrace --init-script scripts/gradle-lock.init.gradle \
+            buildEnvironment :app:dependencies resolveQualityTooling --write-locks 2>&1 \
+            | tee "$LOG" || status=$?
+          if [ "$status" -ne 0 ]; then
+            # اطبع سبب الفشل كـannotations: سجلات المهمة نفسها تحتاج صلاحية admin،
+            # وبدون هذه الخطوة يبقى سبب الفشل غير مرئي للمراجعة الآلية.
+            echo "::error::Gradle lock generation failed with exit code $status."
+            EXCERPT="$(grep -m1 -A 25 -E '^\* What went wrong:|^FAILURE:' "$LOG" || true)"
+            if [ -z "$EXCERPT" ]; then EXCERPT="$(tail -n 30 "$LOG")"; fi
+            while IFS= read -r line; do echo "::error::${line}"; done <<< "$EXCERPT"
+            exit "$status"
+          fi
+          echo "Lock generation succeeded."
 
       - name: Show generated lockfiles
         run: |
