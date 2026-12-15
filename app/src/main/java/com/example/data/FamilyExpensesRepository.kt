@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import com.example.BuildConfig
 import com.example.core.audio.SoundEvent
 import com.example.core.audio.SoundManager
 import com.example.core.common.AppPreferences
@@ -39,10 +40,13 @@ import com.example.core.database.RecurringTemplateEntity
 import com.example.core.database.SyncOpEntity
 import com.example.core.database.SyncOpType
 import com.example.core.database.SyncState
+import com.example.core.network.FamilyDoc
 import com.example.core.network.FirestoreRemoteDataSource
+import com.example.core.network.MemberDoc
 import com.example.core.security.SecurityManager
 import com.example.core.sync.NotificationChannels
 import com.example.core.sync.SyncEngine
+import com.example.core.widget.ExpenseSummaryWidgetProvider
 import com.example.domain.BudgetCalculator
 import com.example.domain.ConsumptionTracker
 import com.example.domain.DemoDataGenerator
@@ -192,6 +196,7 @@ class FamilyExpensesRepository(
         enqueueSyncOp("EXPENSE", id, SyncOpType.UPSERT, "{}")
         insertAudit("EXPENSE", id, AuditAction.CREATE, uid, actorName, """{"item":"$cleanItem","amountMinor":$baseMinor}""")
         checkAndAlertBudgetThreshold(itemKey, cleanItem)
+        ExpenseSummaryWidgetProvider.requestRefresh(context)
         maybeTriggerAutoSync()
         Result.success(entity)
     }
@@ -262,6 +267,7 @@ class FamilyExpensesRepository(
         enqueueSyncOp("EXPENSE", expenseId, SyncOpType.UPSERT, "{}")
         insertAudit("EXPENSE", expenseId, AuditAction.UPDATE, uid, actorName, """{"old":${existing.amountMinor},"new":$baseMinor}""")
         checkAndAlertBudgetThreshold(itemKey, cleanItem)
+        ExpenseSummaryWidgetProvider.requestRefresh(context)
         maybeTriggerAutoSync()
         Result.success(updated)
     }
@@ -282,6 +288,7 @@ class FamilyExpensesRepository(
         }
         prefs.setLastDeleteBatchId(batchId)
         recalculateAllConsumption()
+        ExpenseSummaryWidgetProvider.requestRefresh(context)
         maybeTriggerAutoSync()
         batchId
     }
@@ -289,14 +296,20 @@ class FamilyExpensesRepository(
     suspend fun restoreDeleteBatch(batchId: String): Int = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val uid = remote.currentUserId() ?: "local_owner"
+        val settings = prefs.settingsFlow.first()
+        val actorName = settings.visitorName.ifBlank { "مدير النظام" }
         val toRestore = expenseDao.getAllIncludingDeletedSync().filter { it.deleteBatchId == batchId }
         toRestore.filter { it.syncState == SyncState.SYNCED }.forEach {
             expenseDao.setBaseSnapshotIfAbsent(it.id, ExpenseBaseSnapshot.of(it).toJson())
         }
         val restored = expenseDao.restoreBatch(batchId, now, uid, SyncState.PENDING)
         val all = expenseDao.getAllActiveSync().filter { it.updatedAt == now }
-        all.forEach { enqueueSyncOp("EXPENSE", it.id, SyncOpType.RESTORE, "{}") }
+        all.forEach {
+            enqueueSyncOp("EXPENSE", it.id, SyncOpType.RESTORE, "{}")
+            insertAudit("EXPENSE", it.id, AuditAction.RESTORE, uid, actorName, """{"batchId":"$batchId"}""")
+        }
         recalculateAllConsumption()
+        ExpenseSummaryWidgetProvider.requestRefresh(context)
         maybeTriggerAutoSync()
         restored
     }
@@ -304,16 +317,23 @@ class FamilyExpensesRepository(
     suspend fun restoreExpense(id: String) = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val uid = remote.currentUserId() ?: "local_owner"
+        val settings = prefs.settingsFlow.first()
+        val actorName = settings.visitorName.ifBlank { "مدير النظام" }
         expenseDao.getById(id)?.takeIf { it.syncState == SyncState.SYNCED }?.let {
             expenseDao.setBaseSnapshotIfAbsent(id, ExpenseBaseSnapshot.of(it).toJson())
         }
         expenseDao.restore(id, now, uid, SyncState.PENDING)
         enqueueSyncOp("EXPENSE", id, SyncOpType.RESTORE, "{}")
+        insertAudit("EXPENSE", id, AuditAction.RESTORE, uid, actorName, "{}")
         recalculateAllConsumption()
+        ExpenseSummaryWidgetProvider.requestRefresh(context)
         maybeTriggerAutoSync()
     }
 
     suspend fun purgeExpenseForever(id: String) = withContext(Dispatchers.IO) {
+        val uid = remote.currentUserId() ?: "local_owner"
+        val settings = prefs.settingsFlow.first()
+        val actorName = settings.visitorName.ifBlank { "مدير النظام" }
         attachmentDao.getForExpense(id).forEach { att ->
             File(att.localPath).delete()
             File(att.thumbPath).delete()
@@ -321,6 +341,8 @@ class FamilyExpensesRepository(
         attachmentDao.deleteForExpense(id)
         expenseDao.purgeById(id)
         enqueueSyncOp("EXPENSE", id, SyncOpType.PURGE, "{}")
+        insertAudit("EXPENSE", id, AuditAction.PURGE, uid, actorName, "{}")
+        ExpenseSummaryWidgetProvider.requestRefresh(context)
         maybeTriggerAutoSync()
     }
 
@@ -328,6 +350,7 @@ class FamilyExpensesRepository(
         val deleted = expenseDao.getAllIncludingDeletedSync().filter { it.deletedAt != null }
         deleted.forEach { purgeExpenseForever(it.id) }
         expenseDao.purgeAllTrash()
+        ExpenseSummaryWidgetProvider.requestRefresh(context)
     }
 
     /**
@@ -460,6 +483,7 @@ class FamilyExpensesRepository(
 
         restoreArchivedWorkspace(scopeId)
         prefs.setLocalDataScope(scopeId)
+        ExpenseSummaryWidgetProvider.requestRefresh(context)
         true
     }
 
@@ -828,6 +852,7 @@ class FamilyExpensesRepository(
         val now = System.currentTimeMillis()
         noteDao.softDeleteAll(now)
         activeNotes.forEach { enqueueSyncOp("NOTE", it.id, SyncOpType.UPSERT, "{}") }
+        ExpenseSummaryWidgetProvider.requestRefresh(context)
         maybeTriggerAutoSync()
     }
 
@@ -946,7 +971,11 @@ class FamilyExpensesRepository(
         if (updated.isNotEmpty()) {
             expenseDao.updateAll(updated)
             updated.forEach { enqueueSyncOp("EXPENSE", it.id, SyncOpType.UPSERT, "{}") }
+            val settings = prefs.settingsFlow.first()
+            val actorName = settings.visitorName.ifBlank { "مدير النظام" }
+            insertAudit("CATEGORY", newKey, AuditAction.MERGE, uid, actorName, """{"merged":${updated.size},"target":"$canonical"}""")
             recalculateAllConsumption()
+            ExpenseSummaryWidgetProvider.requestRefresh(context)
             maybeTriggerAutoSync()
         }
         updated.size
@@ -1257,7 +1286,12 @@ class FamilyExpensesRepository(
         if (rows.isEmpty()) return@withContext 0
         expenseDao.upsertAll(rows)
         rows.forEach { enqueueSyncOp("EXPENSE", it.id, SyncOpType.UPSERT, "{}") }
+        val uid = remote.currentUserId() ?: "local_owner"
+        val settings = prefs.settingsFlow.first()
+        val actorName = settings.visitorName.ifBlank { "مستورد" }
+        insertAudit("IMPORT", rows.first().id, AuditAction.IMPORT, uid, actorName, """{"count":${rows.size}}""")
         recalculateAllConsumption()
+        ExpenseSummaryWidgetProvider.requestRefresh(context)
         maybeTriggerAutoSync()
         rows.size
     }
@@ -1308,6 +1342,7 @@ class FamilyExpensesRepository(
             prefs.setHiddenItems(settings.hiddenItemsSet + report.parsedHiddenItems)
         }
         recalculateAllConsumption()
+        ExpenseSummaryWidgetProvider.requestRefresh(context)
         maybeTriggerAutoSync()
         report
     }
@@ -1511,6 +1546,7 @@ class FamilyExpensesRepository(
             maybeTriggerAutoSync()
         }
 
+        ExpenseSummaryWidgetProvider.requestRefresh(context)
         bundle.expenses.size
     }
 
@@ -1599,7 +1635,48 @@ class FamilyExpensesRepository(
 
         recalculateAllConsumption()
         prefs.setDemoYearSeeded(true)
+        ExpenseSummaryWidgetProvider.requestRefresh(context)
         deletedExpenses + deletedReceivables + deletedPayments + deletedNotes + deletedRecurring
+    }
+
+    suspend fun joinFamilyByInviteCode(
+        codeRaw: String,
+        visitorName: String
+    ): Result<Pair<MemberDoc, FamilyDoc?>> = withContext(Dispatchers.IO) {
+        val joinRes = remote.joinByInviteCode(codeRaw, visitorName)
+        val member = joinRes.getOrElse { return@withContext Result.failure(it) }
+        val family = remote.getFamily(member.familyId, forceServer = true).getOrNull()
+        Result.success(member to family)
+    }
+
+    suspend fun submitFeedback(rating: Int, comment: String) = withContext(Dispatchers.IO) {
+        val settings = prefs.settingsFlow.first()
+        val uid = remote.currentUserId() ?: "local_viewer"
+        val fbId = UuidGenerator.nextId("FB")
+        val cleanComment = ArabicTextUtils.sanitizeText(comment, 1000)
+        val safeRating = rating.coerceIn(1, 5)
+        auditDao.insertFeedback(
+            FeedbackEntity(
+                id = fbId,
+                uid = uid,
+                rating = safeRating,
+                comment = cleanComment,
+                at = System.currentTimeMillis(),
+                appVersion = BuildConfig.VERSION_NAME,
+                androidVersion = Build.VERSION.RELEASE.orEmpty().take(30),
+                locale = "ar"
+            )
+        )
+        if (settings.activeFamilyId.isNotBlank() && remote.currentUserId() != null) {
+            val ownerUid = settings.activeOwnerUid.ifBlank { uid }
+            remote.submitFeedback(
+                familyId = settings.activeFamilyId,
+                ownerUid = ownerUid,
+                rating = safeRating,
+                comment = cleanComment,
+                feedbackId = fbId
+            )
+        }
     }
 
     private suspend fun checkAndAlertBudgetThreshold(itemKey: String, displayName: String) {
@@ -1642,9 +1719,10 @@ class FamilyExpensesRepository(
     }
 
     private suspend fun insertAudit(entityType: String, entityId: String, action: AuditAction, uid: String, name: String, diffJson: String) {
+        val id = UuidGenerator.nextId("AUD")
         auditDao.insertAudit(
             AuditLogEntity(
-                id = UuidGenerator.nextId("AUD"),
+                id = id,
                 entityType = entityType,
                 entityId = entityId,
                 action = action,
@@ -1654,6 +1732,10 @@ class FamilyExpensesRepository(
                 diffJson = diffJson
             )
         )
+        val settings = prefs.settingsFlow.first()
+        if (settings.activeFamilyId.isNotBlank() && settings.activeRole != "VIEWER") {
+            enqueueSyncOp("AUDIT", id, SyncOpType.UPSERT, "{}")
+        }
     }
 
     private suspend fun maybeTriggerAutoSync() {

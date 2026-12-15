@@ -204,3 +204,37 @@ data class ActivityDoc(
     val deviceLabel: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class AuditDoc(
+    @DocumentId val id: String = "",
+    val familyId: String = "",
+    val ownerUid: String = "",
+    val readableByUids: List<String> = emptyList(),
+    val entityType: String = "",
+    val entityId: String = "",
+    val action: String = "UPDATE",
+    val actorUid: String = "",
+    val actorName: String = "",
+    val atMillis: Long = 0L,
+    val diffJson: String = "{}",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FeedbackDoc(
+    @DocumentId val id: String = "",
+    val familyId: String = "",
+    val ownerUid: String = "",
+    val readableByUids: List<String> = emptyList(),
+    val uid: String = "",
+    val rating: Int = 5,
+    val comment: String = "",
+    val atMillis: Long = 0L,
+    val appVersion: String = "",
+    val androidVersion: String = "",
+    val locale: String = "ar",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)

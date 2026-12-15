@@ -72,6 +72,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.rememberAsyncImagePainter
@@ -81,7 +84,9 @@ import com.example.core.common.DateTimeUtils
 import com.example.core.common.ExpenseDisplayMode
 import com.example.core.common.MoneyUtils
 import com.example.core.database.AttachmentEntity
+import com.example.core.database.AuditLogEntity
 import com.example.core.database.ExpenseEntity
+import com.example.core.database.NoteEntity
 import com.example.core.database.NoteType
 import com.example.domain.ConsumptionTracker
 import com.example.ui.components.CategoryIconBadge
@@ -703,16 +708,23 @@ fun ExpenseDetailScreen(
     canEdit: Boolean,
     canDelete: Boolean = canEdit,
     useArabicDigits: Boolean,
+    expenseNotes: List<NoteEntity> = emptyList(),
+    expenseAuditLogs: List<AuditLogEntity> = emptyList(),
+    isOwner: Boolean = canDelete,
     onBack: () -> Unit,
     onEdit: (ExpenseEntity) -> Unit,
     onDelete: (String) -> Unit,
     onAddExpenseNote: (String, NoteType, String?, String?) -> Unit,
+    onReplyNote: (NoteEntity, String) -> Unit = { _, _ -> },
+    onOpenCategory: (String) -> Unit = {},
+    onShareExpense: (ExpenseEntity) -> Unit = {},
     onCropAttachment: (AttachmentEntity, Float, Float, Float, Float) -> Unit,
     onDeleteAttachment: (AttachmentEntity) -> Unit,
     onMessage: (String) -> Unit = {}
 ) {
     var noteText by remember { mutableStateOf("") }
     var zoomedAttachment by remember { mutableStateOf<AttachmentEntity?>(null) }
+    var auditExpanded by remember(expense?.id) { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -725,6 +737,12 @@ fun ExpenseDetailScreen(
                 },
                 actions = {
                     if (expense != null) {
+                        IconButton(
+                            onClick = { onShareExpense(expense) },
+                            modifier = Modifier.testTag("share_expense_button")
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = "مشاركة المصروف")
+                        }
                         if (canEdit) {
                             IconButton(onClick = { onEdit(expense) }) {
                                 Icon(Icons.Default.Edit, contentDescription = "تعديل")
@@ -797,6 +815,32 @@ fun ExpenseDetailScreen(
                     expense.daysSinceLast?.let {
                         Text(ConsumptionTracker.formatRepeatBadge(it), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onOpenCategory(expense.itemKey) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .sizeIn(minHeight = 48.dp)
+                                .testTag("open_expense_category_button")
+                        ) {
+                            Icon(AppIcons.Category, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("فتح البند")
+                        }
+                        OutlinedButton(
+                            onClick = { onShareExpense(expense) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .sizeIn(minHeight = 48.dp)
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("مشاركة")
+                        }
+                    }
                 }
             }
 
@@ -835,7 +879,9 @@ fun ExpenseDetailScreen(
                 value = noteText,
                 onValueChange = { noteText = it },
                 label = { Text("إضافة ملاحظة على هذا المصروف") },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("expense_note_input")
             )
             Button(
                 onClick = {
@@ -846,9 +892,174 @@ fun ExpenseDetailScreen(
                         onMessage("⚠️ يرجى كتابة الملاحظة أولاً")
                     }
                 },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .sizeIn(minHeight = 48.dp)
+                    .testTag("expense_note_submit_button")
             ) {
                 Text("إرسال الملاحظة")
+            }
+
+            if (expenseNotes.isNotEmpty()) {
+                Text(
+                    text = "ملاحظات المصروف (${MoneyUtils.formatCount(expenseNotes.size, useArabicDigits)})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                expenseNotes.forEach { note ->
+                    var replyInput by remember(note.id) { mutableStateOf("") }
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("expense_note_card_${note.id}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${note.authorName} (${note.authorRole})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = DateTimeUtils.formatOfficialArabicDate(note.createdAt, useArabicDigits),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(note.text, style = MaterialTheme.typography.bodyMedium)
+                            if (!note.adminReply.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "رد ${note.repliedByName ?: "الإدارة"}: ${note.adminReply}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            } else if (isOwner) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = replyInput,
+                                        onValueChange = { replyInput = it },
+                                        label = { Text("رد المدير") },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("expense_note_reply_input_${note.id}")
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            if (replyInput.isNotBlank()) {
+                                                onReplyNote(note, replyInput.trim())
+                                                replyInput = ""
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .sizeIn(minHeight = 48.dp)
+                                            .testTag("expense_note_reply_submit_${note.id}")
+                                    ) {
+                                        Icon(AppIcons.Reply, contentDescription = "إرسال الرد", modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("رد")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Collapsible Audit Trail for this expense
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .sizeIn(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { auditExpanded = !auditExpanded }
+                    .testTag("expense_audit_toggle")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(AppIcons.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = "سجل التغييرات (${MoneyUtils.formatCount(expenseAuditLogs.size, useArabicDigits)})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Icon(
+                        imageVector = if (auditExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = if (auditExpanded) "طي سجل التغييرات" else "عرض سجل التغييرات"
+                    )
+                }
+            }
+            AnimatedVisibility(visible = auditExpanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (expenseAuditLogs.isEmpty()) {
+                        Text(
+                            text = "لا توجد تغييرات مسجلة لهذا المصروف بعد",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        expenseAuditLogs.forEach { log ->
+                            Card(
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("expense_audit_row_${log.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "${log.action.name} • ${log.actorName}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${DateTimeUtils.formatOfficialArabicDate(log.at, useArabicDigits)} • ${DateTimeUtils.formatTime12Hour(log.at, useArabicDigits)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (log.diffJson.isNotBlank() && log.diffJson != "{}") {
+                                        Text(
+                                            text = log.diffJson,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

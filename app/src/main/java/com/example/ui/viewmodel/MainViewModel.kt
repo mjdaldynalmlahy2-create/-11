@@ -44,6 +44,7 @@ import com.example.core.database.BudgetChangeSource
 import com.example.core.database.BudgetHistoryEntity
 import com.example.core.database.ErrorLogEntity
 import com.example.core.database.ExpenseEntity
+import com.example.core.database.FeedbackEntity
 import com.example.core.database.ItemBudgetEntity
 import com.example.core.database.NoteEntity
 import com.example.core.database.NoteType
@@ -291,6 +292,9 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val activityLogs: StateFlow<List<ActivityLogEntity>> = repo.activityLogs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val feedbackList: StateFlow<List<FeedbackEntity>> = repo.feedbackList
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val errorLogs: StateFlow<List<ErrorLogEntity>> = repo.errorLogs
@@ -1307,6 +1311,86 @@ class MainViewModel(
         }
     }
 
+    fun joinFamilyByInviteCode(inviteCode: String, visitorName: String) {
+        viewModelScope.launch {
+            val lock = repo.securityManager.lockoutFlow.first()
+            if (lock.isLocked()) {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                _authState.value = _authState.value.copy(
+                    errorMessage = "🔒 تم قفل التطبيق مؤقتاً لمدة ${lock.remainingMinutes()} دقيقة"
+                )
+                return@launch
+            }
+            val u = authOrNull?.currentUser
+            val uid = u?.uid ?: _authState.value.firebaseUid
+            if (uid.isNullOrBlank()) {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                _authState.value = _authState.value.copy(
+                    errorMessage = "🔒 يجب تسجيل الدخول بحساب Google أولاً"
+                )
+                return@launch
+            }
+            val cleanCode = inviteCode.trim().uppercase()
+            if (cleanCode.isBlank()) {
+                soundManager?.play(SoundEvent.LOGIN_FAIL)
+                _authState.value = _authState.value.copy(errorMessage = "⚠️ يرجى إدخال رمز الدعوة")
+                return@launch
+            }
+            val cleanName = visitorName.trim()
+                .ifBlank { u?.displayName?.takeIf { it.isNotBlank() } ?: "مشاهد" }
+                .take(60)
+
+            _authState.value = _authState.value.copy(isSigningIn = true, errorMessage = null)
+            repo.joinFamilyByInviteCode(cleanCode, cleanName)
+                .onSuccess { (member, family) ->
+                    val workspaceChange = runCatching {
+                        repo.ensureLocalWorkspaceScope("firebase:$uid:family:${member.familyId}")
+                    }
+                    if (workspaceChange.isFailure) {
+                        _authState.value = _authState.value.copy(
+                            isSigningIn = false,
+                            errorMessage = "تعذر تجهيز مساحة العمل بأمان: ${workspaceChange.exceptionOrNull()?.localizedMessage.orEmpty()}"
+                        )
+                        return@onSuccess
+                    }
+                    val familyTitle = family?.name?.ifBlank { "العائلة" } ?: "العائلة"
+                    val ownerUid = member.ownerUid.ifBlank { family?.ownerUid ?: uid }
+                    repo.prefs.setActiveFamilySession(
+                        familyId = member.familyId,
+                        familyName = familyTitle,
+                        role = member.role,
+                        ownerUid = ownerUid
+                    )
+                    repo.prefs.setVisitorName(member.displayName)
+                    repo.prefs.setLocalSessionFlags(offlineLocal = false, secretSingleUser = false)
+                    repo.recordVisitorActivityLocal(uid, member.displayName, member.role)
+                    repo.securityManager.resetLockout()
+                    _authState.value = _authState.value.copy(
+                        isSigningIn = false,
+                        isOfflineLocalMode = false,
+                        displayName = member.displayName,
+                        errorMessage = null
+                    )
+                    soundManager?.play(SoundEvent.LOGIN_SUCCESS)
+                    repo.syncEngine.runSyncNow(isManual = true)
+                    if (!settings.value.securityPopupDisabled) {
+                        _showSecurityDialog.value = true
+                    }
+                    if (member.role == "VIEWER") {
+                        repo.prefs.incrementViewerVisits()
+                    }
+                    emitSnackbar("✅ تم الانضمام إلى «$familyTitle» بنجاح")
+                }
+                .onFailure { err ->
+                    soundManager?.play(SoundEvent.LOGIN_FAIL)
+                    _authState.value = _authState.value.copy(
+                        isSigningIn = false,
+                        errorMessage = "⚠️ تعذر الانضمام برمز الدعوة: ${err.localizedMessage ?: "تأكد من صحة الرمز وصلاحيته"}"
+                    )
+                }
+        }
+    }
+
     fun switchFamilyWorkspace() {
         viewModelScope.launch {
             val uid = authOrNull?.currentUser?.uid ?: _authState.value.firebaseUid
@@ -2003,14 +2087,25 @@ class MainViewModel(
 
     fun submitViewerFeedback(rating: Int, comment: String) {
         viewModelScope.launch {
-            val s = settings.value
             repo.prefs.setViewerRated(true)
             _showViewerRatingDialog.value = false
-            if (s.activeFamilyId.isNotBlank() && authState.value.firebaseUid != null) {
-                repo.remote.submitFeedback(s.activeFamilyId, s.activeOwnerUid, rating, comment)
-            }
+            repo.submitFeedback(rating, comment)
             emitSnackbar("⭐ شكراً لتقييمك!")
         }
+    }
+
+    fun shareExpenseText(expense: ExpenseEntity) {
+        val useArabic = settings.value.useArabicDigits
+        val text = buildString {
+            appendLine("🧾 تفاصيل مصروف — مصاريف العائلة")
+            appendLine("البند: ${expense.itemName}")
+            if (expense.categoryGroup.isNotBlank()) appendLine("الصنف: ${expense.categoryGroup}")
+            appendLine("المبلغ: ${MoneyUtils.formatAmount(expense.amountMinor, useArabic)}")
+            appendLine("المستفيد: ${expense.beneficiary}")
+            appendLine("التاريخ: ${DateTimeUtils.formatOfficialArabicDate(expense.spentAt, useArabic)}")
+            if (expense.notes.isNotBlank()) appendLine("ملاحظات: ${expense.notes}")
+        }.trim()
+        _events.trySend(UiEvent.ShareText("مشاركة مصروف: ${expense.itemName}", text))
     }
 
     // ---- Settings & Preferences ----

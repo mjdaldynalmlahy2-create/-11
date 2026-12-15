@@ -233,6 +233,7 @@ fun AuthAndJoinScreen(
     onViewerLogin: (visitorName: String, viewerPassword: String) -> Unit,
     onContinueOffline: (ownerName: String, managerPassword: String) -> Unit,
     onSecretSingleUserLogin: (visitorName: String, password: String) -> Unit = { _, _ -> },
+    onJoinByInvite: (code: String, visitorName: String) -> Unit = { _, _ -> },
     onSignOut: (android.content.Context) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -250,6 +251,7 @@ fun AuthAndJoinScreen(
     var secretTapCount by remember { mutableIntStateOf(0) }
     var lastSecretTapMs by remember { mutableLongStateOf(0L) }
     var showSecretDialog by remember { mutableStateOf(false) }
+    var showJoinInviteDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -701,9 +703,56 @@ fun AuthAndJoinScreen(
                         }
                     }
                 }
+
+                // Option 4: Join an existing family via Invite Code (dialog-gated)
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            "4) الانضمام برمز دعوة عائلة",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "إذا وصلك رمز دعوة من مدير العائلة، اضغط أدناه لإدخال الرمز والانضمام مباشرة.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = { showJoinInviteDialog = true },
+                            enabled = !authState.isSigningIn && !lockoutState.isLocked(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("open_join_invite_dialog_button")
+                        ) {
+                            Icon(AppIcons.GroupAdd, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("الانضمام برمز دعوة", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
         }
         }
+    }
+
+    if (showJoinInviteDialog) {
+        JoinByInviteCodeDialog(
+            initialDisplayName = authState.displayName.orEmpty(),
+            isSubmitting = authState.isSigningIn,
+            onSubmit = { code, name ->
+                onJoinByInvite(code, name)
+                showJoinInviteDialog = false
+            },
+            onDismiss = { showJoinInviteDialog = false }
+        )
     }
 
     if (showSecretDialog) {
@@ -717,6 +766,91 @@ fun AuthAndJoinScreen(
             onDismiss = { showSecretDialog = false }
         )
     }
+}
+
+@Composable
+private fun JoinByInviteCodeDialog(
+    initialDisplayName: String,
+    isSubmitting: Boolean,
+    onSubmit: (code: String, visitorName: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var inviteCode by remember { mutableStateOf("") }
+    var displayName by remember { mutableStateOf(initialDisplayName) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("join_invite_dialog"),
+        title = {
+            Text(
+                text = "الانضمام إلى عائلة برمز الدعوة",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "أدخل رمز الدعوة الذي أنشأه مدير العائلة واسمك المعروض.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = inviteCode,
+                    onValueChange = {
+                        inviteCode = it
+                        localError = null
+                    },
+                    label = { Text("رمز الدعوة *") },
+                    placeholder = { Text("مثال: A7B9C2") },
+                    singleLine = true,
+                    enabled = !isSubmitting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("join_invite_code_input")
+                )
+                OutlinedTextField(
+                    value = displayName,
+                    onValueChange = { displayName = it },
+                    label = { Text("الاسم المعروض في السجل") },
+                    singleLine = true,
+                    enabled = !isSubmitting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("join_invite_name_input")
+                )
+                localError?.let { msg ->
+                    Text(
+                        text = msg,
+                        color = AppThemes.DangerRed,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = inviteCode.trim()
+                    if (trimmed.isBlank()) {
+                        localError = "⚠️ يرجى إدخال رمز الدعوة أولاً"
+                    } else {
+                        onSubmit(trimmed, displayName.trim())
+                    }
+                },
+                enabled = !isSubmitting,
+                modifier = Modifier.testTag("join_invite_submit_button")
+            ) {
+                Text("انضمام")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("إلغاء")
+            }
+        }
+    )
 }
 
 @Composable

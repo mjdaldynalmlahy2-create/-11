@@ -619,11 +619,11 @@ class FirestoreRemoteDataSource private constructor(
         familyId: String,
         ownerUid: String,
         rating: Int,
-        comment: String
+        comment: String,
+        feedbackId: String = UuidGenerator.nextId("FB")
     ): Result<Unit> {
         val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
-        val fbId = UuidGenerator.nextId("FB")
-        val path = "families/$familyId/feedback/$fbId"
+        val path = "families/$familyId/feedback/$feedbackId"
         return try {
             db.document(path).set(
                 mapOf(

@@ -96,8 +96,10 @@ import com.example.core.common.MoneyUtils
 import com.example.core.common.OrientationLock
 import com.example.core.common.SyncMode
 import com.example.core.database.ActivityLogEntity
+import com.example.core.database.AuditLogEntity
 import com.example.core.database.ErrorLogEntity
 import com.example.core.database.ExpenseEntity
+import com.example.core.database.FeedbackEntity
 import com.example.core.database.RecurrenceFreq
 import com.example.core.database.RecurringTemplateEntity
 import com.example.core.network.InviteDoc
@@ -108,6 +110,7 @@ import com.example.domain.DiagnosticCheckResult
 import com.example.domain.DiagnosticStatus
 import com.example.domain.DuplicateGroup
 import com.example.domain.SmartCorrectionSuggestion
+import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.DateRangeScopeChip
 import com.example.ui.components.DeleteAllCountdownDialog
 import com.example.ui.components.ExpenseDisplayModeBar
@@ -1051,6 +1054,11 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        SettingSwitchRow(
+                            label = "وضع التشخيص المتقدم (Debug Mode)",
+                            checked = settings.debugMode,
+                            switchTestTag = "debug_mode_switch"
+                        ) { vm.setDebugMode(it) }
                         Button(
                             onClick = {
                                 when (updateState) {
@@ -1744,7 +1752,7 @@ fun MembersAndInvitesScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LogsAndDiagnosticsScreen(
     mode: String, // "DIAGNOSTICS" or "LOGS"
@@ -1752,15 +1760,20 @@ fun LogsAndDiagnosticsScreen(
     isRunning: Boolean,
     errorLogs: List<ErrorLogEntity>,
     activityLogs: List<ActivityLogEntity>,
+    auditLogs: List<AuditLogEntity> = emptyList(),
+    feedbackList: List<FeedbackEntity> = emptyList(),
+    showFeedbackTab: Boolean = true,
     onRunDiagnostics: () -> Unit,
     onClearErrors: () -> Unit,
     onClearActivity: () -> Unit,
     onBack: () -> Unit
 ) {
+    var selectedLogTab by remember { mutableIntStateOf(0) }
+
     Scaffold(
         topBar = {
             MoreTopAppBar(
-                title = { Text(if (mode == "DIAGNOSTICS") "تشخيص النظام وسجل الأخطاء" else "سجل الزوار والنشاط") },
+                title = { Text(if (mode == "DIAGNOSTICS") "تشخيص النظام وسجل الأخطاء" else "سجل الزوار والتدقيق") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") } }
             )
         }
@@ -1805,16 +1818,148 @@ fun LogsAndDiagnosticsScreen(
                 }
             } else {
                 item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("آخر ${activityLogs.size} زيارة", fontWeight = FontWeight.Bold)
-                        if (activityLogs.isNotEmpty()) TextButton(onClick = onClearActivity) { Text("مسح السجل") }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedLogTab == 0,
+                            onClick = { selectedLogTab = 0 },
+                            label = { Text("الزوار (${activityLogs.size})") },
+                            modifier = Modifier.sizeIn(minHeight = 48.dp).testTag("logs_tab_visitors")
+                        )
+                        FilterChip(
+                            selected = selectedLogTab == 1,
+                            onClick = { selectedLogTab = 1 },
+                            label = { Text("سجل التدقيق (${auditLogs.size})") },
+                            modifier = Modifier.sizeIn(minHeight = 48.dp).testTag("logs_tab_audit")
+                        )
+                        if (showFeedbackTab) {
+                            FilterChip(
+                                selected = selectedLogTab == 2,
+                                onClick = { selectedLogTab = 2 },
+                                label = { Text("التقييمات (${feedbackList.size})") },
+                                modifier = Modifier.sizeIn(minHeight = 48.dp).testTag("logs_tab_feedback")
+                            )
+                        }
                     }
                 }
-                items(activityLogs, key = { it.id }) { act ->
-                    MoreCard(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text("👤 ${act.displayName} (${act.role})", fontWeight = FontWeight.Bold)
-                            Text("${act.deviceLabel} • ${DateTimeUtils.formatOfficialArabicDate(act.at)}", style = MaterialTheme.typography.bodySmall)
+
+                when (selectedLogTab) {
+                    0 -> {
+                        item {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("آخر ${activityLogs.size} زيارة", fontWeight = FontWeight.Bold)
+                                if (activityLogs.isNotEmpty()) TextButton(onClick = onClearActivity) { Text("مسح السجل") }
+                            }
+                        }
+                        if (activityLogs.isEmpty()) {
+                            item {
+                                Text("لا توجد زيارات مسجلة بعد", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        } else {
+                            items(activityLogs, key = { it.id }) { act ->
+                                MoreCard(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(12.dp)) {
+                                        Text("👤 ${act.displayName} (${act.role})", fontWeight = FontWeight.Bold)
+                                        Text("${act.deviceLabel} • ${DateTimeUtils.formatOfficialArabicDate(act.at)}", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    1 -> {
+                        if (auditLogs.isEmpty()) {
+                            item {
+                                Text("لا توجد سجلات تدقيق بعد", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        } else {
+                            items(auditLogs, key = { it.id }) { log ->
+                                MoreCard(
+                                    shape = RoundedCornerShape(18.dp),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("audit_log_card_${log.id}")
+                                ) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer
+                                            ) {
+                                                Text(
+                                                    text = log.action.name,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = "${DateTimeUtils.formatOfficialArabicDate(log.at)} • ${DateTimeUtils.formatTime12Hour(log.at)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Text(
+                                            text = "${log.actorName} • ${log.entityType} (${log.entityId})",
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        if (log.diffJson.isNotBlank() && log.diffJson != "{}") {
+                                            Text(
+                                                text = log.diffJson,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        if (feedbackList.isEmpty()) {
+                            item {
+                                Text("لا توجد تقييمات مرسلة بعد", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        } else {
+                            items(feedbackList, key = { it.id }) { fb ->
+                                val stars = "⭐".repeat(fb.rating.coerceIn(1, 5))
+                                MoreCard(
+                                    shape = RoundedCornerShape(18.dp),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("feedback_card_${fb.id}")
+                                ) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text("$stars (${fb.rating}/5)", fontWeight = FontWeight.Bold)
+                                            Text(
+                                                DateTimeUtils.formatOfficialArabicDate(fb.at),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (fb.comment.isNotBlank()) {
+                                            Text(fb.comment, style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                        Text(
+                                            text = "${fb.appVersion} • ${fb.androidVersion}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1823,7 +1968,14 @@ fun LogsAndDiagnosticsScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private fun RecurrenceFreq.arabicLabel(): String = when (this) {
+    RecurrenceFreq.DAILY -> "يومي"
+    RecurrenceFreq.WEEKLY -> "أسبوعي"
+    RecurrenceFreq.MONTHLY -> "شهري"
+    RecurrenceFreq.YEARLY -> "سنوي"
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RecurringExpensesScreen(
     templates: List<RecurringTemplateEntity>,
@@ -1836,8 +1988,10 @@ fun RecurringExpensesScreen(
     onBack: () -> Unit
 ) {
     var item by remember { mutableStateOf("") }
+    var beneficiary by remember { mutableStateOf("المنزل") }
     var amt by remember { mutableStateOf("") }
     var freq by remember { mutableStateOf(RecurrenceFreq.MONTHLY) }
+    val now = remember(templates.size) { System.currentTimeMillis() }
 
     Scaffold(
         topBar = {
@@ -1856,34 +2010,115 @@ fun RecurringExpensesScreen(
                 MoreCard(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("🔁 إضافة مصروف متكرر", fontWeight = FontWeight.Bold)
-                        OutlinedTextField(value = item, onValueChange = { item = it }, label = { Text("البند (مثال: إيجار، إنترنت)") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = amt, onValueChange = { amt = it }, label = { Text("المبلغ بالريال اليمني") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(RecurrenceFreq.DAILY to "يومي", RecurrenceFreq.WEEKLY to "أسبوعي", RecurrenceFreq.MONTHLY to "شهري").forEach { (f, lbl) ->
-                                FilterChip(selected = freq == f, onClick = { freq = f }, label = { Text(lbl) })
+                        OutlinedTextField(
+                            value = item,
+                            onValueChange = { item = it },
+                            label = { Text("البند (مثال: إيجار، إنترنت)") },
+                            modifier = Modifier.fillMaxWidth().testTag("recurring_item_input")
+                        )
+                        OutlinedTextField(
+                            value = beneficiary,
+                            onValueChange = { beneficiary = it },
+                            label = { Text("المستفيد (اختياري)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("recurring_beneficiary_input")
+                        )
+                        OutlinedTextField(
+                            value = amt,
+                            onValueChange = { amt = it },
+                            label = { Text("المبلغ بالريال اليمني") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.fillMaxWidth().testTag("recurring_amount_input")
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                RecurrenceFreq.DAILY to "يومي",
+                                RecurrenceFreq.WEEKLY to "أسبوعي",
+                                RecurrenceFreq.MONTHLY to "شهري",
+                                RecurrenceFreq.YEARLY to "سنوي"
+                            ).forEach { (f, lbl) ->
+                                FilterChip(
+                                    selected = freq == f,
+                                    onClick = { freq = f },
+                                    label = { Text(lbl) },
+                                    modifier = Modifier.testTag("recurring_freq_${f.name.lowercase()}")
+                                )
                             }
                         }
-                        Button(onClick = {
-                            val m = MoneyUtils.parseAmountToMinor(amt)
-                            if (item.isNotBlank() && m != null && m > 0L) {
-                                onAddRecurring(item, "المنزل", m, freq)
-                                item = ""
-                                amt = ""
-                            } else {
-                                onMessage("⚠️ أدخل اسم البند ومبلغاً صحيحاً أكبر من صفر")
-                            }
-                        }, modifier = Modifier.fillMaxWidth()) { Text("حفظ القالب") }
+                        Button(
+                            onClick = {
+                                val m = MoneyUtils.parseAmountToMinor(amt)
+                                if (item.isNotBlank() && m != null && m > 0L) {
+                                    val cleanBen = beneficiary.trim().ifBlank { "المنزل" }
+                                    onAddRecurring(item, cleanBen, m, freq)
+                                    item = ""
+                                    amt = ""
+                                } else {
+                                    onMessage("⚠️ أدخل اسم البند ومبلغاً صحيحاً أكبر من صفر")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp).testTag("recurring_save_button")
+                        ) { Text("حفظ القالب") }
                     }
                 }
             }
             items(templates, key = { it.id }) { t ->
-                MoreCard(shape = RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp), modifier = Modifier.fillMaxWidth()) {
+                val isDue = t.enabled && t.nextDueMillis <= now
+                MoreCard(
+                    shape = RoundedCornerShape(20.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (isDue) {
+                                Modifier.border(1.2.dp, AppThemes.WarnAmber.copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+                            } else Modifier
+                        )
+                        .testTag("recurring_card_${t.id}")
+                ) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${t.itemName} (${t.frequency.name})", fontWeight = FontWeight.Bold)
-                                Text(MoneyUtils.formatAmount(t.amountMinor, useArabicDigits), style = MaterialTheme.typography.bodySmall)
-                                Text("الموعد القادم: ${DateTimeUtils.formatOfficialArabicDate(t.nextDueMillis, useArabicDigits)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CategoryIconBadge(
+                                    itemName = t.itemName,
+                                    size = 40.dp,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("${t.itemName} (${t.frequency.arabicLabel()})", fontWeight = FontWeight.Bold)
+                                        if (isDue) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = AppThemes.WarnAmber.copy(alpha = 0.18f)
+                                            ) {
+                                                Text(
+                                                    text = "مستحق الآن",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = AppThemes.WarnAmber,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        "${MoneyUtils.formatAmount(t.amountMinor, useArabicDigits)} • ${t.beneficiary}",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    Text(
+                                        "الموعد القادم: ${DateTimeUtils.formatOfficialArabicDate(t.nextDueMillis, useArabicDigits)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             val sound = LocalSoundManager.current
                             Switch(
@@ -1895,10 +2130,10 @@ fun RecurringExpensesScreen(
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { onLogNow(t) }, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(onClick = { onLogNow(t) }, modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp)) {
                                 Text("تسجيل الآن")
                             }
-                            TextButton(onClick = { onDeleteRecurring(t.id) }) {
+                            TextButton(onClick = { onDeleteRecurring(t.id) }, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
                                 Text("حذف", color = AppThemes.DangerRed)
                             }
                         }

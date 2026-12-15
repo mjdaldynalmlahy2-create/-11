@@ -17,6 +17,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -37,6 +40,8 @@ import java.io.File
 class MainActivity : FragmentActivity() {
 
     private var pendingUpdateApk: File? = null
+    private var shortcutAction by mutableStateOf<String?>(null)
+    private var shortcutSeq by mutableIntStateOf(0)
 
     private val viewModel: MainViewModel by viewModels {
         MainViewModel.Factory(application as FamilyExpensesApp)
@@ -53,10 +58,8 @@ class MainActivity : FragmentActivity() {
 
         handleIntent(intent)
 
-        val openAddShortcut = intent?.action == "com.aistudio.familyexpenses.ACTION_ADD_EXPENSE" ||
-            intent?.action == "com.example.ACTION_ADD_EXPENSE"
-        val openExpensesShortcut = intent?.action == "com.aistudio.familyexpenses.ACTION_VIEW_EXPENSES" ||
-            intent?.action == "com.example.ACTION_VIEW_EXPENSES"
+        val openAddShortcut = isAddExpenseAction(intent?.action)
+        val openExpensesShortcut = isViewExpensesAction(intent?.action)
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -110,7 +113,9 @@ class MainActivity : FragmentActivity() {
                         MainAppRoot(
                             vm = viewModel,
                             initialOpenAdd = openAddShortcut,
-                            initialOpenExpenses = openExpensesShortcut
+                            initialOpenExpenses = openExpensesShortcut,
+                            shortcutAction = shortcutAction,
+                            shortcutSeq = shortcutSeq
                         )
                     }
                 }
@@ -272,8 +277,24 @@ class MainActivity : FragmentActivity() {
         viewModel.onEnterBackground()
     }
 
+    private fun isAddExpenseAction(action: String?): Boolean =
+        action == "com.aistudio.familyexpenses.ACTION_ADD_EXPENSE" ||
+            action == "com.example.ACTION_ADD_EXPENSE"
+
+    private fun isViewExpensesAction(action: String?): Boolean =
+        action == "com.aistudio.familyexpenses.ACTION_VIEW_EXPENSES" ||
+            action == "com.example.ACTION_VIEW_EXPENSES"
+
     private fun handleIntent(intent: Intent?) {
         handleInstallSessionStatus(intent)
+        val action = intent?.action
+        if (isAddExpenseAction(action)) {
+            shortcutAction = "ADD_EXPENSE"
+            shortcutSeq++
+        } else if (isViewExpensesAction(action)) {
+            shortcutAction = "VIEW_EXPENSES"
+            shortcutSeq++
+        }
         intent?.data?.let { uri ->
             viewModel.handleIncomingDeepLink(uri)
         }

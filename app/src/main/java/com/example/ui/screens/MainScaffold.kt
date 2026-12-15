@@ -116,7 +116,9 @@ enum class MainTab(val index: Int) {
 fun MainAppRoot(
     vm: MainViewModel,
     initialOpenAdd: Boolean = false,
-    initialOpenExpenses: Boolean = false
+    initialOpenExpenses: Boolean = false,
+    shortcutAction: String? = null,
+    shortcutSeq: Int = 0
 ) {
     val context = LocalContext.current
     val splashDone by vm.splashDone.collectAsStateWithLifecycle()
@@ -158,6 +160,7 @@ fun MainAppRoot(
                 onViewerLogin = vm::enterAsViewer,
                 onContinueOffline = vm::continueOfflineLocalMode,
                 onSecretSingleUserLogin = vm::unlockSecretSingleUserMode,
+                onJoinByInvite = vm::joinFamilyByInviteCode,
                 onSignOut = vm::signOut
             )
         }
@@ -177,7 +180,9 @@ fun MainAppRoot(
             AuthenticatedMainContent(
                 vm = vm,
                 initialOpenAdd = initialOpenAdd,
-                initialOpenExpenses = initialOpenExpenses
+                initialOpenExpenses = initialOpenExpenses,
+                shortcutAction = shortcutAction,
+                shortcutSeq = shortcutSeq
             )
         }
     }
@@ -204,7 +209,9 @@ fun MainAppRoot(
 internal fun AuthenticatedMainContent(
     vm: MainViewModel,
     initialOpenAdd: Boolean,
-    initialOpenExpenses: Boolean
+    initialOpenExpenses: Boolean,
+    shortcutAction: String? = null,
+    shortcutSeq: Int = 0
 ) {
     val context = LocalContext.current
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -256,6 +263,25 @@ internal fun AuthenticatedMainContent(
 
     LaunchedEffect(currentTab) {
         isFabCollapsed = false
+    }
+
+    LaunchedEffect(shortcutSeq) {
+        if (shortcutSeq > 0) {
+            when (shortcutAction) {
+                "ADD_EXPENSE" -> {
+                    if (settings.activeRole != "VIEWER") {
+                        editingExpense = null
+                        prefillQuickButton = null
+                        showAddSheet = true
+                    }
+                }
+                "VIEW_EXPENSES" -> {
+                    detailExpenseId = null
+                    detailCategoryKey = null
+                    currentTab = MainTab.EXPENSES
+                }
+            }
+        }
     }
 
     val isAmbientEligible = detailExpenseId == null &&
@@ -346,6 +372,10 @@ internal fun AuthenticatedMainContent(
     val canEdit = settings.activeRole != "VIEWER"
     val isOwnerOrLocal = settings.activeRole == "OWNER" || settings.activeFamilyId.isBlank()
 
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+        val gridColumns = if (useRail) 3 else 2
+
     Box(modifier = Modifier.fillMaxSize()) {
 
     if (currentTab == MainTab.MORE && moreSubRoute != MoreSubRoute.MENU) {
@@ -429,6 +459,7 @@ internal fun AuthenticatedMainContent(
                     deletedExpenses = deletedExpenses,
                     useArabicDigits = settings.useArabicDigits,
                     displayMode = settings.expenseDisplayMode,
+                    gridColumns = gridColumns,
                     onDisplayModeChange = vm::setExpenseDisplayMode,
                     onBack = { moreSubRoute = MoreSubRoute.MENU },
                     onRestore = vm::restoreExpense,
@@ -453,12 +484,17 @@ internal fun AuthenticatedMainContent(
                 val diagnosticsRunning by vm.diagnosticsRunning.collectAsStateWithLifecycle()
                 val errorLogs by vm.errorLogs.collectAsStateWithLifecycle()
                 val activityLogs by vm.activityLogs.collectAsStateWithLifecycle()
+                val auditLogs by vm.auditLogs.collectAsStateWithLifecycle()
+                val feedbackList by vm.feedbackList.collectAsStateWithLifecycle()
                 LogsAndDiagnosticsScreen(
                     mode = "LOGS",
                     diagnostics = diagnostics,
                     isRunning = diagnosticsRunning,
                     errorLogs = errorLogs,
                     activityLogs = activityLogs,
+                    auditLogs = auditLogs,
+                    feedbackList = feedbackList,
+                    showFeedbackTab = isOwnerOrLocal,
                     onRunDiagnostics = vm::runDiagnostics,
                     onClearErrors = vm::clearErrorLogs,
                     onClearActivity = vm::clearActivityLogs,
@@ -470,12 +506,17 @@ internal fun AuthenticatedMainContent(
                 val diagnosticsRunning by vm.diagnosticsRunning.collectAsStateWithLifecycle()
                 val errorLogs by vm.errorLogs.collectAsStateWithLifecycle()
                 val activityLogs by vm.activityLogs.collectAsStateWithLifecycle()
+                val auditLogs by vm.auditLogs.collectAsStateWithLifecycle()
+                val feedbackList by vm.feedbackList.collectAsStateWithLifecycle()
                 LogsAndDiagnosticsScreen(
                     mode = "DIAGNOSTICS",
                     diagnostics = diagnostics,
                     isRunning = diagnosticsRunning,
                     errorLogs = errorLogs,
                     activityLogs = activityLogs,
+                    auditLogs = auditLogs,
+                    feedbackList = feedbackList,
+                    showFeedbackTab = isOwnerOrLocal,
                     onRunDiagnostics = vm::runDiagnostics,
                     onClearErrors = vm::clearErrorLogs,
                     onClearActivity = vm::clearActivityLogs,
@@ -523,11 +564,7 @@ internal fun AuthenticatedMainContent(
             Triple(MainTab.MORE, stringResource(R.string.nav_more), Icons.Default.Menu)
         )
 
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useRail = maxWidth >= 600.dp
-            val gridColumns = if (useRail) 3 else 2
-
-            Scaffold(
+        Scaffold(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 floatingActionButton = {
@@ -695,6 +732,7 @@ internal fun AuthenticatedMainContent(
                                             val top10 by vm.top10Categories.collectAsStateWithLifecycle()
                                             val chartSlices by vm.chartSlices.collectAsStateWithLifecycle()
                                             val pendingSyncCount by vm.pendingSyncCount.collectAsStateWithLifecycle()
+                                            val recurringTemplates by vm.recurringTemplates.collectAsStateWithLifecycle()
                                             val latestExpenseId = scopedExpenses.firstOrNull()?.id
                                             DashboardScreen(
                                                 settings = settings,
@@ -707,6 +745,7 @@ internal fun AuthenticatedMainContent(
                                                 canUseAi = canEdit,
                                                 highlightedExpenseId = latestExpenseId,
                                                 gridColumns = gridColumns,
+                                                recurringTemplates = recurringTemplates,
                                                 dateRangeFilter = dateRangeFilter,
                                                 listState = dashboardListState,
                                                 onOpenDateRangePicker = { showDateRangeDialog = true },
@@ -735,6 +774,7 @@ internal fun AuthenticatedMainContent(
                                                     }
                                                 },
                                                 onRemoveQuickButton = vm::removeCustomQuickButton,
+                                                onLogRecurringNow = vm::logRecurringNow,
                                                 onLoadDemoYear = vm::loadFullYearDemoData
                                             )
                                         }
@@ -843,6 +883,8 @@ internal fun AuthenticatedMainContent(
                                                     if (payload == null) vm.emitSnackbar("⚠️ الرابط غير صالح")
                                                     else vm.handleIncomingDeepLink(android.net.Uri.parse(raw))
                                                 },
+                                                onOpenCategoryDetail = { detailCategoryKey = it },
+                                                onOpenExpenseDetail = { detailExpenseId = it },
                                                 onMessage = vm::emitSnackbar
                                             )
                                         }
@@ -876,7 +918,6 @@ internal fun AuthenticatedMainContent(
                     }
                 }
             }
-        }
     }
 
         // Animated Container-style Detail Overlays (Section 17.3)
@@ -898,8 +939,12 @@ internal fun AuthenticatedMainContent(
             detailExpenseId?.let { id ->
                 val allActive by vm.allActiveExpenses.collectAsStateWithLifecycle()
                 val attachments by vm.allAttachments.collectAsStateWithLifecycle()
+                val allNotes by vm.notes.collectAsStateWithLifecycle()
+                val allAuditLogs by vm.auditLogs.collectAsStateWithLifecycle()
                 val exp = allActive.firstOrNull { it.id == id }
                 val expAtts = attachments.filter { it.expenseId == id }
+                val expNotes = allNotes.filter { it.relatedExpenseId == id }
+                val expAudits = allAuditLogs.filter { it.entityId == id }
                 val canEditExpense = canEdit && (isOwnerOrLocal || exp?.createdBy == authState.firebaseUid)
                 ExpenseDetailScreen(
                     expense = exp,
@@ -907,6 +952,9 @@ internal fun AuthenticatedMainContent(
                     canEdit = canEditExpense,
                     canDelete = isOwnerOrLocal,
                     useArabicDigits = settings.useArabicDigits,
+                    expenseNotes = expNotes,
+                    expenseAuditLogs = expAudits,
+                    isOwner = isOwnerOrLocal,
                     onBack = { detailExpenseId = null },
                     onEdit = {
                         editingExpense = it
@@ -914,6 +962,12 @@ internal fun AuthenticatedMainContent(
                     },
                     onDelete = { vm.deleteExpenseWithUndo(it) },
                     onAddExpenseNote = vm::addNote,
+                    onReplyNote = vm::replyNote,
+                    onOpenCategory = { key ->
+                        detailExpenseId = null
+                        detailCategoryKey = key
+                    },
+                    onShareExpense = vm::shareExpenseText,
                     onCropAttachment = vm::cropAttachment,
                     onDeleteAttachment = vm::deleteAttachment,
                     onMessage = vm::emitSnackbar
@@ -939,6 +993,8 @@ internal fun AuthenticatedMainContent(
             detailCategoryKey?.let { key ->
                 val scopedExpenses by vm.scopedExpenses.collectAsStateWithLifecycle()
                 val budgets by vm.budgets.collectAsStateWithLifecycle()
+                val allNotes by vm.notes.collectAsStateWithLifecycle()
+                val itemNotes = allNotes.filter { it.relatedItemKey == key }
                 CategoryDetailScreen(
                     itemKey = key,
                     allExpenses = scopedExpenses,
@@ -947,6 +1003,9 @@ internal fun AuthenticatedMainContent(
                     useArabicDigits = settings.useArabicDigits,
                     displayMode = settings.expenseDisplayMode,
                     showHijri = settings.showHijriDate,
+                    gridColumns = gridColumns,
+                    itemNotes = itemNotes,
+                    isOwner = isOwnerOrLocal,
                     dateRangeFilter = dateRangeFilter,
                     onOpenDateRangePicker = { showDateRangeDialog = true },
                     onClearDateRange = vm::clearDateRangeFilter,
@@ -955,6 +1014,7 @@ internal fun AuthenticatedMainContent(
                     onSaveBudget = { k, d, m -> vm.saveItemBudget(k, d, m) },
                     onOpenExpenseDetail = { detailExpenseId = it },
                     onAddCategoryNote = vm::addNote,
+                    onReplyNote = vm::replyNote,
                     onMessage = vm::emitSnackbar
                 )
             }
@@ -966,6 +1026,7 @@ internal fun AuthenticatedMainContent(
             onFinished = { showSaveSuccessOverlay = false },
             modifier = Modifier.align(Alignment.Center)
         )
+    }
     }
 
     // Modal Overlays & Dialogs

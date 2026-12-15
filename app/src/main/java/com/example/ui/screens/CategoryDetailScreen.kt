@@ -15,7 +15,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -60,6 +63,7 @@ import com.example.core.common.ExpenseDisplayMode
 import com.example.core.common.MoneyUtils
 import com.example.core.database.ExpenseEntity
 import com.example.core.database.ItemBudgetEntity
+import com.example.core.database.NoteEntity
 import com.example.core.database.NoteType
 import com.example.domain.ReportsEngine
 import com.example.ui.components.AnimatedProgressFillBar
@@ -69,6 +73,7 @@ import com.example.ui.components.DateRangeScopeChip
 import com.example.ui.components.ExpenseDisplayModeBar
 import com.example.ui.components.MonthlyBarsComparisonView
 import com.example.ui.components.renderExpensesByDisplayMode
+import com.example.ui.icons.AppIcons
 import com.example.ui.viewmodel.DateRangeFilter
 import kotlin.math.roundToInt
 
@@ -97,6 +102,8 @@ fun CategoryDetailScreen(
     displayMode: ExpenseDisplayMode = ExpenseDisplayMode.DETAILED_LIST,
     showHijri: Boolean = false,
     gridColumns: Int = 2,
+    itemNotes: List<NoteEntity> = emptyList(),
+    isOwner: Boolean = canEdit,
     dateRangeFilter: DateRangeFilter = DateRangeFilter(),
     onOpenDateRangePicker: () -> Unit = {},
     onClearDateRange: () -> Unit = {},
@@ -105,6 +112,7 @@ fun CategoryDetailScreen(
     onSaveBudget: (String, String, Long) -> Unit,
     onOpenExpenseDetail: (String) -> Unit,
     onAddCategoryNote: (String, NoteType, String?, String?) -> Unit,
+    onReplyNote: (NoteEntity, String) -> Unit = { _, _ -> },
     onMessage: (String) -> Unit = {}
 ) {
     val sound = LocalSoundManager.current
@@ -528,6 +536,88 @@ fun CategoryDetailScreen(
                             onMessage("⚠️ يرجى كتابة الملاحظة أولاً")
                         }
                     }) { Text("إرسال") }
+                }
+            }
+
+            if (itemNotes.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "الملاحظات المسجلة للبند (${MoneyUtils.formatCount(itemNotes.size, useArabicDigits)})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                items(itemNotes, key = { it.id }) { note ->
+                    var replyText by remember(note.id) { mutableStateOf("") }
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("category_note_card_${note.id}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${note.authorName} (${note.authorRole})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = DateTimeUtils.formatOfficialArabicDate(note.createdAt, useArabicDigits),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(note.text, style = MaterialTheme.typography.bodyMedium)
+                            if (!note.adminReply.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "رد ${note.repliedByName ?: "الإدارة"}: ${note.adminReply}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            } else if (isOwner) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = replyText,
+                                        onValueChange = { replyText = it },
+                                        label = { Text("رد المدير") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            if (replyText.isNotBlank()) {
+                                                onReplyNote(note, replyText.trim())
+                                                replyText = ""
+                                            }
+                                        },
+                                        modifier = Modifier.sizeIn(minHeight = 48.dp)
+                                    ) {
+                                        Icon(AppIcons.Reply, contentDescription = "إرسال الرد", modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("رد")
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

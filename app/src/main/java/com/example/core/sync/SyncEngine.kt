@@ -7,8 +7,11 @@ import com.example.core.common.MoneyUtils
 import com.example.core.common.SyncMode
 import com.example.core.database.ActivityLogEntity
 import com.example.core.database.AppDatabase
+import com.example.core.database.AuditAction
+import com.example.core.database.AuditLogEntity
 import com.example.core.database.BudgetChangeSource
 import com.example.core.database.ExpenseEntity
+import com.example.core.database.FeedbackEntity
 import com.example.core.database.ItemBudgetEntity
 import com.example.core.database.NoteEntity
 import com.example.core.database.NoteStatus
@@ -20,7 +23,9 @@ import com.example.core.database.SyncOpEntity
 import com.example.core.database.SyncOpType
 import com.example.core.database.SyncState
 import com.example.core.network.ActivityDoc
+import com.example.core.network.AuditDoc
 import com.example.core.network.ExpenseDoc
+import com.example.core.network.FeedbackDoc
 import com.example.core.network.FirestoreErrorHandler
 import com.example.core.network.FirestoreRemoteDataSource
 import com.example.core.network.ItemBudgetDoc
@@ -129,6 +134,13 @@ class SyncEngine(
             val existingPaymentIds = fetchAllDocuments(
                 famRef.collection("payments").whereArrayContains("readableByUids", uid)
             ).map { it.id }.toSet()
+            val existingAuditIds = if (eligibleOps.any { it.entityType == "AUDIT" }) {
+                runCatching {
+                    fetchAllDocuments(
+                        famRef.collection("audit").whereArrayContains("readableByUids", uid)
+                    ).map { it.id }.toSet()
+                }.getOrDefault(emptySet())
+            } else emptySet()
 
             val chunks = eligibleOps.chunked(400)
             for (chunk in chunks) {
@@ -282,6 +294,31 @@ class SyncEngine(
                                     }
                                     uploadedCount++
                                 }
+                            }
+                        }
+                        "AUDIT" -> {
+                            val aud = db.auditAndActivityDao().getAuditById(op.entityId)
+                            if (aud != null && aud.id !in existingAuditIds &&
+                                (aud.actorUid == uid || aud.actorUid == "local_owner")
+                            ) {
+                                val docRef = famRef.collection("audit").document(aud.id)
+                                batch.set(
+                                    docRef,
+                                    mapOf(
+                                        "familyId" to fid,
+                                        "ownerUid" to ownerUid,
+                                        "readableByUids" to memberUids,
+                                        "entityType" to aud.entityType.take(40),
+                                        "entityId" to aud.entityId.take(128),
+                                        "action" to aud.action.name,
+                                        "actorUid" to uid,
+                                        "actorName" to aud.actorName.ifBlank { "عضو" }.take(80),
+                                        "atMillis" to aud.at.coerceAtLeast(1L),
+                                        "diffJson" to aud.diffJson.take(2000),
+                                        "createdAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                                uploadedCount++
                             }
                         }
                     }
@@ -481,6 +518,57 @@ class SyncEngine(
                     )
                 }
                 db.auditAndActivityDao().trimActivityLogs()
+            }
+
+            // Pull family audit trail logs
+            runCatching {
+                val auditSnap = withTimeout(10_000L) {
+                    famRef.collection("audit")
+                        .whereArrayContains("readableByUids", uid)
+                        .limit(200)
+                        .get()
+                        .await()
+                }
+                auditSnap.toObjects(AuditDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).forEach { doc ->
+                    val action = enumValues<AuditAction>().firstOrNull { it.name == doc.action } ?: AuditAction.UPDATE
+                    db.auditAndActivityDao().insertAudit(
+                        AuditLogEntity(
+                            id = doc.id,
+                            entityType = doc.entityType,
+                            entityId = doc.entityId,
+                            action = action,
+                            actorUid = doc.actorUid,
+                            actorName = doc.actorName.ifBlank { "عضو" },
+                            at = if (doc.atMillis > 0L) doc.atMillis else (doc.createdAt?.toDate()?.time ?: System.currentTimeMillis()),
+                            diffJson = doc.diffJson
+                        )
+                    )
+                }
+            }
+
+            // Pull viewer feedback entries
+            runCatching {
+                val fbSnap = withTimeout(10_000L) {
+                    famRef.collection("feedback")
+                        .whereArrayContains("readableByUids", uid)
+                        .limit(100)
+                        .get()
+                        .await()
+                }
+                fbSnap.toObjects(FeedbackDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).forEach { doc ->
+                    db.auditAndActivityDao().insertFeedback(
+                        FeedbackEntity(
+                            id = doc.id,
+                            uid = doc.uid,
+                            rating = doc.rating.coerceIn(1, 5),
+                            comment = doc.comment,
+                            at = if (doc.atMillis > 0L) doc.atMillis else (doc.createdAt?.toDate()?.time ?: System.currentTimeMillis()),
+                            appVersion = doc.appVersion,
+                            androidVersion = doc.androidVersion,
+                            locale = doc.locale
+                        )
+                    )
+                }
             }
 
             // 3. Recalculate consumption 100ms after sync per Spec 5.4 & 8.4

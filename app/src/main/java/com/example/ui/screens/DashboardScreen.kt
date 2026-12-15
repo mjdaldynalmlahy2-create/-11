@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -65,6 +66,7 @@ import com.example.core.common.DateTimeUtils
 import com.example.core.common.ExpenseDisplayMode
 import com.example.core.common.MoneyUtils
 import com.example.core.database.ExpenseEntity
+import com.example.core.database.RecurringTemplateEntity
 import com.example.domain.BudgetCalculator
 import com.example.domain.BudgetHealthStatus
 import com.example.domain.CategoryRankItem
@@ -122,6 +124,7 @@ fun DashboardScreen(
     canUseAi: Boolean = false,
     highlightedExpenseId: String? = null,
     gridColumns: Int = 2,
+    recurringTemplates: List<RecurringTemplateEntity> = emptyList(),
     dateRangeFilter: DateRangeFilter = DateRangeFilter(),
     listState: LazyListState = rememberLazyListState(),
     onOpenDateRangePicker: () -> Unit = {},
@@ -138,6 +141,7 @@ fun DashboardScreen(
     onOpenAiAssistant: (String?) -> Unit = {},
     onTriggerQuickButton: (CustomQuickButton) -> Unit = {},
     onRemoveQuickButton: (String) -> Unit = {},
+    onLogRecurringNow: (RecurringTemplateEntity) -> Unit = {},
     onLoadDemoYear: () -> Unit = {}
 ) {
     val sound = LocalSoundManager.current
@@ -376,6 +380,69 @@ fun DashboardScreen(
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.weight(1f)
                         )
+                    }
+                }
+            }
+        }
+
+        // Due Recurring Expenses Reminder Banner (1-tap quick logging)
+        val dueRecurring = if (canUseAi) {
+            recurringTemplates.filter { it.enabled && it.nextDueMillis <= now }
+        } else emptyList()
+        if (dueRecurring.isNotEmpty()) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, AppThemes.WarnAmber.copy(alpha = 0.5f)),
+                    colors = CardDefaults.cardColors(containerColor = AppThemes.WarnAmber.copy(alpha = 0.08f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dashboard_due_recurring_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "🔁 فواتير متكررة مستحقة (${MoneyUtils.formatCount(dueRecurring.size, useArabic)})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = AppThemes.WarnAmber
+                            )
+                        }
+                        dueRecurring.take(3).forEach { tpl ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(tpl.itemName, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = "${MoneyUtils.formatAmount(tpl.amountMinor, useArabic)} • ${tpl.beneficiary}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        sound?.play(SoundEvent.TAP)
+                                        onLogRecurringNow(tpl)
+                                    },
+                                    modifier = Modifier
+                                        .sizeIn(minHeight = 48.dp)
+                                        .testTag("dashboard_log_recurring_${tpl.id}")
+                                ) {
+                                    Text("تسجيل الآن", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                     }
                 }
             }

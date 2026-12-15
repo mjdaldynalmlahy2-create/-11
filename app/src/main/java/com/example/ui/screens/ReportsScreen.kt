@@ -114,6 +114,8 @@ fun ReportsScreen(
     onApplyPlanBudget: (itemKey: String, displayName: String, minor: Long) -> Unit,
     onShareBudgetLink: () -> Unit,
     onImportBudgetLink: (String) -> Unit,
+    onOpenCategoryDetail: (String) -> Unit = {},
+    onOpenExpenseDetail: (String) -> Unit = {},
     onMessage: (String) -> Unit = {}
 ) {
     val sound = LocalSoundManager.current
@@ -494,7 +496,19 @@ fun ReportsScreen(
                                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("أكبر ٥ عمليات مسجلة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                     largestOps.forEach { op ->
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    sound?.play(SoundEvent.TAP)
+                                                    onOpenExpenseDetail(op.id)
+                                                }
+                                                .padding(vertical = 4.dp)
+                                                .testTag("report_largest_op_${op.id}"),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
                                                     text = listOfNotNull(op.itemName, op.categoryGroup.takeIf { it.isNotBlank() }).joinToString(" • "),
@@ -535,6 +549,12 @@ fun ReportsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .staggeredReveal(idx, "top10")
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        sound?.play(SoundEvent.TAP)
+                                        onOpenCategoryDetail(cat.itemKey)
+                                    }
+                                    .testTag("report_top10_${cat.itemKey}")
                             ) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(
@@ -599,7 +619,17 @@ fun ReportsScreen(
                         }
                     }
                     items(budgetPlanRows, key = { it.itemKey }) { row ->
-                        Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    sound?.play(SoundEvent.TAP)
+                                    onOpenCategoryDetail(row.itemKey)
+                                }
+                                .testTag("report_budget_plan_${row.itemKey}")
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,

@@ -216,6 +216,9 @@ interface AuditAndActivityDao {
     @Query("SELECT * FROM audit_logs WHERE entityId = :entityId ORDER BY at DESC")
     fun observeForEntity(entityId: String): Flow<List<AuditLogEntity>>
 
+    @Query("SELECT * FROM audit_logs WHERE id = :id LIMIT 1")
+    suspend fun getAuditById(id: String): AuditLogEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAudit(entry: AuditLogEntity)
 

@@ -136,7 +136,9 @@ object SystemDiagnostics {
         val stat = StatFs(Environment.getDataDirectory().path)
         val availMb = (stat.availableBlocksLong * stat.blockSizeLong) / (1024L * 1024L)
         val backupDir = File(context.filesDir, "backups")
-        val backupsCount = backupDir.listFiles()?.size ?: 0
+        val autoBackupDir = File(context.filesDir, "auto_backups")
+        val backupsCount = (backupDir.listFiles()?.count { it.isFile } ?: 0) +
+            (autoBackupDir.listFiles()?.count { it.isFile } ?: 0)
         emit(
             DiagnosticCheckResult(
                 id = 8,
