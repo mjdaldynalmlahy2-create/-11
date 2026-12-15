@@ -122,7 +122,7 @@ fun CategoriesScreen(
     val sound = LocalSoundManager.current
     val haptics = LocalHapticFeedback.current
     val isOwner = settings.activeRole == "OWNER"
-    val canManageBudgets = isOwner || settings.activeFamilyId.isBlank()
+    val canManageBudgets = isOwner || (settings.activeFamilyId.isBlank() && settings.activeRole != "VIEWER")
     val useArabic = settings.useArabicDigits
     val monthsMult = remember(dateRangeFilter.isActive, scopedExpenses, settings.selectedMonthsSet) {
         if (dateRangeFilter.isActive) {

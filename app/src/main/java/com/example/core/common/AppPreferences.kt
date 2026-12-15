@@ -158,7 +158,11 @@ data class AppUserSettings(
     val savedUserEmail: String = "",
     val savedUserDisplayName: String = "",
     val expenseDisplayMode: ExpenseDisplayMode = ExpenseDisplayMode.DETAILED_LIST,
-    val demoYearSeeded: Boolean = false
+    val demoYearSeeded: Boolean = false,
+    val continuousExpenseEntry: Boolean = false,
+    val customFieldShortcutsJson: String = "",
+    val hiddenFieldShortcutsJson: String = "",
+    val lastSeenViewerActivityAtMillis: Long = 0L
 ) {
     val hiddenItemsSet: Set<String>
         get() = hiddenItemsCsv.split("|").filter { it.isNotBlank() }.toSet()
@@ -171,6 +175,55 @@ data class AppUserSettings(
 
     val customQuickButtons: List<CustomQuickButton>
         get() = CustomQuickButton.decodeList(customQuickButtonsJson)
+
+    val customFieldShortcuts: Map<String, List<String>>
+        get() = FieldShortcutCodec.decodeMap(customFieldShortcutsJson)
+
+    val hiddenFieldShortcuts: Map<String, Set<String>>
+        get() = FieldShortcutCodec.decodeMap(hiddenFieldShortcutsJson).mapValues { it.value.toSet() }
+}
+
+object FieldShortcutCodec {
+    const val FIELD_ITEM = "ITEM"
+    const val FIELD_CATEGORY = "CATEGORY"
+    const val FIELD_AMOUNT = "AMOUNT"
+    const val FIELD_BENEFICIARY = "BENEFICIARY"
+    const val FIELD_NOTE = "NOTE"
+
+    fun decodeMap(raw: String): Map<String, List<String>> {
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val arr = obj.optJSONArray(key) ?: continue
+                    val list = buildList {
+                        for (i in 0 until arr.length()) {
+                            val v = arr.optString(i).trim()
+                            if (v.isNotBlank()) add(v)
+                        }
+                    }.distinct()
+                    if (list.isNotEmpty()) put(key, list)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun encodeMap(map: Map<String, List<String>>): String {
+        if (map.isEmpty()) return ""
+        val obj = JSONObject()
+        map.forEach { (k, values) ->
+            val cleaned = values.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+            if (cleaned.isNotEmpty()) {
+                val arr = JSONArray()
+                cleaned.forEach { arr.put(it) }
+                obj.put(k, arr)
+            }
+        }
+        return if (obj.length() == 0) "" else obj.toString()
+    }
 }
 
 class AppPreferences(private val context: Context) {
@@ -238,6 +291,10 @@ class AppPreferences(private val context: Context) {
         val SAVED_USER_DISPLAY_NAME = stringPreferencesKey("saved_user_display_name")
         val EXPENSE_DISPLAY_MODE = stringPreferencesKey("expense_display_mode")
         val DEMO_YEAR_SEEDED = booleanPreferencesKey("demo_year_seeded")
+        val CONTINUOUS_EXPENSE_ENTRY = booleanPreferencesKey("continuous_expense_entry")
+        val CUSTOM_FIELD_SHORTCUTS = stringPreferencesKey("custom_field_shortcuts")
+        val HIDDEN_FIELD_SHORTCUTS = stringPreferencesKey("hidden_field_shortcuts")
+        val LAST_SEEN_VIEWER_ACTIVITY_AT = longPreferencesKey("last_seen_viewer_activity_at")
     }
 
     val localDataScopeFlow: Flow<String> =
@@ -308,7 +365,11 @@ class AppPreferences(private val context: Context) {
             expenseDisplayMode = enumValues<ExpenseDisplayMode>().firstOrNull {
                 it.name == p[K.EXPENSE_DISPLAY_MODE]
             } ?: ExpenseDisplayMode.DETAILED_LIST,
-            demoYearSeeded = p[K.DEMO_YEAR_SEEDED] ?: false
+            demoYearSeeded = p[K.DEMO_YEAR_SEEDED] ?: false,
+            continuousExpenseEntry = p[K.CONTINUOUS_EXPENSE_ENTRY] ?: false,
+            customFieldShortcutsJson = p[K.CUSTOM_FIELD_SHORTCUTS] ?: "",
+            hiddenFieldShortcutsJson = p[K.HIDDEN_FIELD_SHORTCUTS] ?: "",
+            lastSeenViewerActivityAtMillis = p[K.LAST_SEEN_VIEWER_ACTIVITY_AT] ?: 0L
         )
     }
 
@@ -332,6 +393,44 @@ class AppPreferences(private val context: Context) {
     suspend fun setOrientationLock(lock: OrientationLock) = context.appPrefsStore.edit { it[K.ORIENTATION] = lock.name }
     suspend fun setExpenseDisplayMode(mode: ExpenseDisplayMode) = context.appPrefsStore.edit { it[K.EXPENSE_DISPLAY_MODE] = mode.name }
     suspend fun setDemoYearSeeded(seeded: Boolean) = context.appPrefsStore.edit { it[K.DEMO_YEAR_SEEDED] = seeded }
+    suspend fun setContinuousExpenseEntry(enabled: Boolean) = context.appPrefsStore.edit { it[K.CONTINUOUS_EXPENSE_ENTRY] = enabled }
+
+    suspend fun addCustomFieldShortcut(fieldKey: String, rawValue: String) {
+        val value = rawValue.trim()
+        if (value.isBlank()) return
+        context.appPrefsStore.edit { prefs ->
+            val current = FieldShortcutCodec.decodeMap(prefs[K.CUSTOM_FIELD_SHORTCUTS] ?: "").toMutableMap()
+            val list = current[fieldKey].orEmpty().toMutableList()
+            list.removeAll { it == value }
+            list.add(0, value)
+            current[fieldKey] = list.take(24)
+            prefs[K.CUSTOM_FIELD_SHORTCUTS] = FieldShortcutCodec.encodeMap(current)
+
+            // If it was previously hidden, unhide it automatically
+            val hidden = FieldShortcutCodec.decodeMap(prefs[K.HIDDEN_FIELD_SHORTCUTS] ?: "").toMutableMap()
+            val hiddenList = hidden[fieldKey].orEmpty().filterNot { it == value }
+            if (hiddenList.isEmpty()) hidden.remove(fieldKey) else hidden[fieldKey] = hiddenList
+            prefs[K.HIDDEN_FIELD_SHORTCUTS] = FieldShortcutCodec.encodeMap(hidden)
+        }
+    }
+
+    suspend fun removeOrHideFieldShortcut(fieldKey: String, rawValue: String, isCustom: Boolean) {
+        val value = rawValue.trim()
+        if (value.isBlank()) return
+        context.appPrefsStore.edit { prefs ->
+            if (isCustom) {
+                val current = FieldShortcutCodec.decodeMap(prefs[K.CUSTOM_FIELD_SHORTCUTS] ?: "").toMutableMap()
+                val updated = current[fieldKey].orEmpty().filterNot { it == value }
+                if (updated.isEmpty()) current.remove(fieldKey) else current[fieldKey] = updated
+                prefs[K.CUSTOM_FIELD_SHORTCUTS] = FieldShortcutCodec.encodeMap(current)
+            }
+            val hidden = FieldShortcutCodec.decodeMap(prefs[K.HIDDEN_FIELD_SHORTCUTS] ?: "").toMutableMap()
+            val hiddenList = hidden[fieldKey].orEmpty().toMutableList()
+            if (value !in hiddenList) hiddenList.add(value)
+            hidden[fieldKey] = hiddenList.takeLast(50)
+            prefs[K.HIDDEN_FIELD_SHORTCUTS] = FieldShortcutCodec.encodeMap(hidden)
+        }
+    }
     suspend fun setShowTicker(show: Boolean) = context.appPrefsStore.edit { it[K.SHOW_TICKER] = show }
     suspend fun setShowFloatingStamp(show: Boolean) = context.appPrefsStore.edit { it[K.SHOW_STAMP] = show }
     suspend fun setSyncMode(mode: SyncMode) = context.appPrefsStore.edit { it[K.SYNC_MODE] = mode.name }
@@ -357,6 +456,7 @@ class AppPreferences(private val context: Context) {
         it[K.LAST_SYNCED] = syncedAt
     }
     suspend fun setLastDailyReminderDate(day: String) = context.appPrefsStore.edit { it[K.LAST_REMINDER_DATE] = day }
+    suspend fun setLastSeenViewerActivityAt(millis: Long) = context.appPrefsStore.edit { it[K.LAST_SEEN_VIEWER_ACTIVITY_AT] = millis }
     suspend fun setLastAutoExportDate(day: String) = context.appPrefsStore.edit { it[K.LAST_AUTO_EXPORT_DATE] = day }
     suspend fun setLastDeleteBatchId(batchId: String) = context.appPrefsStore.edit { it[K.LAST_DELETE_BATCH_ID] = batchId }
     suspend fun setAiCustomBannerText(text: String) = context.appPrefsStore.edit { it[K.AI_CUSTOM_BANNER] = text.trim() }

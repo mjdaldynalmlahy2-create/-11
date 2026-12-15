@@ -22,6 +22,8 @@ import com.example.core.common.ExpenseDisplayMode
 import com.example.core.database.ExpenseEntity
 import com.example.domain.BudgetCalculator
 import com.example.domain.CategoryRankItem
+import com.example.ui.components.SmartCalculatorDialog
+import com.example.ui.components.SmartCalculatorEvaluator
 import com.example.ui.screens.AiCustomizerSheet
 import com.example.ui.screens.CategoriesScreen
 import com.example.ui.screens.CategoryDetailScreen
@@ -215,7 +217,7 @@ class UpgradeFeaturesUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("detail_subcategory_filter_row").assertIsDisplayed()
-        composeRule.onNodeWithText("4,000 ر.ي").assertIsDisplayed()
+        composeRule.onAllNodesWithText("4,000 ر.ي")[0].assertIsDisplayed()
 
         composeRule.onNodeWithTag("subcat_chip_طماط").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -226,7 +228,7 @@ class UpgradeFeaturesUiTest {
         composeRule.onNodeWithTag("subcat_chip_all").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("إجمالي صرف البند").assertIsDisplayed()
-        composeRule.onNodeWithText("4,000 ر.ي").assertIsDisplayed()
+        composeRule.onAllNodesWithText("4,000 ر.ي")[0].assertIsDisplayed()
     }
 
     @Test
@@ -312,5 +314,103 @@ class UpgradeFeaturesUiTest {
         composeRule.onNodeWithTag("reports_group_categories").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("تحليل الإنفاق حسب الأصناف").assertIsDisplayed()
+    }
+
+    @Test
+    fun `category detail screen switches monthly chart styles and exposes highlight edit delete open actions`() {
+        val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
+        val expenses = sampleExpenses()
+        var editedId = ""
+        var deletedId = ""
+        var openedId = ""
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalSoundManager provides app.soundManager) {
+                FamilyExpensesTheme {
+                    CategoryDetailScreen(
+                        itemKey = "خضروات",
+                        allExpenses = expenses,
+                        budget = null,
+                        canEdit = true,
+                        useArabicDigits = false,
+                        onBack = {},
+                        onSaveBudget = { _, _, _ -> },
+                        onOpenExpenseDetail = { openedId = it },
+                        onEditExpense = { editedId = it.id },
+                        onDeleteExpense = { deletedId = it },
+                        onAddCategoryNote = { _, _, _, _ -> }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Monthly chart styles
+        composeRule.onNodeWithTag("category_detail_screen")
+            .performScrollToNode(hasTestTag("detail_monthly_spending_card"))
+        composeRule.onNodeWithTag("monthly_chart_canvas_COLUMNS").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("monthly_chart_style_LINE").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("monthly_chart_canvas_LINE").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("monthly_chart_style_DONUT").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("monthly_chart_canvas_DONUT").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("monthly_chart_style_BARS").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("monthly_chart_canvas_BARS").assertIsDisplayed()
+
+        // Tap operation to highlight & reveal Edit/Delete/Open action bar
+        composeRule.onNodeWithTag("category_detail_screen")
+            .performScrollToNode(hasTestTag("expense_detailed_card_v1"))
+        composeRule.onNodeWithTag("expense_detailed_card_v1").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("category_detail_screen")
+            .performScrollToNode(hasTestTag("detail_active_operation_bar"))
+        composeRule.onNodeWithTag("detail_active_operation_bar").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("detail_active_edit_btn").performClick()
+        assertEquals("v1", editedId)
+
+        composeRule.onNodeWithTag("detail_active_open_btn").performClick()
+        assertEquals("v1", openedId)
+
+        composeRule.onNodeWithTag("detail_active_delete_btn").performClick()
+        assertEquals("v1", deletedId)
+    }
+
+    @Test
+    fun `smart calculator evaluates expressions accurately and applies calculated amount`() {
+        assertEquals(5500.0, SmartCalculatorEvaluator.evaluate("2500+1500×2") ?: 0.0, 0.01)
+        assertEquals(1500.0, SmartCalculatorEvaluator.evaluate("3000÷2") ?: 0.0, 0.01)
+
+        val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
+        var applied = 0.0
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalSoundManager provides app.soundManager) {
+                FamilyExpensesTheme {
+                    SmartCalculatorDialog(
+                        useArabicDigits = false,
+                        onDismiss = {},
+                        onApplyAmount = { applied = it }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        listOf("5", "0", "0", "+", "2", "5", "0", "=").forEach { key ->
+            composeRule.onNodeWithTag("calc_btn_$key").performClick()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("calc_result_text").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("calc_apply_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(750.0, applied, 0.01)
     }
 }

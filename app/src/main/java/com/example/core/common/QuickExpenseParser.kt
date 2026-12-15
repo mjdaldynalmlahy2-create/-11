@@ -165,15 +165,24 @@ object QuickExpenseParser {
         when {
             segments.size >= 3 -> {
                 val n1 = ArabicTextUtils.normalizeArabic(firstSeg)
+                val n3 = ArabicTextUtils.normalizeArabic(thirdSeg)
                 val firstIsCategory = CategoryIconMapper.isKnownCategoryGroup(firstSeg) || n1 in normCats
                 val firstIsBeneficiary = n1 in normBens || firstSeg.startsWith("لـ")
+                val thirdIsBeneficiary = n3 in normBens || thirdSeg.startsWith("لـ")
+                val firstIsItem = n1 in normItems
                 when {
-                    firstIsCategory -> {
+                    thirdIsBeneficiary -> {
+                        // الترتيب القياسي: البند . الصنف . المستفيد (مثال: المدير . قات . 5000 . البيت)
+                        resolvedItem = firstSeg
+                        resolvedCategory = secondSeg
+                        resolvedBeneficiary = thirdSeg.removePrefix("لـ").trim()
+                    }
+                    firstIsCategory && !firstIsItem -> {
                         resolvedCategory = firstSeg
                         resolvedItem = secondSeg
                         resolvedBeneficiary = thirdSeg.removePrefix("لـ").trim()
                     }
-                    firstIsBeneficiary -> {
+                    firstIsBeneficiary && !firstIsItem -> {
                         resolvedBeneficiary = firstSeg.removePrefix("لـ").trim()
                         resolvedItem = secondSeg
                         resolvedCategory = thirdSeg

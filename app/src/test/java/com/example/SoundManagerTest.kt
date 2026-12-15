@@ -252,4 +252,28 @@ class SoundManagerTest {
             }
         }
     }
+
+    @Test
+    fun `startup signature sound is short crisp chime under 1 second`() {
+        assertTrue(
+            "Expected startup signature durationSec <= 1.0f, got ${SoundEvent.STARTUP_SIGNATURE.durationSec}",
+            SoundEvent.STARTUP_SIGNATURE.durationSec in 0.3f..1.0f
+        )
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.resources.openRawResource(SoundEvent.STARTUP_SIGNATURE.rawResId).use { stream ->
+            val bytes = stream.readBytes()
+            assertTrue(bytes.size > 44)
+            // PCM 16-bit mono at 24kHz -> byteRate is bytes 28..31 little-endian, data chunk starts at 44
+            val byteRate = ((bytes[28].toInt() and 0xFF)) or
+                ((bytes[29].toInt() and 0xFF) shl 8) or
+                ((bytes[30].toInt() and 0xFF) shl 16) or
+                ((bytes[31].toInt() and 0xFF) shl 24)
+            assertTrue("Expected valid WAV byteRate, got $byteRate", byteRate > 0)
+            val actualDurationSec = (bytes.size - 44).toFloat() / byteRate.toFloat()
+            assertTrue(
+                "Expected actual WAV duration in 0.4s..1.0s, got $actualDurationSec",
+                actualDurationSec in 0.4f..1.0f
+            )
+        }
+    }
 }

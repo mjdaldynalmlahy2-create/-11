@@ -7,17 +7,25 @@ data class RankedItemSuggestion(
     val itemKey: String,
     val categoryGroup: String,
     val usageCount: Int,
-    val lastSpentAt: Long
-)
+    val lastSpentAt: Long,
+    val distinctDays: Int = 1
+) {
+    val recurringScore: Int get() = distinctDays * 3 + usageCount
+}
 
 data class ExpenseContextPrediction(
     val suggestedCategoryGroup: String,
     val recommendedBeneficiary: String?,
     val beneficiaryOptions: List<String>,
-    val quickAmountsMinor: List<Long>
+    val quickAmountsMinor: List<Long>,
+    val topItems: List<String> = emptyList(),
+    val topCategories: List<String> = emptyList(),
+    val topNotes: List<String> = emptyList(),
+    val globalQuickAmountsMinor: List<Long> = emptyList()
 )
 
 object SmartExpenseMemory {
+    private const val DAY_MILLIS = 86_400_000L
     val DEFAULT_BENEFICIARIES = listOf("المنزل", "الأب", "الأم", "الأولاد", "السيارة", "مشترك")
     val UNIVERSAL_QUICK_AMOUNTS_MINOR = listOf(
         50_000L,    // 500
@@ -28,9 +36,8 @@ object SmartExpenseMemory {
     )
 
     /**
-     * Ranks item suggestions immediately from the very first character typed:
-     * 1. Prefix matches (`startsWith`) sorted by highest usage count descending, then recency.
-     * 2. Substring matches (`contains`) sorted by highest usage count descending, then recency.
+     * Ranks item suggestions immediately from the very first character typed,
+     * prioritizing daily/recurring items first (distinct days * 3 + total frequency), then recency.
      */
     fun rankItemSuggestions(
         query: String,
@@ -49,7 +56,8 @@ object SmartExpenseMemory {
                 compareByDescending<RankedItemSuggestion> {
                     normSelectedCat.isNotBlank() &&
                         ArabicTextUtils.normalizeArabic(it.categoryGroup) == normSelectedCat
-                }.thenByDescending { it.usageCount }
+                }.thenByDescending { it.recurringScore }
+                    .thenByDescending { it.usageCount }
                     .thenByDescending { it.lastSpentAt }
             ).take(limit)
         }
@@ -61,17 +69,14 @@ object SmartExpenseMemory {
         for (item in grouped) {
             if (item.itemName.trim() == trimmedRaw) continue
             val normName = item.itemKey
-            val sameCategoryBoost = normSelectedCat.isNotBlank() &&
-                ArabicTextUtils.normalizeArabic(item.categoryGroup) == normSelectedCat
             when {
                 normName.startsWith(normQuery) -> prefixMatches.add(item)
                 normName.contains(normQuery) -> containsMatches.add(item)
             }
-            @Suppress("UNUSED_EXPRESSION")
-            sameCategoryBoost
         }
 
-        val comparator = compareByDescending<RankedItemSuggestion> { it.usageCount }
+        val comparator = compareByDescending<RankedItemSuggestion> { it.recurringScore }
+            .thenByDescending { it.usageCount }
             .thenByDescending {
                 normSelectedCat.isNotBlank() &&
                     ArabicTextUtils.normalizeArabic(it.categoryGroup) == normSelectedCat
@@ -83,10 +88,8 @@ object SmartExpenseMemory {
     }
 
     /**
-     * Computes predictive context for recurring entries:
-     * - Last & top beneficiaries for the matching item (or category fallback)
-     * - Suggested category group
-     * - Fast one-tap recent/frequent amount shortcuts
+     * Computes predictive context for recurring entries across all 5 fields:
+     * - Item, Category, Amount, Beneficiary, Note
      */
     fun predictContextForEntry(
         itemName: String,
@@ -119,23 +122,8 @@ object SmartExpenseMemory {
             .firstOrNull { it.beneficiary.isNotBlank() }
             ?.beneficiary
 
-        val contextTopBeneficiaries = primaryContext
-            .map { it.beneficiary.trim() }
-            .filter { it.isNotBlank() }
-            .groupingBy { it }
-            .eachCount()
-            .entries
-            .sortedByDescending { it.value }
-            .map { it.key }
-
-        val globalTopBeneficiaries = existingExpenses
-            .map { it.beneficiary.trim() }
-            .filter { it.isNotBlank() }
-            .groupingBy { it }
-            .eachCount()
-            .entries
-            .sortedByDescending { it.value }
-            .map { it.key }
+        val contextTopBeneficiaries = rankByDailyAndFrequency(primaryContext) { it.beneficiary.trim() }
+        val globalTopBeneficiaries = rankByDailyAndFrequency(existingExpenses) { it.beneficiary.trim() }
 
         val beneficiaryOptions = buildList {
             latestBeneficiary?.let { add(it) }
@@ -156,38 +144,106 @@ object SmartExpenseMemory {
             else -> ""
         }
 
-        val latestAmount = primaryContext.firstOrNull { it.amountMinor > 0L }?.amountMinor
-        val frequentAmounts = primaryContext
-            .filter { it.amountMinor > 0L }
-            .groupingBy { it.amountMinor }
-            .eachCount()
-            .entries
-            .sortedByDescending { it.value }
-            .map { it.key }
+        val topItems = buildItemStats(existingExpenses)
+            .sortedWith(
+                compareByDescending<RankedItemSuggestion> { it.recurringScore }
+                    .thenByDescending { it.lastSpentAt }
+            )
+            .map { it.itemName }
+            .distinct()
+            .take(10)
 
+        val topCategories = buildList {
+            if (historyCategory.isNotBlank()) add(historyCategory)
+            addAll(
+                rankByDailyAndFrequency(existingExpenses) {
+                    it.categoryGroup.ifBlank { CategoryIconMapper.inferCategoryGroup(it.itemName) }.trim()
+                }
+            )
+            addAll(CategoryIconMapper.CATEGORY_GROUPS.map { it.name })
+        }.distinct().take(10)
+
+        val latestAmount = primaryContext.firstOrNull { it.amountMinor > 0L }?.amountMinor
+        val frequentAmounts = rankAmountsByDailyAndFrequency(primaryContext)
         val quickAmounts = buildList {
             latestAmount?.let { add(it) }
             addAll(frequentAmounts)
-        }.distinct().take(4)
+        }.distinct().take(5)
+
+        val globalFrequentAmounts = rankAmountsByDailyAndFrequency(existingExpenses)
+        val globalQuickAmounts = buildList {
+            addAll(quickAmounts)
+            addAll(globalFrequentAmounts)
+            addAll(UNIVERSAL_QUICK_AMOUNTS_MINOR)
+        }.distinct().take(8)
+
+        val contextNotes = rankByDailyAndFrequency(primaryContext) {
+            it.notes.trim().takeIf { n -> n.isNotBlank() && n.length <= 40 }.orEmpty()
+        }
+        val globalNotes = rankByDailyAndFrequency(existingExpenses) {
+            it.notes.trim().takeIf { n -> n.isNotBlank() && n.length <= 40 }.orEmpty()
+        }
+        val topNotes = (contextNotes + globalNotes).distinct().take(8)
 
         return ExpenseContextPrediction(
             suggestedCategoryGroup = suggestedCategory,
             recommendedBeneficiary = latestBeneficiary,
             beneficiaryOptions = beneficiaryOptions,
-            quickAmountsMinor = quickAmounts
+            quickAmountsMinor = quickAmounts,
+            topItems = topItems,
+            topCategories = topCategories,
+            topNotes = topNotes,
+            globalQuickAmountsMinor = globalQuickAmounts
         )
     }
 
     fun collectDistinctCategories(existingExpenses: List<ExpenseEntity>): List<String> {
-        val fromHistory = existingExpenses
-            .mapNotNull { it.categoryGroup.trim().takeIf { g -> g.isNotBlank() } }
-            .groupingBy { it }
-            .eachCount()
-            .entries
-            .sortedByDescending { it.value }
-            .map { it.key }
+        val fromHistory = rankByDailyAndFrequency(existingExpenses) { it.categoryGroup.trim() }
         val defaults = CategoryIconMapper.CATEGORY_GROUPS.map { it.name }
         return (fromHistory + defaults).distinct()
+    }
+
+    private fun rankByDailyAndFrequency(
+        expenses: List<ExpenseEntity>,
+        selector: (ExpenseEntity) -> String
+    ): List<String> {
+        if (expenses.isEmpty()) return emptyList()
+        data class Stat(var count: Int = 0, val days: HashSet<Long> = HashSet(), var latestAt: Long = 0L)
+        val stats = LinkedHashMap<String, Stat>()
+        for (exp in expenses) {
+            val value = selector(exp)
+            if (value.isBlank()) continue
+            val st = stats.getOrPut(value) { Stat() }
+            st.count++
+            st.days.add(exp.spentAt / DAY_MILLIS)
+            if (exp.spentAt > st.latestAt) st.latestAt = exp.spentAt
+        }
+        return stats.entries
+            .sortedWith(
+                compareByDescending<Map.Entry<String, Stat>> { it.value.days.size * 3 + it.value.count }
+                    .thenByDescending { it.value.latestAt }
+            )
+            .map { it.key }
+    }
+
+    private fun rankAmountsByDailyAndFrequency(expenses: List<ExpenseEntity>): List<Long> {
+        if (expenses.isEmpty()) return emptyList()
+        data class Stat(var count: Int = 0, val days: HashSet<Long> = HashSet(), var latestAt: Long = 0L)
+        val stats = LinkedHashMap<Long, Stat>()
+        for (exp in expenses) {
+            val amt = exp.amountMinor
+            if (amt <= 0L) continue
+            val st = stats.getOrPut(amt) { Stat() }
+            st.count++
+            st.days.add(exp.spentAt / DAY_MILLIS)
+            if (exp.spentAt > st.latestAt) st.latestAt = exp.spentAt
+        }
+        return stats.entries
+            .sortedWith(
+                compareByDescending<Map.Entry<Long, Stat>> { it.value.days.size * 3 + it.value.count }
+                    .thenByDescending { it.value.latestAt }
+            )
+            .map { it.key }
     }
 
     private fun buildItemStats(existingExpenses: List<ExpenseEntity>): List<RankedItemSuggestion> {
@@ -204,12 +260,14 @@ object SmartExpenseMemory {
                 .firstOrNull { it.categoryGroup.isNotBlank() }
                 ?.categoryGroup
                 ?: CategoryIconMapper.inferCategoryGroup(latest.itemName)
+            val distinctDays = list.mapTo(HashSet()) { it.spentAt / DAY_MILLIS }.size.coerceAtLeast(1)
             RankedItemSuggestion(
                 itemName = latest.itemName,
                 itemKey = key,
                 categoryGroup = cat,
                 usageCount = list.size,
-                lastSpentAt = latest.spentAt
+                lastSpentAt = latest.spentAt,
+                distinctDays = distinctDays
             )
         }
     }

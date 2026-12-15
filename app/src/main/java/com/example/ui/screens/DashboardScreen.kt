@@ -142,7 +142,8 @@ fun DashboardScreen(
     onTriggerQuickButton: (CustomQuickButton) -> Unit = {},
     onRemoveQuickButton: (String) -> Unit = {},
     onLogRecurringNow: (RecurringTemplateEntity) -> Unit = {},
-    onLoadDemoYear: () -> Unit = {}
+    onLoadDemoYear: () -> Unit = {},
+    onOpenCalculator: () -> Unit = {}
 ) {
     val sound = LocalSoundManager.current
     val haptics = LocalHapticFeedback.current
@@ -320,32 +321,69 @@ fun DashboardScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                val syncInteraction = remember { MutableInteractionSource() }
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (pendingSyncCount > 0) AppThemes.WarnAmber.copy(alpha = 0.16f) else AppThemes.SafeGreen.copy(alpha = 0.14f),
-                    modifier = Modifier
-                        .pressScale(syncInteraction)
-                        .clickable(interactionSource = syncInteraction, indication = null) { onSyncNow() }
-                        .testTag("dashboard_sync_chip")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    val calcInteraction = remember { MutableInteractionSource() }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .pressScale(calcInteraction)
+                            .clickable(interactionSource = calcInteraction, indication = null) {
+                                sound?.play(SoundEvent.TAP)
+                                onOpenCalculator()
+                            }
+                            .testTag("dashboard_calculator_button")
                     ) {
-                        Icon(
-                            imageVector = if (pendingSyncCount > 0) AppIcons.CloudQueue else AppIcons.CloudDone,
-                            contentDescription = "حالة المزامنة",
-                            tint = if (pendingSyncCount > 0) AppThemes.WarnAmber else AppThemes.SafeGreen,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (pendingSyncCount > 0) "معلق ($pendingSyncCount)" else "مزامن",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Icon(AppIcons.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Tune,
+                                contentDescription = "آلة حاسبة سريعة",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "حاسبة",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+
+                    val syncInteraction = remember { MutableInteractionSource() }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (pendingSyncCount > 0) AppThemes.WarnAmber.copy(alpha = 0.16f) else AppThemes.SafeGreen.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .pressScale(syncInteraction)
+                            .clickable(interactionSource = syncInteraction, indication = null) { onSyncNow() }
+                            .testTag("dashboard_sync_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (pendingSyncCount > 0) AppIcons.CloudQueue else AppIcons.CloudDone,
+                                contentDescription = "حالة المزامنة",
+                                tint = if (pendingSyncCount > 0) AppThemes.WarnAmber else AppThemes.SafeGreen,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (pendingSyncCount > 0) "معلق ($pendingSyncCount)" else "مزامن",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Icon(AppIcons.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -913,7 +951,11 @@ fun DashboardScreen(
                         ) {
                             Text("🧾", fontSize = 36.sp)
                             Text("لا توجد مصاريف مسجلة في هذا النطاق", fontWeight = FontWeight.Bold)
-                            Text("اضغط على زر + بالأسفل لإضافة أول مصروف بسرعة", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = if (canUseAi) "اضغط على زر + بالأسفل لإضافة أول مصروف بسرعة" else "سيظهر هنا أحدث المصاريف التي يضيفها مدير العائلة",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             if (canUseAi && allActiveExpenses.isEmpty()) {
                                 Spacer(Modifier.height(6.dp))
                                 Button(

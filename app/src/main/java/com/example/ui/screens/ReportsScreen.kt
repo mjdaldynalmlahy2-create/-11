@@ -124,7 +124,7 @@ fun ReportsScreen(
     var groupBySubCategory by remember { mutableStateOf(false) }
     val tabs = listOf("الرسوم", "المقارنة", "أعلى 10", "خطة الميزانية")
     val useArabic = settings.useArabicDigits
-    val canManageBudgets = settings.activeRole == "OWNER" || settings.activeFamilyId.isBlank()
+    val canManageBudgets = settings.activeRole == "OWNER" || (settings.activeFamilyId.isBlank() && settings.activeRole != "VIEWER")
     var showPasteLinkDialog by remember { mutableStateOf(false) }
 
     val reportMetrics = remember(scopedExpenses, chartSlices, top10) {
@@ -670,7 +670,7 @@ fun ReportsScreen(
         }
     }
 
-    if (showPasteLinkDialog) {
+    if (showPasteLinkDialog && canManageBudgets) {
         var rawLink by remember { mutableStateOf("") }
         ModalSoundEffect()
         AlertDialog(

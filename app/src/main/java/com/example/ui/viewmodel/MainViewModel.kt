@@ -57,6 +57,7 @@ import com.example.core.network.InviteDoc
 import com.example.core.network.MemberDoc
 import com.example.core.security.LockoutState
 import com.example.core.security.findFragmentActivity
+import com.example.core.sync.DailyNotificationContent
 import com.example.core.sync.NotificationChannels
 import com.example.core.sync.SyncProgressState
 import com.example.core.update.AppUpdateInfo
@@ -232,6 +233,7 @@ class MainViewModel(
     private val appUpdateManager = AppUpdateManager(appContext)
     private var autoUpdateCheckedOnce = false
     private var lastAutomaticUpdateCheckAtMillis = 0L
+    private var lastMemberPresenceRecordedAtMillis = 0L
 
     private val _updateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     val updateState: StateFlow<AppUpdateState> = _updateState.asStateFlow()
@@ -260,6 +262,9 @@ class MainViewModel(
     val syncProgress: StateFlow<SyncProgressState> = repo.syncEngine.progress
     val pendingSyncCount: StateFlow<Int> = repo.pendingSyncCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    private val _isSavingExpense = MutableStateFlow(false)
+    val isSavingExpense: StateFlow<Boolean> = _isSavingExpense.asStateFlow()
 
     val allActiveExpenses: StateFlow<List<ExpenseEntity>> = repo.activeExpenses
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -717,6 +722,20 @@ class MainViewModel(
                     if (!s.securityPopupDisabled) {
                         _showSecurityDialog.value = true
                     }
+                    if (s.activeRole != "OWNER" && u != null && s.activeFamilyId.isNotBlank()) {
+                        val memberName = s.visitorName.ifBlank { u.displayName ?: "" }
+                        launch {
+                            recordMemberEntryPresenceIfNeeded(
+                                uid = u.uid,
+                                familyId = s.activeFamilyId,
+                                ownerUid = s.activeOwnerUid,
+                                displayName = memberName,
+                                role = s.activeRole,
+                                syncMode = s.syncMode,
+                                force = true
+                            )
+                        }
+                    }
                     if (s.activeRole == "VIEWER") {
                         repo.prefs.incrementViewerVisits()
                         val updated = repo.prefs.settingsFlow.first()
@@ -828,7 +847,7 @@ class MainViewModel(
                                             if (remoteSettings.defaultCurrency.isNotBlank()) {
                                                 repo.prefs.setDefaultCurrency(remoteSettings.defaultCurrency)
                                             }
-                                            if (remoteSettings.reminderTime.isNotBlank()) {
+                                            if (remoteSettings.reminderTime.isNotBlank() && prefs.activeRole != "VIEWER") {
                                                 repo.prefs.setReminderTime(remoteSettings.reminderTime)
                                             }
                                             repo.prefs.setHiddenItems(remoteSettings.hiddenItems.toSet())
@@ -847,30 +866,78 @@ class MainViewModel(
                             ) {
                                 launch {
                                     var firstSnapshot = true
-                                    var knownActivityIds = emptySet<String>()
+                                    val notifiedIds = HashSet<String>()
+                                    var lastSeenAt = prefs.lastSeenViewerActivityAtMillis
                                     try {
                                         repo.remote.observeActivity(familyId).collect { activities ->
-                                            val currentIds = activities.map { it.id }.filter { it.isNotBlank() }.toSet()
-                                            if (!firstSnapshot) {
-                                                activities
-                                                    .filter { activity ->
-                                                        activity.id !in knownActivityIds &&
-                                                            activity.uid != uid &&
-                                                            !activity.role.equals("OWNER", ignoreCase = true)
-                                                    }
-                                                    .sortedBy { it.atMillis }
-                                                    .forEach { activity ->
+                                            val memberActivities = activities.filter { activity ->
+                                                activity.uid != uid &&
+                                                    !activity.role.equals("OWNER", ignoreCase = true)
+                                            }
+                                            if (firstSnapshot) {
+                                                if (lastSeenAt <= 0L) {
+                                                    val baseline = memberActivities.maxOfOrNull { it.atMillis }
+                                                        ?: System.currentTimeMillis()
+                                                    lastSeenAt = baseline
+                                                    repo.prefs.setLastSeenViewerActivityAt(baseline)
+                                                } else {
+                                                    val missed = memberActivities
+                                                        .filter { it.atMillis > lastSeenAt }
+                                                        .sortedBy { it.atMillis }
+                                                    missed.takeLast(3).forEach { activity ->
+                                                        val copy = DailyNotificationContent.buildViewerEntryCopy(
+                                                            visitorName = activity.displayName,
+                                                            role = activity.role,
+                                                            atMillis = activity.atMillis,
+                                                            useArabicDigits = settings.value.useArabicDigits
+                                                        )
                                                         NotificationChannels.postNotification(
                                                             appContext,
                                                             NotificationChannels.ACTIVITY,
-                                                            activity.id.hashCode(),
-                                                            "دخول زائر جديد",
-                                                            "${activity.displayName.ifBlank { "زائر" }} دخل إلى العائلة بصفة ${activity.role}"
+                                                            activity.id.ifBlank { activity.atMillis.toString() }.hashCode(),
+                                                            copy.title,
+                                                            copy.body
                                                         )
                                                     }
+                                                    missed.lastOrNull()?.let { latest ->
+                                                        soundManager?.play(SoundEvent.NOTIFY_NOTE)
+                                                        emitSnackbar("👁️ دخل المشاهد ${latest.displayName.ifBlank { "زائر" }} للاطلاع على المصاريف")
+                                                        lastSeenAt = maxOf(lastSeenAt, latest.atMillis)
+                                                        repo.prefs.setLastSeenViewerActivityAt(lastSeenAt)
+                                                    }
+                                                }
+                                                memberActivities.forEach { if (it.id.isNotBlank()) notifiedIds.add(it.id) }
+                                                firstSnapshot = false
+                                            } else {
+                                                val fresh = memberActivities
+                                                    .filter { activity ->
+                                                        (activity.id.isBlank() || activity.id !in notifiedIds) &&
+                                                            activity.atMillis > lastSeenAt
+                                                    }
+                                                    .sortedBy { it.atMillis }
+                                                fresh.forEach { activity ->
+                                                    if (activity.id.isNotBlank()) notifiedIds.add(activity.id)
+                                                    val copy = DailyNotificationContent.buildViewerEntryCopy(
+                                                        visitorName = activity.displayName,
+                                                        role = activity.role,
+                                                        atMillis = activity.atMillis,
+                                                        useArabicDigits = settings.value.useArabicDigits
+                                                    )
+                                                    NotificationChannels.postNotification(
+                                                        appContext,
+                                                        NotificationChannels.ACTIVITY,
+                                                        activity.id.ifBlank { activity.atMillis.toString() }.hashCode(),
+                                                        copy.title,
+                                                        copy.body
+                                                    )
+                                                }
+                                                fresh.lastOrNull()?.let { latest ->
+                                                    soundManager?.play(SoundEvent.NOTIFY_NOTE)
+                                                    emitSnackbar("👁️ دخل المشاهد ${latest.displayName.ifBlank { "زائر" }} للاطلاع على المصاريف")
+                                                    lastSeenAt = maxOf(lastSeenAt, latest.atMillis)
+                                                    repo.prefs.setLastSeenViewerActivityAt(lastSeenAt)
+                                                }
                                             }
-                                            knownActivityIds = currentIds
-                                            firstSnapshot = false
                                         }
                                     } catch (e: CancellationException) {
                                         throw e
@@ -1260,6 +1327,7 @@ class MainViewModel(
                 )
                 repo.prefs.setVisitorName(cleanVisitor)
                 repo.prefs.setLocalSessionFlags(offlineLocal = false, secretSingleUser = false)
+                lastMemberPresenceRecordedAtMillis = System.currentTimeMillis()
                 repo.recordVisitorActivityLocal(uid, cleanVisitor, "VIEWER")
                 launch {
                     repo.remote.recordActivity(
@@ -1363,6 +1431,7 @@ class MainViewModel(
                     )
                     repo.prefs.setVisitorName(member.displayName)
                     repo.prefs.setLocalSessionFlags(offlineLocal = false, secretSingleUser = false)
+                    lastMemberPresenceRecordedAtMillis = System.currentTimeMillis()
                     repo.recordVisitorActivityLocal(uid, member.displayName, member.role)
                     repo.securityManager.resetLockout()
                     _authState.value = _authState.value.copy(
@@ -1560,6 +1629,49 @@ class MainViewModel(
                 _lockErrorMessage.value = null
                 _appLocked.value = true
             }
+            val u = authOrNull?.currentUser
+            val s = repo.prefs.settingsFlow.first()
+            if (u != null && s.activeFamilyId.isNotBlank() && s.activeRole != "OWNER") {
+                val memberName = s.visitorName.ifBlank { u.displayName ?: "" }
+                recordMemberEntryPresenceIfNeeded(
+                    uid = u.uid,
+                    familyId = s.activeFamilyId,
+                    ownerUid = s.activeOwnerUid,
+                    displayName = memberName,
+                    role = s.activeRole,
+                    syncMode = s.syncMode,
+                    force = false
+                )
+            }
+        }
+    }
+
+    private suspend fun recordMemberEntryPresenceIfNeeded(
+        uid: String,
+        familyId: String,
+        ownerUid: String,
+        displayName: String,
+        role: String,
+        syncMode: SyncMode,
+        force: Boolean
+    ) {
+        if (uid.isBlank() || familyId.isBlank()) return
+        if (role.equals("OWNER", ignoreCase = true)) return
+        if (syncMode == SyncMode.OFFLINE_FROZEN) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastMemberPresenceRecordedAtMillis < 5 * 60_000L) return
+        lastMemberPresenceRecordedAtMillis = now
+        val resolvedName = displayName.trim().ifBlank {
+            if (role.equals("VIEWER", ignoreCase = true)) "مشاهد" else "عضو"
+        }
+        runCatching { repo.recordVisitorActivityLocal(uid, resolvedName, role) }
+        runCatching {
+            repo.remote.recordActivity(
+                familyId = familyId,
+                ownerUid = ownerUid.ifBlank { uid },
+                displayName = resolvedName,
+                role = role
+            )
         }
     }
 
@@ -1688,7 +1800,21 @@ class MainViewModel(
         }
     }
 
-    // ---- Expense CRUD ----
+    // ---- Role Guard + Expense CRUD ----
+
+    private suspend fun rejectIfViewerSuspend(
+        message: String = "🔒 صلاحية المشاهد للعرض والاطلاع فقط — لا يمكن التعديل أو الحذف"
+    ): Boolean {
+        if (repo.prefs.settingsFlow.first().activeRole != "VIEWER") return false
+        emitSnackbar(message)
+        return true
+    }
+
+    private fun rejectIfViewerSync(): Boolean {
+        if (settings.value.activeRole != "VIEWER") return false
+        emitSnackbar("🔒 صلاحية المشاهد للعرض والاطلاع فقط — لا يمكن التعديل أو الحذف")
+        return true
+    }
 
     fun saveExpense(
         editingId: String?,
@@ -1703,24 +1829,33 @@ class MainViewModel(
         categoryGroup: String = "",
         onSuccess: () -> Unit = {}
     ) {
+        if (_isSavingExpense.value || rejectIfViewerSync()) return
+        _isSavingExpense.value = true
         viewModelScope.launch {
-            val res = if (editingId == null) {
-                repo.addExpense(itemName, beneficiary, amountMinor, "YER", null, notes, spentAtMillis, attachmentUris, categoryGroup = categoryGroup)
-            } else {
-                repo.updateExpense(editingId, itemName, beneficiary, amountMinor, "YER", null, notes, spentAtMillis, attachmentUris, categoryGroup = categoryGroup)
-            }
-            res.onSuccess {
-                soundManager?.play(if (editingId == null) SoundEvent.EXPENSE_ADDED else SoundEvent.EXPENSE_EDITED)
-                emitSnackbar(if (editingId == null) "✅ تم إضافة المصروف بنجاح!" else "✅ تم تحديث المصروف بنجاح!")
-                onSuccess()
-            }.onFailure { err ->
-                emitSnackbar("⚠️ ${err.message ?: "تعذر حفظ المصروف"}")
+            try {
+                if (rejectIfViewerSuspend()) return@launch
+                val res = if (editingId == null) {
+                    repo.addExpense(itemName, beneficiary, amountMinor, "YER", null, notes, spentAtMillis, attachmentUris, categoryGroup = categoryGroup)
+                } else {
+                    repo.updateExpense(editingId, itemName, beneficiary, amountMinor, "YER", null, notes, spentAtMillis, attachmentUris, categoryGroup = categoryGroup)
+                }
+                res.onSuccess {
+                    soundManager?.play(if (editingId == null) SoundEvent.EXPENSE_ADDED else SoundEvent.EXPENSE_EDITED)
+                    emitSnackbar(if (editingId == null) "✅ تم إضافة المصروف بنجاح!" else "✅ تم تحديث المصروف بنجاح!")
+                    onSuccess()
+                }.onFailure { err ->
+                    emitSnackbar("⚠️ ${err.message ?: "تعذر حفظ المصروف"}")
+                }
+            } finally {
+                _isSavingExpense.value = false
             }
         }
     }
 
     fun deleteExpenseWithUndo(id: String) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             val batchId = repo.softDeleteExpenses(listOf(id))
             soundManager?.play(SoundEvent.EXPENSE_DELETED)
             _events.trySend(UiEvent.Snackbar("🗑️ تم الحذف! يمكنك التراجع خلال ثوانٍ", undoBatchId = batchId))
@@ -1728,8 +1863,9 @@ class MainViewModel(
     }
 
     fun deleteBatchWithUndo(ids: List<String>) {
-        if (ids.isEmpty()) return
+        if (ids.isEmpty() || rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             val batchId = repo.softDeleteExpenses(ids)
             soundManager?.play(SoundEvent.EXPENSE_DELETED)
             _events.trySend(UiEvent.Snackbar("🗑️ تم نقل ${ids.size} إلى السلة", undoBatchId = batchId))
@@ -1737,7 +1873,9 @@ class MainViewModel(
     }
 
     fun undoDeleteBatch(batchId: String) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             val restored = repo.restoreDeleteBatch(batchId)
             soundManager?.play(SoundEvent.UNDO_RESTORE)
             emitSnackbar("↩️ تم استرجاع $restored عملية بنجاح")
@@ -1745,7 +1883,9 @@ class MainViewModel(
     }
 
     fun restoreExpense(id: String) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.restoreExpense(id)
             soundManager?.play(SoundEvent.UNDO_RESTORE)
             emitSnackbar("♻️ تم استرجاع المصروف")
@@ -1753,7 +1893,9 @@ class MainViewModel(
     }
 
     fun purgeExpenseForever(id: String) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.purgeExpenseForever(id)
             soundManager?.play(SoundEvent.EXPENSE_DELETED)
             emitSnackbar("🗑️ تم الحذف النهائي")
@@ -1761,7 +1903,9 @@ class MainViewModel(
     }
 
     fun emptyTrash() {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.emptyTrashForever()
             soundManager?.play(SoundEvent.EXPENSE_DELETED)
             emitSnackbar("🧹 تم تفريغ سلة المحذوفات بالكامل")
@@ -1769,7 +1913,9 @@ class MainViewModel(
     }
 
     fun deleteAllDataConfirmed() {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.deleteAllDataSafely()
             soundManager?.play(SoundEvent.EXPENSE_DELETED)
             emitSnackbar("🗑️ تم حذف جميع البيانات بعد إنشاء نسخة احتياطية تلقائية")
@@ -1777,7 +1923,9 @@ class MainViewModel(
     }
 
     fun loadFullYearDemoData() {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             val count = runCatching { repo.loadFullYearDemoData() }.getOrElse { err ->
                 emitSnackbar("⚠️ تعذر تحميل البيانات التجريبية: ${err.localizedMessage ?: "حاول مرة أخرى"}")
                 return@launch
@@ -1788,7 +1936,9 @@ class MainViewModel(
     }
 
     fun clearDemoDataOnly() {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             val count = runCatching { repo.clearDemoDataOnly() }.getOrElse { err ->
                 emitSnackbar("⚠️ تعذر حذف البيانات التجريبية: ${err.localizedMessage ?: "حاول مرة أخرى"}")
                 return@launch
@@ -1803,7 +1953,9 @@ class MainViewModel(
     }
 
     fun cropAttachment(att: AttachmentEntity, l: Float, t: Float, r: Float, b: Float) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             val updated = withContext(kotlinx.coroutines.Dispatchers.IO) {
                 AttachmentManager.cropAndOverwrite(att, l, t, r, b)
             }
@@ -1815,7 +1967,9 @@ class MainViewModel(
     }
 
     fun deleteAttachment(att: AttachmentEntity) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             withContext(kotlinx.coroutines.Dispatchers.IO) {
                 File(att.localPath).delete()
                 File(att.thumbPath).delete()
@@ -1888,7 +2042,9 @@ class MainViewModel(
     // ---- Budgets & Plans ----
 
     fun saveItemBudget(itemKey: String, displayName: String, budgetMinor: Long, source: BudgetChangeSource = BudgetChangeSource.MANUAL_EDIT, note: String = "") {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.setItemBudget(itemKey, displayName, budgetMinor, source, note)
             emitSnackbar("💰 تم تحديث ميزانية $displayName")
         }
@@ -1918,7 +2074,9 @@ class MainViewModel(
     }
 
     fun applySharedBudgetPayload(editedMajor: Map<String, Long>) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             editedMajor.forEach { (name, major) ->
                 val key = ArabicTextUtils.normalizeArabic(name)
                 repo.setItemBudget(key, name, major * 100L, BudgetChangeSource.IMPORT, "استيراد خطة مشتركة")
@@ -1950,41 +2108,53 @@ class MainViewModel(
     }
 
     fun resolveConflict(id: String, keepLocal: Boolean) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.resolveConflict(id, keepLocal)
             emitSnackbar(if (keepLocal) "✅ تم اعتماد النسخة المحلية" else "✅ تم اعتماد النسخة السحابية")
         }
     }
 
     fun mergeCategories(oldNames: List<String>, canonical: String) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             val count = repo.mergeCategoryNames(oldNames, canonical)
             emitSnackbar("✨ تم دمج $count عملية تحت «$canonical»")
         }
     }
 
     fun ignoreCorrection(suggestion: SmartCorrectionSuggestion) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.ignoreCorrectionPair(suggestion.pairKey, suggestion.olderOrMinorName, suggestion.targetCanonicalName)
         }
     }
 
     fun removeDuplicates(group: DuplicateGroup, keepId: String) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             val deleted = repo.deleteDuplicateCopies(keepId, group.items.map { it.id })
             emitSnackbar("🧹 تم حذف $deleted نسخة مكررة مع إبقاء النسخة المختارة")
         }
     }
 
     fun addReceivable(person: String, totalMinor: Long, type: ReceivableType, dueMillis: Long?, note: String) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.addReceivable(person, totalMinor, type, System.currentTimeMillis(), dueMillis, note)
             emitSnackbar("✅ تم حفظ السجل المالي")
         }
     }
 
     fun recordPayment(rec: ReceivableEntity, amountMinor: Long, note: String, attUri: Uri?, addExpense: Boolean) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             val newlySettled = repo.recordReceivablePayment(rec, amountMinor, note, attUri, addExpense)
             when {
                 newlySettled -> soundManager?.play(SoundEvent.DEBT_SETTLED)
@@ -1996,7 +2166,9 @@ class MainViewModel(
     }
 
     fun deleteReceivable(id: String) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.deleteReceivable(id)
             emitSnackbar("🗑️ تم الحذف")
         }
@@ -2010,34 +2182,44 @@ class MainViewModel(
     }
 
     fun replyNote(note: NoteEntity, reply: String) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.replyToNote(note, reply)
             emitSnackbar("💬 تم إرسال الرد")
         }
     }
 
     fun deleteNote(id: String) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.deleteNote(id)
             emitSnackbar("🗑️ تم حذف الملاحظة")
         }
     }
     fun deleteAllNotes() {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.deleteAllNotes()
             emitSnackbar("🧹 تم حذف جميع الملاحظات")
         }
     }
 
     fun addRecurring(itemName: String, ben: String, amountMinor: Long, freq: RecurrenceFreq) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.addRecurringTemplate(itemName, ben, amountMinor, freq)
             emitSnackbar("🔁 تم حفظ القالب المتكرر")
         }
     }
 
     fun logRecurringNow(t: RecurringTemplateEntity) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.recordAndAdvanceRecurringTemplate(t)
                 .onSuccess {
                     soundManager?.play(SoundEvent.EXPENSE_ADDED)
@@ -2047,9 +2229,17 @@ class MainViewModel(
         }
     }
 
-    fun toggleRecurring(t: RecurringTemplateEntity) { viewModelScope.launch { repo.toggleRecurring(t) } }
-    fun deleteRecurring(id: String) {
+    fun toggleRecurring(t: RecurringTemplateEntity) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
+            repo.toggleRecurring(t)
+        }
+    }
+    fun deleteRecurring(id: String) {
+        if (rejectIfViewerSync()) return
+        viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.deleteRecurring(id)
             emitSnackbar("🗑️ تم حذف القالب المتكرر")
         }
@@ -2057,8 +2247,10 @@ class MainViewModel(
     // ---- Invites / Members / Viewer Feedback ----
 
     fun createInvite(role: String, maxUses: Int) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
-            val s = settings.value
+            if (rejectIfViewerSuspend()) return@launch
+            val s = repo.prefs.settingsFlow.first()
             if (s.activeFamilyId.isBlank()) {
                 emitSnackbar("⚠️ يتطلب اتصالاً بحساب Google وعائلة نشطة")
                 return@launch
@@ -2070,14 +2262,18 @@ class MainViewModel(
     }
 
     fun revokeInvite(code: String) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.remote.revokeInvite(code).onSuccess { emitSnackbar("🚫 تم إلغاء الدعوة") }
         }
     }
 
     fun updateMemberRoleStatus(memberUid: String, role: String, status: String) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
-            val fid = settings.value.activeFamilyId
+            if (rejectIfViewerSuspend()) return@launch
+            val fid = repo.prefs.settingsFlow.first().activeFamilyId
             if (fid.isNotBlank()) {
                 repo.remote.updateMemberStatusAndRole(fid, memberUid, role, status)
                     .onSuccess { emitSnackbar("✅ تم تحديث صلاحيات العضو") }
@@ -2155,7 +2351,7 @@ class MainViewModel(
     fun setNotificationsEnabled(enabled: Boolean) = viewModelScope.launch { repo.prefs.setNotificationsEnabled(enabled) }
     fun setVisitorNotifications(enabled: Boolean) = viewModelScope.launch { repo.prefs.setVisitorNotificationsEnabled(enabled) }
     fun setReminderTime(time: String) = viewModelScope.launch {
-        val trimmed = time.trim()
+        val trimmed = DateTimeUtils.toLatinDigits(time).trim()
         val match = Regex("^([01]?\\d|2[0-3]):([0-5]\\d)$").matchEntire(trimmed)
         if (match == null) {
             emitSnackbar("⚠️ صيغة الوقت غير صحيحة (مثال: 22:00)")
@@ -2163,31 +2359,45 @@ class MainViewModel(
         }
         val normalized = "%02d:%02d".format(match.groupValues[1].toInt(), match.groupValues[2].toInt())
         repo.prefs.setReminderTime(normalized)
-        repo.syncOwnerFamilySettingsToCloud()
-        emitSnackbar("⏰ تم حفظ وقت التذكير ($normalized)")
+        val currentSettings = repo.prefs.settingsFlow.first()
+        if (currentSettings.activeRole == "OWNER") {
+            repo.syncOwnerFamilySettingsToCloud()
+        }
+        val formattedArabic = DailyNotificationContent.formatReminderTimeArabic(normalized, currentSettings.useArabicDigits)
+        emitSnackbar("⏰ تم ضبط وقت الإشعار اليومي على $formattedArabic")
     }
-    fun setSkipReminderToday(skip: Boolean) = viewModelScope.launch { repo.prefs.setSkipReminderToday(skip) }
+    fun setSkipReminderToday(skip: Boolean) = viewModelScope.launch {
+        if (rejectIfViewerSuspend()) return@launch
+        repo.prefs.setSkipReminderToday(skip)
+    }
     fun setDebugMode(enabled: Boolean) = viewModelScope.launch { repo.prefs.setDebugMode(enabled) }
     fun setMonthlyBudgetMajor(major: Long) = viewModelScope.launch {
+        if (rejectIfViewerSuspend()) return@launch
         repo.prefs.setMonthlyBudgetMinor(major.coerceAtLeast(0L) * 100L)
         repo.syncOwnerFamilySettingsToCloud()
         emitSnackbar("💰 تم حفظ الميزانية الشهرية العامة")
     }
     fun setCustomTicker(text: String) = viewModelScope.launch {
+        if (rejectIfViewerSuspend()) return@launch
         repo.prefs.setCustomTickerText(text.trim())
         repo.syncOwnerFamilySettingsToCloud()
         emitSnackbar("📢 تم تحديث نص الشريط المتحرك")
     }
     fun setDefaultCurrency(code: String) = viewModelScope.launch {
+        if (rejectIfViewerSuspend()) return@launch
         repo.prefs.setDefaultCurrency("YER")
         repo.syncOwnerFamilySettingsToCloud()
     }
     fun setBlockViewers(blocked: Boolean) = viewModelScope.launch {
+        if (rejectIfViewerSuspend()) return@launch
         repo.prefs.setBlockViewers(blocked)
         repo.syncOwnerFamilySettingsToCloud()
         emitSnackbar(if (blocked) "🚫 تم حظر وصول المشاهدين" else "✅ تم السماح بوصول المشاهدين")
     }
-    fun toggleHiddenItem(itemKey: String) = viewModelScope.launch { repo.toggleHiddenItem(itemKey) }
+    fun toggleHiddenItem(itemKey: String) = viewModelScope.launch {
+        if (rejectIfViewerSuspend()) return@launch
+        repo.toggleHiddenItem(itemKey)
+    }
 
     // ---- Sound & Haptics Settings ----
     fun setSoundEnabled(enabled: Boolean) = viewModelScope.launch { repo.prefs.setSoundEnabled(enabled) }
@@ -2440,8 +2650,10 @@ class MainViewModel(
     }
 
     fun commitImportPreview(includeDuplicates: Boolean, overwriteConflicts: Boolean) {
+        if (rejectIfViewerSync()) return
         val prev = _importPreview.value ?: return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             val toSave = buildList {
                 addAll(prev.uniqueRows.map { it.expense })
                 if (includeDuplicates) addAll(prev.duplicateRows.map { it.expense })
@@ -2456,7 +2668,9 @@ class MainViewModel(
     fun dismissImportPreview() { _importPreview.value = null }
 
     fun restoreJsonFromUri(uri: Uri, password: String?) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             runCatching {
                 val maxBytes = 16 * 1024 * 1024
                 val rawBytes = appContext.contentResolver.openInputStream(uri)?.use { stream ->
@@ -2485,7 +2699,9 @@ class MainViewModel(
     }
 
     fun migrateFromLegacyRtdbUrl(url: String) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.migrateFromLegacyRtdbUrl(url).onSuccess { report ->
                 _migrationReport.value = report
                 emitSnackbar("✅ اكتمل الترحيل: ${report.expensesImported} مصروف")
@@ -2509,8 +2725,21 @@ class MainViewModel(
         }
     }
 
-    fun clearErrorLogs() { viewModelScope.launch { repo.db.syncAndDiagnosticsDao().clearErrorLogs() } }
-    fun clearActivityLogs() { viewModelScope.launch { repo.db.auditAndActivityDao().clearActivityLogs() } }
+    fun clearErrorLogs() {
+        if (rejectIfViewerSync()) return
+        viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
+            repo.db.syncAndDiagnosticsDao().clearErrorLogs()
+        }
+    }
+
+    fun clearActivityLogs() {
+        if (rejectIfViewerSync()) return
+        viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
+            repo.db.auditAndActivityDao().clearActivityLogs()
+        }
+    }
 
     fun listAutoBackups(): List<File> {
         val manualOrWipeDir = File(appContext.filesDir, "backups")
@@ -2645,10 +2874,11 @@ class MainViewModel(
         val proposal = _pendingAiProposal.value ?: return
         val patch = proposal.patch ?: return
         viewModelScope.launch {
-            val prev = settings.value
+            if (rejectIfViewerSuspend()) return@launch
+            val prev = repo.prefs.settingsFlow.first()
             if (prev.activeRole == "VIEWER") return@launch
             _lastAiUndoSnapshot.value = prev
-            val isOwnerOrLocal = prev.activeRole == "OWNER" || prev.activeFamilyId.isBlank()
+            val isOwnerOrLocal = prev.activeRole == "OWNER" || (prev.activeFamilyId.isBlank() && prev.activeRole != "VIEWER")
             var skippedCloudField = false
 
             if (patch.resetAllCustomizations) {
@@ -2757,10 +2987,12 @@ class MainViewModel(
     }
 
     fun undoLastAiCustomization() {
+        if (rejectIfViewerSync()) return
         val snap = _lastAiUndoSnapshot.value ?: return
         viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
             repo.prefs.restoreCustomizationSnapshot(snap)
-            if (snap.activeRole == "OWNER" || snap.activeFamilyId.isBlank()) {
+            if (snap.activeRole == "OWNER" || (snap.activeFamilyId.isBlank() && snap.activeRole != "VIEWER")) {
                 repo.syncOwnerFamilySettingsToCloud()
             }
             _lastAiUndoSnapshot.value = null
@@ -2826,10 +3058,49 @@ class MainViewModel(
     }
 
     fun removeCustomQuickButton(buttonId: String) {
+        if (rejectIfViewerSync()) return
         viewModelScope.launch {
-            val updated = settings.value.customQuickButtons.filterNot { it.id == buttonId }
+            if (rejectIfViewerSuspend()) return@launch
+            val current = repo.prefs.settingsFlow.first()
+            val updated = current.customQuickButtons.filterNot { it.id == buttonId }
             repo.prefs.setCustomQuickButtons(updated)
             emitSnackbar("🗑️ تم حذف الزر المخصص")
+        }
+    }
+
+    fun setContinuousExpenseEntry(enabled: Boolean) {
+        if (rejectIfViewerSync()) return
+        viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
+            repo.prefs.setContinuousExpenseEntry(enabled)
+            emitSnackbar(
+                if (enabled) "⚡ تم تفعيل مواصلة إضافة المصاريف المتتالية"
+                else "تم إيقاف وضع مواصلة إضافة المصاريف"
+            )
+        }
+    }
+
+    fun addFieldShortcut(fieldKey: String, value: String) {
+        if (rejectIfViewerSync()) return
+        val trimmed = value.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
+            repo.prefs.addCustomFieldShortcut(fieldKey, trimmed)
+            soundManager?.play(SoundEvent.TAP)
+            emitSnackbar("✅ تم حفظ الاختصار «$trimmed»")
+        }
+    }
+
+    fun removeOrHideFieldShortcut(fieldKey: String, value: String, isCustom: Boolean) {
+        if (rejectIfViewerSync()) return
+        val trimmed = value.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            if (rejectIfViewerSuspend()) return@launch
+            repo.prefs.removeOrHideFieldShortcut(fieldKey, trimmed, isCustom)
+            soundManager?.play(SoundEvent.TAP)
+            emitSnackbar(if (isCustom) "🗑️ تم حذف الاختصار «$trimmed»" else "تم إخفاء الاختصار «$trimmed»")
         }
     }
 

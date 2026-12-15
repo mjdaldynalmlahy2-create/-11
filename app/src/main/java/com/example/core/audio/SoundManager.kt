@@ -64,7 +64,7 @@ enum class SoundEvent(
 ) {
     STARTUP_SIGNATURE(
         R.raw.startup_signature, SoundPriority.UI, SoundProfile.QUIET, HapticKind.NONE,
-        "نغمة العائلة (البدء)", "عند الإقلاع البارد مع الشاشة الافتتاحية", 4.11f
+        "نغمة العائلة (البدء)", "عند الإقلاع البارد مع الشاشة الافتتاحية", 0.70f
     ),
     LOGIN_SUCCESS(
         R.raw.login_success, SoundPriority.SUCCESS, SoundProfile.QUIET, HapticKind.CLICK,

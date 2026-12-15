@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.app.TimePickerDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -105,6 +106,7 @@ import com.example.core.database.RecurringTemplateEntity
 import com.example.core.network.InviteDoc
 import com.example.core.network.MemberDoc
 import com.example.core.security.findFragmentActivity
+import com.example.core.sync.DailyNotificationContent
 import com.example.core.update.AppUpdateState
 import com.example.domain.DiagnosticCheckResult
 import com.example.domain.DiagnosticStatus
@@ -135,6 +137,7 @@ enum class MoreSubRoute {
     MEMBERS,
     LOGS,
     RECURRING,
+    CALCULATOR,
     DIAGNOSTICS,
     SETTINGS,
     ABOUT
@@ -239,6 +242,12 @@ fun MoreMenuScreen(
                     AppIcons.Repeat
                 ))
             }
+            add(MoreMenuEntry(
+                MoreSubRoute.CALCULATOR,
+                "الآلة الحاسبة السريعة",
+                "احسب المبالغ بسهولة وأضفها كمصاريف مباشرة.",
+                AppIcons.Tune
+            ))
             if (isOwner) {
                 add(MoreMenuEntry(
                     MoreSubRoute.MEMBERS,
@@ -527,7 +536,7 @@ fun ThemesGalleryScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     vm: MainViewModel,
@@ -556,6 +565,9 @@ fun SettingsScreen(
     val hasCustomManagerPass by vm.hasCustomManagerRolePassword.collectAsStateWithLifecycle()
     val hasCustomViewerPass by vm.hasCustomViewerRolePassword.collectAsStateWithLifecycle()
     var showDeleteAllDialog by remember { mutableStateOf(false) }
+    val isViewer = settings.activeRole == "VIEWER"
+    val isOwner = settings.activeRole == "OWNER"
+    val isOwnerOrLocal = isOwner || (settings.activeFamilyId.isBlank() && !isViewer)
 
     Scaffold(
         topBar = {
@@ -648,42 +660,46 @@ fun SettingsScreen(
                 }
             }
 
-            // 1. General & Budgets
-            item {
-                MoreCard(
-                    shape = RoundedCornerShape(24.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("💰 الميزانية والشريط", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = monthlyBudgetStr,
-                                onValueChange = { monthlyBudgetStr = it },
-                                label = { Text("الميزانية الشهرية العامة (ريال يمني)") },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Button(onClick = {
-                                val raw = monthlyBudgetStr.trim()
-                                val amount = if (raw.isEmpty()) 0L else raw.toLongOrNull()
-                                when {
-                                    amount == null -> vm.emitSnackbar("⚠️ أدخل مبلغًا صحيحًا للميزانية")
-                                    amount < 0L -> vm.emitSnackbar("⚠️ لا يمكن أن تكون الميزانية سالبة")
-                                    amount > Long.MAX_VALUE / 100L -> vm.emitSnackbar("⚠️ المبلغ أكبر من الحد المسموح")
-                                    else -> vm.setMonthlyBudgetMajor(amount)
-                                }
-                            }) { Text("حفظ") }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = customTicker,
-                                onValueChange = { customTicker = it },
-                                label = { Text("نص الشريط المخصص (يُكرر 5×)") },
-                                modifier = Modifier.weight(1f)
-                            )
-                            Button(onClick = { vm.setCustomTicker(customTicker) }) { Text("حفظ") }
+            // 1. General & Budgets (Owner / local Manager only)
+            if (isOwnerOrLocal) {
+                item {
+                    MoreCard(
+                        shape = RoundedCornerShape(24.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_budget_ticker_card")
+                    ) {
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text("💰 الميزانية والشريط", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = monthlyBudgetStr,
+                                    onValueChange = { monthlyBudgetStr = it },
+                                    label = { Text("الميزانية الشهرية العامة (ريال يمني)") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(onClick = {
+                                    val raw = monthlyBudgetStr.trim()
+                                    val amount = if (raw.isEmpty()) 0L else raw.toLongOrNull()
+                                    when {
+                                        amount == null -> vm.emitSnackbar("⚠️ أدخل مبلغًا صحيحًا للميزانية")
+                                        amount < 0L -> vm.emitSnackbar("⚠️ لا يمكن أن تكون الميزانية سالبة")
+                                        amount > Long.MAX_VALUE / 100L -> vm.emitSnackbar("⚠️ المبلغ أكبر من الحد المسموح")
+                                        else -> vm.setMonthlyBudgetMajor(amount)
+                                    }
+                                }) { Text("حفظ") }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = customTicker,
+                                    onValueChange = { customTicker = it },
+                                    label = { Text("نص الشريط المخصص (يُكرر 5×)") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(onClick = { vm.setCustomTicker(customTicker) }) { Text("حفظ") }
+                            }
                         }
                     }
                 }
@@ -730,6 +746,13 @@ fun SettingsScreen(
                         SettingSwitchRow("وضع ملء الشاشة", settings.fullscreenMode) { vm.setFullscreenMode(it) }
                         SettingSwitchRow("إظهار الشريط السفلي المتحرك", settings.showTicker) { vm.setShowTicker(it) }
                         SettingSwitchRow("إظهار الختم العائم", settings.showFloatingStamp) { vm.setShowStamp(it) }
+                        if (!isViewer) {
+                            SettingSwitchRow(
+                                label = "مواصلة إضافة المصاريف دون إغلاق النافذة",
+                                checked = settings.continuousExpenseEntry,
+                                switchTestTag = "continuous_entry_switch"
+                            ) { vm.setContinuousExpenseEntry(it) }
+                        }
                         Text("طريقة عرض تفاصيل المصاريف:", fontWeight = FontWeight.SemiBold)
                         ExpenseDisplayModeBar(
                             currentMode = settings.expenseDisplayMode,
@@ -760,13 +783,182 @@ fun SettingsScreen(
                                 FilterChip(selected = settings.syncMode == m, onClick = { vm.setSyncMode(m) }, label = { Text(lbl) })
                             }
                         }
-                        SettingSwitchRow("تفعيل الإشعارات", settings.notificationsEnabled) { vm.setNotificationsEnabled(it) }
-                        SettingSwitchRow("تنبيه دخول الزوار", settings.visitorNotificationsEnabled) { vm.setVisitorNotifications(it) }
-                        SettingSwitchRow("تخطي التذكير إذا سجلت مصروفاً اليوم", settings.skipReminderIfLoggedToday) { vm.setSkipReminderToday(it) }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(value = reminderTime, onValueChange = { reminderTime = it }, label = { Text("وقت التذكير اليومي (HH:mm)") }, modifier = Modifier.weight(1f))
-                            Button(onClick = { vm.setReminderTime(reminderTime) }) { Text("حفظ") }
+                        SettingSwitchRow(
+                            label = "تفعيل الإشعارات",
+                            checked = settings.notificationsEnabled,
+                            switchTestTag = "notifications_enabled_switch"
+                        ) { vm.setNotificationsEnabled(it) }
+                        if (isOwner) {
+                            SettingSwitchRow(
+                                label = "تنبيه دخول الزوار والمشاهدين",
+                                checked = settings.visitorNotificationsEnabled,
+                                switchTestTag = "visitor_notifications_switch"
+                            ) { vm.setVisitorNotifications(it) }
                         }
+                        if (!isViewer) {
+                            SettingSwitchRow(
+                                label = "تخطي التذكير إذا سجلت مصروفاً اليوم",
+                                checked = settings.skipReminderIfLoggedToday,
+                                switchTestTag = "skip_reminder_today_switch"
+                            ) { vm.setSkipReminderToday(it) }
+                        }
+
+                        // Role-tailored interactive reminder hour/time selector
+                        val timeParts = settings.reminderTime.trim().split(":")
+                        val curHour = timeParts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 22
+                        val curMin = timeParts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+                        val sound = LocalSoundManager.current
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = if (isViewer) {
+                                        "🔔 تنبيه الاطلاع اليومي للمشاهد"
+                                    } else {
+                                        "🔔 تذكير الإدارة اليومي"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (isViewer) {
+                                        "اختر الساعة المناسبة لتصلك رسالة جذابة تدعوك للاطلاع على أحدث مصاريف العائلة."
+                                    } else {
+                                        "اختر الساعة المناسبة لتذكيرك بتسجيل مصاريف اليوم، مع تنبيه فوري عند دخول أي مشاهد."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            sound?.play(SoundEvent.TAP)
+                                            val nextH = (curHour + 23) % 24
+                                            val nextStr = "%02d:%02d".format(nextH, curMin)
+                                            reminderTime = nextStr
+                                            vm.setReminderTime(nextStr)
+                                        },
+                                        modifier = Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag("reminder_hour_minus")
+                                    ) { Text("-1 س") }
+
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = DailyNotificationContent.formatReminderTimeArabic(
+                                                settings.reminderTime,
+                                                settings.useArabicDigits
+                                            ),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.testTag("reminder_time_display")
+                                        )
+                                        Text(
+                                            text = "صيغة 24س: %02d:%02d".format(curHour, curMin),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            sound?.play(SoundEvent.TAP)
+                                            val nextH = (curHour + 1) % 24
+                                            val nextStr = "%02d:%02d".format(nextH, curMin)
+                                            reminderTime = nextStr
+                                            vm.setReminderTime(nextStr)
+                                        },
+                                        modifier = Modifier
+                                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                            .testTag("reminder_hour_plus")
+                                    ) { Text("+1 س") }
+                                }
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        8 to "8 ص",
+                                        13 to "1 م",
+                                        18 to "6 م",
+                                        20 to "8 م",
+                                        22 to "10 م"
+                                    ).forEach { (presetHour, label) ->
+                                        val selected = curHour == presetHour && curMin == 0
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = {
+                                                sound?.play(SoundEvent.TAP)
+                                                val nextStr = "%02d:00".format(presetHour)
+                                                reminderTime = nextStr
+                                                vm.setReminderTime(nextStr)
+                                            },
+                                            label = { Text(label) },
+                                            modifier = Modifier.testTag("reminder_preset_$presetHour")
+                                        )
+                                    }
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        sound?.play(SoundEvent.TAP)
+                                        TimePickerDialog(
+                                            context,
+                                            { _, pickedHour, pickedMinute ->
+                                                val nextStr = "%02d:%02d".format(pickedHour, pickedMinute)
+                                                reminderTime = nextStr
+                                                vm.setReminderTime(nextStr)
+                                            },
+                                            curHour,
+                                            curMin,
+                                            false
+                                        ).show()
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .sizeIn(minHeight = 48.dp)
+                                        .testTag("reminder_time_picker_button")
+                                ) {
+                                    Text("اختيار الساعة والدقيقة من الساعة")
+                                }
+
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = reminderTime,
+                                        onValueChange = { reminderTime = it },
+                                        label = { Text("وقت مخصص (HH:mm)") },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("reminder_time_input")
+                                    )
+                                    Button(
+                                        onClick = { vm.setReminderTime(reminderTime) },
+                                        modifier = Modifier
+                                            .sizeIn(minHeight = 48.dp)
+                                            .testTag("reminder_time_save_button")
+                                    ) { Text("حفظ") }
+                                }
+                            }
+                        }
+
                         OutlinedButton(
                             onClick = onOpenSoundSettings,
                             modifier = Modifier

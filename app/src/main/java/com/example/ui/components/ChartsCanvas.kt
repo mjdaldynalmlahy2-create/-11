@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -422,6 +423,388 @@ fun MiniDonutChart(
                 style = Stroke(width = stroke, cap = StrokeCap.Butt)
             )
             start += sweep
+        }
+    }
+}
+
+enum class MonthlyChartStyle(val arabicLabel: String) {
+    COLUMNS("أعمدة"),
+    LINE("منحنى"),
+    DONUT("دائري"),
+    BARS("أشرطة")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun EnhancedMonthlySpendingView(
+    months: List<MonthSummary>,
+    useArabicDigits: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val sound = LocalSoundManager.current
+    val haptics = LocalHapticFeedback.current
+    if (months.isEmpty()) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(100.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "لا توجد أشهر مسجلة لهذا البند بعد",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        return
+    }
+
+    var chartStyle by remember { mutableStateOf(MonthlyChartStyle.COLUMNS) }
+    var selectedIdx by remember(months) { mutableIntStateOf(-1) }
+
+    val totalAllMinor = months.sumOf { it.totalMinor }.coerceAtLeast(1L)
+    val avgMonthlyMinor = totalAllMinor / months.size.coerceAtLeast(1)
+    val peakMonth = months.maxByOrNull { it.totalMinor }
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f) }
+
+    val animProgress by animateFloatAsState(
+        targetValue = 1f,
+        animationSpec = tween(durationMillis = 680, easing = MotionTokens.LuxuryEasing),
+        label = "monthlyChartAnim"
+    )
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Style Switcher Pills
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            MonthlyChartStyle.entries.forEach { style ->
+                val selected = chartStyle == style
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f),
+                    border = if (selected) BorderStroke(1.dp, primary) else null,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            sound?.play(SoundEvent.TAP)
+                            chartStyle = style
+                        }
+                        .testTag("monthly_chart_style_${style.name}")
+                ) {
+                    Text(
+                        text = style.arabicLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+
+        // Compact Monthly KPI Strip
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                modifier = Modifier.weight(1f)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Text("المتوسط الشهري", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = MoneyUtils.formatAmount(avgMonthlyMinor, useArabicDigits),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (peakMonth != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                        Text("أعلى شهر (${peakMonth.label})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = MoneyUtils.formatAmount(peakMonth.totalMinor, useArabicDigits),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        if (selectedIdx in months.indices) {
+            val sel = months[selectedIdx]
+            val selColor = ChartPalette[selectedIdx % ChartPalette.size]
+            val pct = (sel.totalMinor.toDouble() / totalAllMinor.toDouble()) * 100.0
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = selColor.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, selColor.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${sel.label} (${MoneyUtils.formatCount(sel.count, useArabicDigits)} عملية)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = selColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "${MoneyUtils.formatAmount(sel.totalMinor, useArabicDigits)} (${"%.1f".format(pct)}%)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+        }
+
+        when (chartStyle) {
+            MonthlyChartStyle.COLUMNS -> {
+                val maxVal = months.maxOf { it.totalMinor }.coerceAtLeast(1L)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp)
+                        .testTag("monthly_chart_canvas_COLUMNS")
+                ) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp, vertical = 12.dp)
+                    ) {
+                        listOf(0f, 0.33f, 0.66f).forEach { lvl ->
+                            val yLine = size.height * lvl
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(0f, yLine),
+                                end = Offset(size.width, yLine),
+                                strokeWidth = 1.5f,
+                                pathEffect = dashEffect
+                            )
+                        }
+                        val slotW = size.width / months.size.coerceAtLeast(1)
+                        val barW = (slotW * 0.56f).coerceAtMost(48f)
+                        months.forEachIndexed { idx, m ->
+                            val frac = (m.totalMinor.toFloat() / maxVal.toFloat()) * animProgress
+                            val barH = (size.height * frac).coerceAtLeast(6f)
+                            val x = idx * slotW + (slotW - barW) / 2f
+                            val y = size.height - barH
+                            val col = ChartPalette[idx % ChartPalette.size]
+                            val alpha = if (selectedIdx >= 0 && selectedIdx != idx) 0.38f else 1f
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(col.copy(alpha = alpha), col.copy(alpha = alpha * 0.62f)),
+                                    startY = y,
+                                    endY = size.height
+                                ),
+                                topLeft = Offset(x, y),
+                                size = Size(barW, barH),
+                                cornerRadius = CornerRadius(12f, 12f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            MonthlyChartStyle.LINE -> {
+                val maxVal = months.maxOf { it.totalMinor }.coerceAtLeast(1L)
+                val lineList = months.reversed() // chronological left-to-right
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp)
+                        .testTag("monthly_chart_canvas_LINE")
+                ) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp, vertical = 16.dp)
+                    ) {
+                        listOf(0f, 0.33f, 0.66f, 1f).forEach { lvl ->
+                            val yLine = size.height * lvl
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(0f, yLine),
+                                end = Offset(size.width, yLine),
+                                strokeWidth = 1.5f,
+                                pathEffect = dashEffect
+                            )
+                        }
+                        if (lineList.size == 1) {
+                            drawCircle(primary, radius = 14f, center = Offset(size.width / 2f, size.height / 2f))
+                            return@Canvas
+                        }
+                        val points = lineList.mapIndexed { idx, m ->
+                            val x = (idx.toFloat() / (lineList.size - 1).toFloat()) * size.width
+                            val y = size.height - ((m.totalMinor.toFloat() / maxVal.toFloat()) * size.height * animProgress)
+                            Offset(x, y)
+                        }
+                        val path = Path().apply {
+                            moveTo(points.first().x, points.first().y)
+                            for (i in 0 until points.lastIndex) {
+                                val p0 = points[i]
+                                val p1 = points[i + 1]
+                                val cx = (p0.x + p1.x) / 2f
+                                cubicTo(cx, p0.y, cx, p1.y, p1.x, p1.y)
+                            }
+                        }
+                        val area = Path().apply {
+                            addPath(path)
+                            lineTo(points.last().x, size.height)
+                            lineTo(points.first().x, size.height)
+                            close()
+                        }
+                        drawPath(
+                            path = area,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(primary.copy(alpha = 0.28f), Color.Transparent),
+                                startY = 0f,
+                                endY = size.height
+                            )
+                        )
+                        drawPath(
+                            path = path,
+                            color = primary,
+                            style = Stroke(width = 7f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
+                        points.forEachIndexed { idx, pt ->
+                            val origIdx = months.lastIndex - idx
+                            val col = ChartPalette[origIdx % ChartPalette.size]
+                            val isSel = origIdx == selectedIdx
+                            drawCircle(Color.White, radius = if (isSel) 14f else 10f, center = pt)
+                            drawCircle(col, radius = if (isSel) 10f else 6.5f, center = pt)
+                        }
+                    }
+                }
+            }
+
+            MonthlyChartStyle.DONUT -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(210.dp)
+                        .testTag("monthly_chart_canvas_DONUT"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.size(185.dp)) {
+                        val diameter = size.minDimension
+                        val strokeW = diameter * 0.24f
+                        var startAngle = -90f
+                        months.forEachIndexed { idx, m ->
+                            val sweep = (m.totalMinor.toFloat() / totalAllMinor.toFloat()) * 360f * animProgress
+                            val col = ChartPalette[idx % ChartPalette.size]
+                            val isSel = idx == selectedIdx
+                            drawArc(
+                                color = if (selectedIdx >= 0 && !isSel) col.copy(alpha = 0.36f) else col,
+                                startAngle = startAngle,
+                                sweepAngle = (sweep - 1.5f).coerceAtLeast(1f),
+                                useCenter = false,
+                                topLeft = Offset(strokeW / 2f, strokeW / 2f),
+                                size = Size(diameter - strokeW, diameter - strokeW),
+                                style = Stroke(width = if (isSel) strokeW * 1.15f else strokeW, cap = StrokeCap.Butt)
+                            )
+                            startAngle += sweep
+                        }
+                    }
+                    val focus = if (selectedIdx in months.indices) months[selectedIdx] else null
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(horizontal = 36.dp)
+                    ) {
+                        Text(
+                            text = focus?.label ?: "الإجمالي",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = MoneyUtils.formatAmount(focus?.totalMinor ?: totalAllMinor, useArabicDigits),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            MonthlyChartStyle.BARS -> {
+                MonthlyBarsComparisonView(
+                    months = months,
+                    useArabicDigits = useArabicDigits,
+                    modifier = Modifier.testTag("monthly_chart_canvas_BARS")
+                )
+            }
+        }
+
+        if (chartStyle != MonthlyChartStyle.BARS) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                months.forEachIndexed { idx, m ->
+                    val col = ChartPalette[idx % ChartPalette.size]
+                    val isSel = selectedIdx == idx
+                    val pct = ((m.totalMinor.toDouble() / totalAllMinor.toDouble()) * 100.0).roundToInt()
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isSel) col.copy(alpha = 0.18f)
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = if (isSel) BorderStroke(1.dp, col.copy(alpha = 0.45f)) else null,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                sound?.play(SoundEvent.TAP)
+                                selectedIdx = if (selectedIdx == idx) -1 else idx
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(col)
+                            )
+                            Text(
+                                text = "${m.label} ($pct%)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

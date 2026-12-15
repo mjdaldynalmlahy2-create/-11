@@ -42,12 +42,12 @@ object NotificationChannels {
     const val BUDGET = "budget_v1"
     const val SYNC = "sync"
     const val NOTES = "notes_v1"
-    const val ACTIVITY = "activity"
+    const val ACTIVITY = "activity_v1"
 
     fun createAll(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        listOf("reminders", "budget", "notes").forEach { legacyId ->
+        listOf("reminders", "budget", "notes", "activity").forEach { legacyId ->
             runCatching { nm.deleteNotificationChannel(legacyId) }
         }
         val notifAudio = AudioAttributes.Builder()
@@ -71,7 +71,11 @@ object NotificationChannels {
                 vibrationPattern = longArrayOf(100, 50, 100)
                 setSound(SoundManager.rawUri(context, R.raw.notify_note), notifAudio)
             },
-            NotificationChannel(ACTIVITY, "زوار العائلة", NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(ACTIVITY, "تنبيهات دخول المشاهدين والأعضاء", NotificationManager.IMPORTANCE_HIGH).apply {
+                enableVibration(true)
+                vibrationPattern = longArrayOf(100, 60, 120)
+                setSound(SoundManager.rawUri(context, R.raw.notify_note), notifAudio)
+            }
         )
         runCatching { nm.createNotificationChannels(channels) }
     }
@@ -101,6 +105,66 @@ object NotificationChannels {
             .setVibrate(longArrayOf(100, 50, 100))
             .build()
         NotificationManagerCompat.from(context).notify(notificationId, notif)
+    }
+}
+
+data class NotificationCopy(
+    val title: String,
+    val body: String
+)
+
+object DailyNotificationContent {
+    fun buildDailyReminderCopy(
+        role: String,
+        visitorName: String = "",
+        familyName: String = ""
+    ): NotificationCopy {
+        val cleanName = visitorName.trim()
+        val cleanFamily = familyName.trim()
+        val greeting = if (cleanName.isNotBlank()) "أهلاً $cleanName، " else ""
+        return when (role.uppercase()) {
+            "VIEWER" -> NotificationCopy(
+                title = "✨ مستجدات مصاريف ${cleanFamily.ifBlank { "العائلة" }} بانتظارك",
+                body = "${greeting}اطّلع الآن على أحدث المصاريف وتفاصيل الميزانية وتابع حركة الصرف العائلية بكل وضوح."
+            )
+            else -> NotificationCopy(
+                title = "💼 تذكير الإدارة: أضف مصاريف اليوم",
+                body = "${greeting}حان وقت تسجيل ومراجعة مصاريف اليوم للمحافظة على دقة وترتيب سجل العائلة."
+            )
+        }
+    }
+
+    fun buildViewerEntryCopy(
+        visitorName: String,
+        role: String,
+        atMillis: Long,
+        useArabicDigits: Boolean = false
+    ): NotificationCopy {
+        val display = visitorName.trim().ifBlank { "أحد أفراد العائلة" }
+        val roleLabel = when (role.uppercase()) {
+            "VIEWER" -> "مشاهد"
+            "EDITOR" -> "محرر"
+            else -> role
+        }
+        val timeLabel = DateTimeUtils.formatYemenTime(atMillis, useArabicDigits)
+        return NotificationCopy(
+            title = "👁️ دخول $roleLabel إلى السجل",
+            body = "دخل $display ($roleLabel) للاطلاع على مصاريف العائلة الآن • الساعة $timeLabel"
+        )
+    }
+
+    fun formatReminderTimeArabic(hhMm: String, useArabicDigits: Boolean = false): String {
+        val parts = hhMm.trim().split(":")
+        val h24 = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 22
+        val min = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+        val period = if (h24 < 12) "صباحاً" else "مساءً"
+        val h12 = when {
+            h24 == 0 -> 12
+            h24 > 12 -> h24 - 12
+            else -> h24
+        }
+        val raw = "%02d:%02d %s".format(h12, min, period)
+        return if (useArabicDigits) com.example.core.common.MoneyUtils.toArabicDigits(raw) else raw
     }
 }
 
@@ -142,22 +206,32 @@ class DailyTasksWorker(
         val hour = cal.get(Calendar.HOUR_OF_DAY)
         val minute = cal.get(Calendar.MINUTE)
 
-        // 1. Daily Reminder (default 22:00)
+        val isViewer = settings.activeRole.equals("VIEWER", ignoreCase = true)
+
+        // 1. Daily Reminder (default 22:00, customizable by both Viewer & Manager)
         val targetParts = settings.reminderTime.split(":")
-        val targetHour = targetParts.getOrNull(0)?.toIntOrNull() ?: 22
-        val targetMin = targetParts.getOrNull(1)?.toIntOrNull() ?: 0
+        val targetHour = targetParts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 22
+        val targetMin = targetParts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
         if (settings.notificationsEnabled &&
             settings.lastDailyReminderDate != todayKey &&
             (hour > targetHour || (hour == targetHour && minute >= targetMin))
         ) {
-            val todayExpenses = db.expenseDao().getAllActiveSync().any { DateTimeUtils.isSameDay(it.spentAt, now) }
-            if (!settings.skipReminderIfLoggedToday || !todayExpenses) {
+            val todayExpenses = if (isViewer) false else {
+                db.expenseDao().getAllActiveSync().any { DateTimeUtils.isSameDay(it.spentAt, now) }
+            }
+            val shouldSkipForLoggedToday = !isViewer && settings.skipReminderIfLoggedToday && todayExpenses
+            if (!shouldSkipForLoggedToday) {
+                val copy = DailyNotificationContent.buildDailyReminderCopy(
+                    role = settings.activeRole,
+                    visitorName = settings.visitorName,
+                    familyName = settings.activeFamilyName
+                )
                 NotificationChannels.postNotification(
                     applicationContext,
                     NotificationChannels.REMINDERS,
                     1001,
-                    "حان وقت مراجعة مصاريفك اليومية!",
-                    "تأكد من تسجيل جميع المصاريف"
+                    copy.title,
+                    copy.body
                 )
             }
             prefs.setLastDailyReminderDate(todayKey)
@@ -174,7 +248,7 @@ class DailyTasksWorker(
                 val existingFiles = backupDir.listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
                 existingFiles.drop(14).forEach { it.delete() }
                 prefs.setLastAutoExportDate(todayKey)
-                if (settings.notificationsEnabled) {
+                if (settings.notificationsEnabled && !isViewer) {
                     NotificationChannels.postNotification(
                         applicationContext,
                         NotificationChannels.SYNC,
@@ -186,17 +260,19 @@ class DailyTasksWorker(
             }
         }
 
-        // 3. Recurring expense templates due
-        val dueTemplates = db.syncAndDiagnosticsDao().getEnabledRecurringSync().filter { it.nextDueMillis <= now }
-        for (tpl in dueTemplates) {
-            if (settings.notificationsEnabled) {
-                NotificationChannels.postNotification(
-                    applicationContext,
-                    NotificationChannels.REMINDERS,
-                    2000 + tpl.id.hashCode(),
-                    "حان موعد: ${tpl.itemName}",
-                    "المبلغ المعتاد: ${tpl.amountMinor / 100} ر.ي — أضفه الآن؟"
-                )
+        // 3. Recurring expense templates due (Managers / Editors only)
+        if (!isViewer) {
+            val dueTemplates = db.syncAndDiagnosticsDao().getEnabledRecurringSync().filter { it.nextDueMillis <= now }
+            for (tpl in dueTemplates) {
+                if (settings.notificationsEnabled) {
+                    NotificationChannels.postNotification(
+                        applicationContext,
+                        NotificationChannels.REMINDERS,
+                        2000 + tpl.id.hashCode(),
+                        "حان موعد: ${tpl.itemName}",
+                        "المبلغ المعتاد: ${tpl.amountMinor / 100} ر.ي — أضفه الآن؟"
+                    )
+                }
             }
         }
 

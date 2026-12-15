@@ -18,11 +18,20 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import com.example.core.audio.LocalSoundManager
 import com.example.core.common.AppPreferences
 import com.example.core.common.AppUserSettings
 import com.example.core.common.DateTimeUtils
 import com.example.core.common.ExpenseDisplayMode
+import com.example.core.common.FieldShortcutCodec
+import com.example.core.common.QuickExpenseParser
 import com.example.core.database.ExpenseEntity
 import com.example.core.security.LockoutState
 import com.example.core.security.SecurityManager
@@ -873,5 +882,87 @@ class AuthAndDashboardUiTest {
     assertEquals("المدير", savedBeneficiary)
     assertEquals(500_000L, savedAmountMinor)
     assertEquals("وقود خاصة", savedCategory)
+  }
+
+  @Test
+  fun smartDotParser_assignsFourPartPattern_itemCategoryAmountBeneficiary() {
+    val parsed = QuickExpenseParser.parse(
+      rawInput = "المدير . قات .5000.البيت",
+      knownBeneficiaries = setOf("المنزل", "البيت", "المدير")
+    )
+    assertEquals("المدير", parsed.itemName)
+    assertEquals("قات", parsed.categoryGroup)
+    assertEquals(500_000L, parsed.amountMinor)
+    assertEquals("البيت", parsed.beneficiary)
+  }
+
+  @OptIn(ExperimentalTestApi::class)
+  @Test
+  fun addEditSheet_preventsDuplicateImeAndKeySave_andSupportsContinuousResetAndCustomShortcuts() {
+    val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
+    var saveCount = 0
+    var continuousSeqState by mutableIntStateOf(0)
+    var addedShortcut: Pair<String, String>? = null
+    var deletedShortcut: Triple<String, String, Boolean>? = null
+
+    composeRule.setContent {
+      var customShortcuts by remember { mutableStateOf(mapOf<String, List<String>>()) }
+      CompositionLocalProvider(LocalSoundManager provides app.soundManager) {
+        FamilyExpensesTheme {
+          AddEditExpenseSheet(
+            editingExpense = null,
+            existingExpenses = emptyList(),
+            useArabicDigits = false,
+            continuousEntryEnabled = true,
+            continuousSaveSeq = continuousSeqState,
+            customFieldShortcuts = customShortcuts,
+            onAddFieldShortcut = { k, v ->
+              addedShortcut = k to v
+              customShortcuts = customShortcuts + (k to (customShortcuts[k].orEmpty() + v))
+            },
+            onRemoveFieldShortcut = { k, v, isCustom ->
+              deletedShortcut = Triple(k, v, isCustom)
+              customShortcuts = customShortcuts + (k to customShortcuts[k].orEmpty().filterNot { it == v })
+            },
+            onSave = { _, _, _, _, _, _, _, _, _, _ ->
+              saveCount++
+              continuousSeqState++
+            },
+            onDismiss = {},
+            onMessage = {}
+          )
+        }
+      }
+    }
+    composeRule.waitForIdle()
+
+    // Add & long-press delete a custom shortcut on ITEM field
+    composeRule.onNodeWithTag("expense_item_card").performScrollTo()
+    composeRule.onNodeWithTag("add_shortcut_${FieldShortcutCodec.FIELD_ITEM}").performScrollTo().performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("add_shortcut_dialog_input").performTextInput("تمر")
+    composeRule.onNodeWithTag("add_shortcut_dialog_confirm").performClick()
+    composeRule.waitForIdle()
+    assertEquals(FieldShortcutCodec.FIELD_ITEM to "تمر", addedShortcut)
+
+    composeRule.onNodeWithTag("shortcut_chip_${FieldShortcutCodec.FIELD_ITEM}_تمر")
+      .performTouchInput { longClick() }
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("delete_shortcut_dialog_confirm").performClick()
+    composeRule.waitForIdle()
+    assertEquals(Triple(FieldShortcutCodec.FIELD_ITEM, "تمر", true), deletedShortcut)
+
+    // Fill expense and fire both IME Done + Enter rapidly: must save ONLY ONCE
+    composeRule.onNodeWithTag("expense_item_input").performScrollTo().performTextInput("وقود")
+    composeRule.onNodeWithTag("expense_category_input").performScrollTo().performTextInput("بترول")
+    composeRule.onNodeWithTag("expense_amount_input").performScrollTo().performTextInput("5000")
+    composeRule.onNodeWithTag("expense_notes_input").performScrollTo().performTextInput("تجربة")
+    composeRule.onNodeWithTag("expense_notes_input").performImeAction()
+    composeRule.onNodeWithTag("expense_notes_input").performKeyInput { pressKey(Key.Enter) }
+    composeRule.waitForIdle()
+
+    assertEquals(1, saveCount)
+    // Continuous mode should display session count and keep sheet open with cleared inputs
+    composeRule.onNodeWithTag("continuous_session_count").assertIsDisplayed()
   }
 }

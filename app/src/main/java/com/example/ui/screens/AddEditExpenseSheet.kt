@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.speech.RecognizerIntent
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,6 +17,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -108,6 +110,7 @@ import com.example.core.common.ArabicTextUtils
 import com.example.core.common.CategoryIconMapper
 import com.example.core.common.CustomQuickButton
 import com.example.core.common.DateTimeUtils
+import com.example.core.common.FieldShortcutCodec
 import com.example.core.common.MoneyUtils
 import com.example.core.common.QuickExpenseParser
 import com.example.core.common.SmartExpenseMemory
@@ -117,6 +120,8 @@ import com.example.ui.components.CameraCaptureDialog
 import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.IslamicGeometricWatermark
 import com.example.ui.components.LivingMeshGradientBox
+import com.example.ui.components.SmartCalculatorDialog
+import com.example.ui.components.SmartCalculatorEvaluator
 import com.example.ui.components.shakeOnError
 import com.example.ui.icons.AppIcons
 import com.example.ui.theme.AppThemes
@@ -129,6 +134,16 @@ fun AddEditExpenseSheet(
     existingExpenses: List<ExpenseEntity>,
     useArabicDigits: Boolean,
     prefillQuickButton: CustomQuickButton? = null,
+    prefillAmountMinor: Long? = null,
+    prefillItemName: String? = null,
+    continuousEntryEnabled: Boolean = false,
+    isSaving: Boolean = false,
+    continuousSaveSeq: Int = 0,
+    customFieldShortcuts: Map<String, List<String>> = emptyMap(),
+    hiddenFieldShortcuts: Map<String, Set<String>> = emptyMap(),
+    onToggleContinuousEntry: (Boolean) -> Unit = {},
+    onAddFieldShortcut: (fieldKey: String, value: String) -> Unit = { _, _ -> },
+    onRemoveFieldShortcut: (fieldKey: String, value: String, isCustom: Boolean) -> Unit = { _, _, _ -> },
     onSave: (
         editingId: String?,
         itemName: String,
@@ -151,7 +166,7 @@ fun AddEditExpenseSheet(
     ModalSoundEffect()
 
     var quickSentence by remember { mutableStateOf("") }
-    var categoryGroup by remember(editingExpense, prefillQuickButton) {
+    var categoryGroup by remember(editingExpense, prefillQuickButton, prefillItemName) {
         mutableStateOf(
             editingExpense?.categoryGroup?.takeIf { it.isNotBlank() }
                 ?: editingExpense?.itemName?.let { CategoryIconMapper.inferCategoryGroup(it) }
@@ -162,8 +177,8 @@ fun AddEditExpenseSheet(
     var categoryManuallyEdited by remember(editingExpense) {
         mutableStateOf(editingExpense != null && editingExpense.categoryGroup.isNotBlank())
     }
-    var itemName by remember(editingExpense, prefillQuickButton) {
-        mutableStateOf(editingExpense?.itemName ?: prefillQuickButton?.itemName ?: "")
+    var itemName by remember(editingExpense, prefillQuickButton, prefillItemName) {
+        mutableStateOf(editingExpense?.itemName ?: prefillQuickButton?.itemName ?: prefillItemName ?: "")
     }
     var beneficiary by remember(editingExpense, prefillQuickButton) {
         mutableStateOf(editingExpense?.beneficiary ?: prefillQuickButton?.beneficiary ?: "المنزل")
@@ -171,10 +186,12 @@ fun AddEditExpenseSheet(
     var beneficiaryManuallyEdited by remember(editingExpense, prefillQuickButton) {
         mutableStateOf(editingExpense != null || prefillQuickButton != null)
     }
-    var amountText by remember(editingExpense) {
+    var amountText by remember(editingExpense, prefillAmountMinor) {
         mutableStateOf(
             editingExpense?.let { exp ->
                 MoneyUtils.toMajorDouble(exp.amountMinor).toString().removeSuffix(".0")
+            } ?: prefillAmountMinor?.takeIf { it > 0L }?.let { minor ->
+                MoneyUtils.toMajorDouble(minor).toString().removeSuffix(".0")
             } ?: ""
         )
     }
@@ -185,11 +202,17 @@ fun AddEditExpenseSheet(
     val pickedUris = remember { mutableStateListOf<Uri>() }
     var showDatePicker by remember { mutableStateOf(false) }
     var showCameraDialog by remember { mutableStateOf(false) }
+    var showCalculatorDialog by remember { mutableStateOf(false) }
     var pendingSimilarConfirm by remember { mutableStateOf<Pair<ExpenseEntity, Long>?>(null) }
     var showCategoryError by remember { mutableStateOf(false) }
     var itemErrorCount by remember { mutableIntStateOf(0) }
     var categoryErrorCount by remember { mutableIntStateOf(0) }
     var amountErrorCount by remember { mutableIntStateOf(0) }
+    var lastSaveDispatchUptimeMs by remember { mutableLongStateOf(-1_000L) }
+    var sessionSavedCount by remember { mutableIntStateOf(0) }
+    var addShortcutTargetField by remember { mutableStateOf<String?>(null) }
+    var addShortcutInput by remember { mutableStateOf("") }
+    var deleteShortcutTarget by remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
 
     val categoryFocus = remember { FocusRequester() }
     val itemFocus = remember { FocusRequester() }
@@ -281,7 +304,7 @@ fun AddEditExpenseSheet(
             .take(10)
     }
 
-    // Smart predictive autofill ONLY for beneficiary; الصنف remains explicitly chosen/entered because it is mandatory
+    // Smart predictive autofill ONLY for beneficiary; الصنف remains explicitly chosen/entered
     LaunchedEffect(
         contextPrediction.recommendedBeneficiary,
         editingExpense
@@ -290,6 +313,24 @@ fun AddEditExpenseSheet(
             beneficiary = contextPrediction.recommendedBeneficiary
                 ?: prefillQuickButton?.beneficiary
                 ?: "المنزل"
+        }
+    }
+
+    // Continuous Entry Mode: clear fields after each saved expense without closing the sheet
+    LaunchedEffect(continuousSaveSeq) {
+        if (continuousSaveSeq > 0 && editingExpense == null) {
+            sessionSavedCount++
+            quickSentence = ""
+            itemName = ""
+            categoryGroup = ""
+            categoryManuallyEdited = false
+            amountText = ""
+            notes = ""
+            beneficiaryManuallyEdited = false
+            pickedUris.clear()
+            showCategoryError = false
+            pendingSimilarConfirm = null
+            runCatching { itemFocus.requestFocus() }
         }
     }
 
@@ -379,6 +420,10 @@ fun AddEditExpenseSheet(
     }
 
     fun triggerSave(forceBypassSimilarCheck: Boolean = false) {
+        val nowUptime = SystemClock.uptimeMillis()
+        if (isSaving || (lastSaveDispatchUptimeMs >= 0L && nowUptime - lastSaveDispatchUptimeMs < 650L)) {
+            return
+        }
         val minor = MoneyUtils.parseAmountToMinor(amountText)
         if (itemName.isBlank()) {
             itemErrorCount++
@@ -394,7 +439,7 @@ fun AddEditExpenseSheet(
             categoryErrorCount++
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             sound?.play(SoundEvent.LOGIN_FAIL)
-            onMessage("⚠️ الصنف إجباري — يرجى كتابة الصنف أو اختياره (مثال: طماط، بطاط)")
+            onMessage("⚠️ يرجى كتابة الصنف أو اختياره (مثال: طماط، بطاط)")
             categoryFocus.requestFocus()
             return
         }
@@ -419,6 +464,7 @@ fun AddEditExpenseSheet(
                 return
             }
         }
+        lastSaveDispatchUptimeMs = nowUptime
         onSave(
             editingExpense?.id,
             itemName.trim(),
@@ -513,6 +559,7 @@ fun AddEditExpenseSheet(
                                     sound?.play(SoundEvent.TAP)
                                     triggerSave()
                                 },
+                                enabled = !isSaving,
                                 modifier = Modifier
                                     .size(48.dp)
                                     .testTag("save_expense_top_button")
@@ -551,6 +598,47 @@ fun AddEditExpenseSheet(
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color.White
                                 )
+                            }
+                        }
+
+                        if (editingExpense == null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilterChip(
+                                    selected = continuousEntryEnabled,
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        sound?.play(SoundEvent.TAP)
+                                        onToggleContinuousEntry(!continuousEntryEnabled)
+                                    },
+                                    label = {
+                                        Text(
+                                            text = if (continuousEntryEnabled) "⚡ مواصلة الإضافة مفعّلة" else "مواصلة إضافة المصاريف",
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("continuous_entry_inline_toggle")
+                                )
+                                if (sessionSavedCount > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color.White.copy(alpha = 0.22f)
+                                    ) {
+                                        Text(
+                                            text = "تم حفظ ${MoneyUtils.formatCount(sessionSavedCount, useArabicDigits)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White,
+                                            modifier = Modifier
+                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                                .testTag("continuous_session_count")
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -701,6 +789,7 @@ fun AddEditExpenseSheet(
                             .fillMaxWidth()
                             .shakeOnError(itemErrorCount)
                             .bringIntoViewRequester(itemBringIntoView)
+                            .testTag("expense_item_card")
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -709,32 +798,29 @@ fun AddEditExpenseSheet(
                             SectionBadgeHeader(
                                 icon = AppIcons.ShoppingBag,
                                 title = "1. البند *",
-                                subtitle = "القسم الرئيسي (مثال: خضروات، وقود) — اكتب نقطة (.) للانتقال للصنف"
+                                subtitle = "القسم الرئيسي (مثال: خضروات، وقود) — اضغط مطولاً على أي اختصار لحذفه"
                             )
 
-                            if (topFrequentItems.isNotEmpty() && editingExpense == null && itemName.isBlank()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    topFrequentItems.forEach { preset ->
-                                        AssistChip(
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                sound?.play(SoundEvent.TAP)
-                                                itemName = preset.itemName
-                                            },
-                                            label = {
-                                                Text(
-                                                    "${CategoryIconMapper.iconFor(preset.itemName, preset.categoryGroup)} ${preset.itemName}"
-                                                )
-                                            }
-                                        )
-                                    }
+                            FieldShortcutsRow(
+                                fieldKey = FieldShortcutCodec.FIELD_ITEM,
+                                autoOptions = topFrequentItems.map { it.itemName to "${CategoryIconMapper.iconFor(it.itemName, it.categoryGroup)} ${it.itemName}" },
+                                customValues = customFieldShortcuts[FieldShortcutCodec.FIELD_ITEM].orEmpty(),
+                                hiddenValues = hiddenFieldShortcuts[FieldShortcutCodec.FIELD_ITEM].orEmpty(),
+                                selectedValue = itemName,
+                                onSelect = { selected ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    sound?.play(SoundEvent.TAP)
+                                    itemName = selected
+                                },
+                                onRequestAdd = {
+                                    addShortcutTargetField = FieldShortcutCodec.FIELD_ITEM
+                                    addShortcutInput = itemName.trim()
+                                },
+                                onRequestDelete = { value, isCustom ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    deleteShortcutTarget = Triple(FieldShortcutCodec.FIELD_ITEM, value, isCustom)
                                 }
-                            }
+                            )
 
                             OutlinedTextField(
                                 value = itemName,
@@ -743,23 +829,13 @@ fun AddEditExpenseSheet(
                                     if (dotIdx >= 0) {
                                         val before = raw.substring(0, dotIdx).trim()
                                         val after = raw.substring(dotIdx + 1).trimStart()
-                                        val normBefore = ArabicTextUtils.normalizeArabic(before)
-                                        val beforeIsKnownBeneficiary = knownBeneficiariesSet.any {
-                                            ArabicTextUtils.normalizeArabic(it) == normBefore
+                                        itemName = before
+                                        if (after.isNotEmpty()) {
+                                            categoryGroup = after
+                                            categoryManuallyEdited = true
+                                            showCategoryError = false
                                         }
-                                        if (beforeIsKnownBeneficiary) {
-                                            beneficiary = before
-                                            beneficiaryManuallyEdited = true
-                                            itemName = after
-                                        } else {
-                                            itemName = before
-                                            if (after.isNotEmpty()) {
-                                                categoryGroup = after
-                                                categoryManuallyEdited = true
-                                                showCategoryError = false
-                                            }
-                                            categoryFocus.requestFocus()
-                                        }
+                                        categoryFocus.requestFocus()
                                     } else {
                                         itemName = raw
                                     }
@@ -850,34 +926,32 @@ fun AddEditExpenseSheet(
                         ) {
                             SectionBadgeHeader(
                                 icon = AppIcons.Category,
-                                title = "2. الصنف * (إجباري)",
-                                subtitle = "نوع التفصيل داخل البند (مثال: طماط، بطاط) — أو نقطة (.) للانتقال للمبلغ"
+                                title = "2. الصنف *",
+                                subtitle = "الأكثر تكراراً ويومياً أولاً — اضغط مطولاً على أي اختصار لحذفه"
                             )
 
-                            if (subCategoriesForItem.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    subCategoriesForItem.forEach { catName ->
-                                        val isSelected = ArabicTextUtils.normalizeArabic(categoryGroup) ==
-                                            ArabicTextUtils.normalizeArabic(catName)
-                                        FilterChip(
-                                            selected = isSelected,
-                                            onClick = {
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                sound?.play(SoundEvent.TAP)
-                                                categoryGroup = catName
-                                                categoryManuallyEdited = true
-                                                showCategoryError = false
-                                            },
-                                            label = { Text(catName) }
-                                        )
-                                    }
+                            FieldShortcutsRow(
+                                fieldKey = FieldShortcutCodec.FIELD_CATEGORY,
+                                autoOptions = subCategoriesForItem.map { it to it },
+                                customValues = customFieldShortcuts[FieldShortcutCodec.FIELD_CATEGORY].orEmpty(),
+                                hiddenValues = hiddenFieldShortcuts[FieldShortcutCodec.FIELD_CATEGORY].orEmpty(),
+                                selectedValue = categoryGroup,
+                                onSelect = { catName ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    sound?.play(SoundEvent.TAP)
+                                    categoryGroup = catName
+                                    categoryManuallyEdited = true
+                                    showCategoryError = false
+                                },
+                                onRequestAdd = {
+                                    addShortcutTargetField = FieldShortcutCodec.FIELD_CATEGORY
+                                    addShortcutInput = categoryGroup.trim()
+                                },
+                                onRequestDelete = { value, isCustom ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    deleteShortcutTarget = Triple(FieldShortcutCodec.FIELD_CATEGORY, value, isCustom)
                                 }
-                            }
+                            )
 
                             Row(
                                 modifier = Modifier
@@ -940,11 +1014,11 @@ fun AddEditExpenseSheet(
                                         if (raw.isNotBlank()) showCategoryError = false
                                     }
                                 },
-                                label = { Text("الصنف * (إجباري)") },
+                                label = { Text("الصنف *") },
                                 placeholder = { Text("مثال: طماط، بطاط، أو اختر من الأصناف أعلاه...") },
                                 isError = showCategoryError && categoryGroup.isBlank(),
                                 supportingText = if (showCategoryError && categoryGroup.isBlank()) {
-                                    { Text("الصنف حقل إجباري — أدخل الصنف أو اختر من القائمة") }
+                                    { Text("يرجى كتابة الصنف أو اختياره من القائمة") }
                                 } else null,
                                 leadingIcon = {
                                     CategoryIconBadge(
@@ -988,38 +1062,36 @@ fun AddEditExpenseSheet(
                             SectionBadgeHeader(
                                 icon = AppIcons.Payments,
                                 title = "3. المبلغ بالريال اليمني",
-                                subtitle = "اختصارات سريعة ومبالغ معتادة بضغطة واحدة"
+                                subtitle = "اختصارات يومية ومتكررة، مع آلة حاسبة سريعة بجانب الخانة"
                             )
 
-                            // Contextual quick amounts remembered for this item/category
-                            if (contextPrediction.quickAmountsMinor.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
-                                        .testTag("quick_history_amounts_row"),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "المعتاد:",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    contextPrediction.quickAmountsMinor.forEachIndexed { idx, amtMinor ->
-                                        val majorStr = MoneyUtils.toMajorDouble(amtMinor).toString().removeSuffix(".0")
-                                        val prefix = if (idx == 0) "آخر: " else ""
-                                        FilterChip(
-                                            selected = parsedAmountMinor == amtMinor,
-                                            onClick = { amountText = majorStr },
-                                            label = {
-                                                Text(prefix + MoneyUtils.formatNumber(amtMinor, useArabicDigits))
-                                            }
-                                        )
-                                    }
+                            val amountAutoOptions = remember(contextPrediction.globalQuickAmountsMinor, useArabicDigits) {
+                                contextPrediction.globalQuickAmountsMinor.map { amtMinor ->
+                                    val majorStr = MoneyUtils.toMajorDouble(amtMinor).toString().removeSuffix(".0")
+                                    majorStr to MoneyUtils.formatNumber(amtMinor, useArabicDigits)
                                 }
                             }
+
+                            FieldShortcutsRow(
+                                fieldKey = FieldShortcutCodec.FIELD_AMOUNT,
+                                autoOptions = amountAutoOptions,
+                                customValues = customFieldShortcuts[FieldShortcutCodec.FIELD_AMOUNT].orEmpty(),
+                                hiddenValues = hiddenFieldShortcuts[FieldShortcutCodec.FIELD_AMOUNT].orEmpty(),
+                                selectedValue = amountText.trim(),
+                                onSelect = { majorStr ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    sound?.play(SoundEvent.TAP)
+                                    amountText = majorStr
+                                },
+                                onRequestAdd = {
+                                    addShortcutTargetField = FieldShortcutCodec.FIELD_AMOUNT
+                                    addShortcutInput = amountText.trim()
+                                },
+                                onRequestDelete = { value, isCustom ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    deleteShortcutTarget = Triple(FieldShortcutCodec.FIELD_AMOUNT, value, isCustom)
+                                }
+                            )
 
                             OutlinedTextField(
                                 value = amountText,
@@ -1027,18 +1099,42 @@ fun AddEditExpenseSheet(
                                 label = { Text("المبلغ (ر.ي) *") },
                                 placeholder = { Text("أدخل المبلغ بالأرقام") },
                                 trailingIcon = {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         modifier = Modifier.padding(end = 6.dp)
                                     ) {
-                                        Text(
-                                            text = "ر.ي",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .testTag("amount_calculator_button")
+                                        ) {
+                                            IconButton(
+                                                onClick = { showCalculatorDialog = true },
+                                                modifier = Modifier.fillMaxSize()
+                                            ) {
+                                                Icon(
+                                                    imageVector = AppIcons.Tune,
+                                                    contentDescription = "فتح الآلة الحاسبة",
+                                                    tint = MaterialTheme.colorScheme.secondary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = "ر.ي",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
                                     }
                                 },
                                 keyboardOptions = KeyboardOptions(
@@ -1191,19 +1287,29 @@ fun AddEditExpenseSheet(
                                     .testTag("expense_beneficiary_input")
                             )
 
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                contextPrediction.beneficiaryOptions.forEach { b ->
-                                    val isRec = b == contextPrediction.recommendedBeneficiary
-                                    FilterChip(
-                                        selected = beneficiary == b,
-                                        onClick = {
-                                            beneficiary = b
-                                            beneficiaryManuallyEdited = true
-                                        },
-                                        label = { Text(if (isRec) "★ $b" else b) }
-                                    )
+                            FieldShortcutsRow(
+                                fieldKey = FieldShortcutCodec.FIELD_BENEFICIARY,
+                                autoOptions = contextPrediction.beneficiaryOptions.map { b ->
+                                    b to if (b == contextPrediction.recommendedBeneficiary) "★ $b" else b
+                                },
+                                customValues = customFieldShortcuts[FieldShortcutCodec.FIELD_BENEFICIARY].orEmpty(),
+                                hiddenValues = hiddenFieldShortcuts[FieldShortcutCodec.FIELD_BENEFICIARY].orEmpty(),
+                                selectedValue = beneficiary,
+                                onSelect = { b ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    sound?.play(SoundEvent.TAP)
+                                    beneficiary = b
+                                    beneficiaryManuallyEdited = true
+                                },
+                                onRequestAdd = {
+                                    addShortcutTargetField = FieldShortcutCodec.FIELD_BENEFICIARY
+                                    addShortcutInput = beneficiary.trim()
+                                },
+                                onRequestDelete = { value, isCustom ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    deleteShortcutTarget = Triple(FieldShortcutCodec.FIELD_BENEFICIARY, value, isCustom)
                                 }
-                            }
+                            )
 
                             OutlinedTextField(
                                 value = dateInput,
@@ -1271,7 +1377,27 @@ fun AddEditExpenseSheet(
                             SectionBadgeHeader(
                                 icon = AppIcons.EditNote,
                                 title = "5. الملاحظات (الخانة الأخيرة)",
-                                subtitle = "اضغط تم / Enter هنا لحفظ المصروف فوراً بدون تأكيد"
+                                subtitle = "اضغط تم / Enter للحفظ فوراً (مرة واحدة) مع اختصارات سريعة"
+                            )
+                            FieldShortcutsRow(
+                                fieldKey = FieldShortcutCodec.FIELD_NOTE,
+                                autoOptions = contextPrediction.topNotes.map { it to it },
+                                customValues = customFieldShortcuts[FieldShortcutCodec.FIELD_NOTE].orEmpty(),
+                                hiddenValues = hiddenFieldShortcuts[FieldShortcutCodec.FIELD_NOTE].orEmpty(),
+                                selectedValue = notes,
+                                onSelect = { selected ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    sound?.play(SoundEvent.TAP)
+                                    notes = selected
+                                },
+                                onRequestAdd = {
+                                    addShortcutTargetField = FieldShortcutCodec.FIELD_NOTE
+                                    addShortcutInput = notes.trim()
+                                },
+                                onRequestDelete = { value, isCustom ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    deleteShortcutTarget = Triple(FieldShortcutCodec.FIELD_NOTE, value, isCustom)
+                                }
                             )
                             OutlinedTextField(
                                 value = notes,
@@ -1434,6 +1560,7 @@ fun AddEditExpenseSheet(
                                 sound?.play(SoundEvent.TAP)
                                 triggerSave()
                             },
+                            enabled = !isSaving,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary
                             ),
@@ -1446,7 +1573,12 @@ fun AddEditExpenseSheet(
                             Icon(Icons.Default.Check, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                if (editingExpense == null) "حفظ المصروف" else "حفظ التعديلات",
+                                when {
+                                    isSaving -> "جاري الحفظ..."
+                                    editingExpense == null && continuousEntryEnabled -> "حفظ وإضافة التالي"
+                                    editingExpense == null -> "حفظ المصروف"
+                                    else -> "حفظ التعديلات"
+                                },
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
@@ -1504,6 +1636,202 @@ fun AddEditExpenseSheet(
                 TextButton(onClick = { pendingSimilarConfirm = null }) { Text("إلغاء") }
             }
         )
+    }
+
+    if (showCalculatorDialog) {
+        SmartCalculatorDialog(
+            initialAmountText = amountText,
+            useArabicDigits = useArabicDigits,
+            applyButtonLabel = "اعتماد المبلغ",
+            onDismiss = { showCalculatorDialog = false },
+            onApplyAmount = { computed ->
+                amountText = SmartCalculatorEvaluator.formatCleanNumber(computed)
+                showCalculatorDialog = false
+            }
+        )
+    }
+
+    addShortcutTargetField?.let { fieldKey ->
+        val fieldTitle = when (fieldKey) {
+            FieldShortcutCodec.FIELD_ITEM -> "اختصار جديد للبند"
+            FieldShortcutCodec.FIELD_CATEGORY -> "اختصار جديد للصنف"
+            FieldShortcutCodec.FIELD_AMOUNT -> "اختصار جديد للمبلغ"
+            FieldShortcutCodec.FIELD_BENEFICIARY -> "اختصار جديد للمستفيد"
+            else -> "اختصار جديد للملاحظات"
+        }
+        AlertDialog(
+            onDismissRequest = { addShortcutTargetField = null },
+            title = { Text(fieldTitle) },
+            text = {
+                OutlinedTextField(
+                    value = addShortcutInput,
+                    onValueChange = { addShortcutInput = it },
+                    singleLine = true,
+                    label = { Text("القيمة السريعة") },
+                    placeholder = {
+                        Text(
+                            if (fieldKey == FieldShortcutCodec.FIELD_AMOUNT) "مثال: 2500"
+                            else "أدخل الاختصار المفضل"
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (fieldKey == FieldShortcutCodec.FIELD_AMOUNT) KeyboardType.Decimal else KeyboardType.Text
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("add_shortcut_dialog_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val cleaned = if (fieldKey == FieldShortcutCodec.FIELD_AMOUNT) {
+                            val parsed = MoneyUtils.parseAmountToMinor(addShortcutInput)
+                            if (parsed == null || parsed <= 0L) {
+                                onMessage("⚠️ أدخل مبلغاً رقمياً صالحاً للاختصار")
+                                return@Button
+                            }
+                            MoneyUtils.toMajorDouble(parsed).toString().removeSuffix(".0")
+                        } else addShortcutInput.trim()
+                        if (cleaned.isNotBlank()) {
+                            onAddFieldShortcut(fieldKey, cleaned)
+                            addShortcutTargetField = null
+                        }
+                    },
+                    modifier = Modifier.testTag("add_shortcut_dialog_confirm")
+                ) {
+                    Text("إضافة الاختصار")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { addShortcutTargetField = null }) {
+                    Text("إلغاء")
+                }
+            }
+        )
+    }
+
+    deleteShortcutTarget?.let { (fieldKey, rawValue, isCustom) ->
+        AlertDialog(
+            onDismissRequest = { deleteShortcutTarget = null },
+            title = { Text(if (isCustom) "حذف الاختصار" else "إخفاء الاختصار") },
+            text = {
+                Text(
+                    if (isCustom) "هل تريد حذف الاختصار «$rawValue» نهائياً؟"
+                    else "هل تريد إخفاء الاختصار التلقائي «$rawValue» من القائمة السريعة؟"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRemoveFieldShortcut(fieldKey, rawValue, isCustom)
+                        deleteShortcutTarget = null
+                    },
+                    modifier = Modifier.testTag("delete_shortcut_dialog_confirm")
+                ) {
+                    Text(if (isCustom) "حذف" else "إخفاء")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteShortcutTarget = null }) {
+                    Text("تراجع")
+                }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FieldShortcutsRow(
+    fieldKey: String,
+    autoOptions: List<Pair<String, String>>,
+    customValues: List<String>,
+    hiddenValues: Set<String>,
+    selectedValue: String,
+    onSelect: (String) -> Unit,
+    onRequestAdd: () -> Unit,
+    onRequestDelete: (value: String, isCustom: Boolean) -> Unit
+) {
+    val normHidden = remember(hiddenValues) {
+        hiddenValues.map { ArabicTextUtils.normalizeArabic(it) }.toSet()
+    }
+    val customNormSet = remember(customValues) {
+        customValues.map { ArabicTextUtils.normalizeArabic(it) }.toSet()
+    }
+
+    val mergedChips = remember(autoOptions, customValues, normHidden) {
+        val out = mutableListOf<Triple<String, String, Boolean>>() // raw, label, isCustom
+        val seen = HashSet<String>()
+        for (c in customValues) {
+            val n = ArabicTextUtils.normalizeArabic(c)
+            if (n.isBlank() || n in normHidden || !seen.add(n)) continue
+            out.add(Triple(c, "★ $c", true))
+        }
+        for ((raw, label) in autoOptions) {
+            val n = ArabicTextUtils.normalizeArabic(raw)
+            if (n.isBlank() || n in normHidden || !seen.add(n)) continue
+            out.add(Triple(raw, label, n in customNormSet))
+        }
+        out
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .testTag("shortcuts_row_$fieldKey"),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .combinedClickable(onClick = onRequestAdd)
+                .testTag("add_shortcut_$fieldKey")
+        ) {
+            Text(
+                text = "+ إضافة",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+            )
+        }
+        mergedChips.forEach { (raw, label, isCustom) ->
+            val isSel = selectedValue.isNotBlank() &&
+                ArabicTextUtils.normalizeArabic(selectedValue) == ArabicTextUtils.normalizeArabic(raw)
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = when {
+                    isSel -> MaterialTheme.colorScheme.primary
+                    isCustom -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f)
+                },
+                border = if (isSel || isCustom) {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (isSel) 1f else 0.3f))
+                } else null,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .combinedClickable(
+                        onClick = { onSelect(raw) },
+                        onLongClick = { onRequestDelete(raw, isCustom) }
+                    )
+                    .testTag("shortcut_chip_${fieldKey}_$raw")
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (isSel || isCustom) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
+            }
+        }
     }
 }
 

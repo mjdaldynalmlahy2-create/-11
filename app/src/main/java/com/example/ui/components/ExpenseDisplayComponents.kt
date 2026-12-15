@@ -216,15 +216,20 @@ fun ExpenseGridTileCard(
     val interactionSource = remember { MutableInteractionSource() }
     val borderStroke = when {
         isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-        isHighlighted -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+        isHighlighted -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
         else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+    }
+    val cardBg = if (isHighlighted || isSelected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+    } else {
+        MaterialTheme.colorScheme.surface
     }
 
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = cardBg),
         border = borderStroke,
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isHighlighted) 3.dp else 1.dp),
         modifier = modifier
             .fillMaxWidth()
             .pressScale(interactionSource)
@@ -303,6 +308,15 @@ fun ExpenseGridTileCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (expense.notes.isNotBlank()) {
+                Text(
+                    text = "📝 ${expense.notes}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -324,15 +338,20 @@ fun ExpenseMediumGridCard(
     val interactionSource = remember { MutableInteractionSource() }
     val borderStroke = when {
         isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-        isHighlighted -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+        isHighlighted -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
         else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f))
+    }
+    val cardBg = if (isHighlighted || isSelected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+    } else {
+        MaterialTheme.colorScheme.surface
     }
 
     Card(
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = cardBg),
         border = borderStroke,
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isHighlighted) 3.dp else 2.dp),
         modifier = modifier
             .fillMaxWidth()
             .pressScale(interactionSource)
@@ -497,13 +516,22 @@ fun ExpenseDetailedListCard(
         anim.value
     } else 0f
     val interactionSource = remember { MutableInteractionSource() }
-    val surfaceColor = MaterialTheme.colorScheme.surface
+    val surfaceColor = if (isHighlighted) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val cardBorder = if (isHighlighted) {
+        BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f))
+    }
 
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = surfaceColor),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = cardBorder,
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isHighlighted) 3.dp else 1.dp),
         modifier = modifier
             .fillMaxWidth()
             .pressScale(interactionSource)
@@ -978,12 +1006,15 @@ fun ExpenseTimelineCard(
         Card(
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(
-                containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                else MaterialTheme.colorScheme.surface
+                containerColor = when {
+                    isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    isHighlighted -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                    else -> MaterialTheme.colorScheme.surface
+                }
             ),
             border = BorderStroke(
-                width = if (isHighlighted || isSelected) 1.5.dp else 1.dp,
-                color = if (isHighlighted || isSelected) visual.accentColor.copy(alpha = 0.7f)
+                width = if (isHighlighted || isSelected) 2.dp else 1.dp,
+                color = if (isHighlighted || isSelected) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f)
             ),
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
@@ -1145,6 +1176,7 @@ fun ExpenseCompactTableRow(
     val interactionSource = remember { MutableInteractionSource() }
     val rowBg = when {
         isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        isHighlighted -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
         index % 2 == 0 -> MaterialTheme.colorScheme.surface
         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
     }
@@ -1153,7 +1185,7 @@ fun ExpenseCompactTableRow(
         shape = RoundedCornerShape(12.dp),
         color = rowBg,
         border = BorderStroke(
-            width = if (isHighlighted || isSelected) 1.4.dp else 0.8.dp,
+            width = if (isHighlighted || isSelected) 1.8.dp else 0.8.dp,
             color = if (isHighlighted || isSelected) MaterialTheme.colorScheme.primary
             else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
         ),
@@ -1219,6 +1251,15 @@ fun ExpenseCompactTableRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
+                if (expense.notes.isNotBlank()) {
+                    Text(
+                        text = "📝 ${expense.notes}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             Surface(
                 shape = RoundedCornerShape(8.dp),

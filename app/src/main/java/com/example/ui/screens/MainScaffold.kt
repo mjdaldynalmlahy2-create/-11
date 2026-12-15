@@ -79,6 +79,7 @@ import com.example.R
 import com.example.core.audio.LocalSoundManager
 import com.example.core.audio.SoundEvent
 import com.example.core.common.CustomQuickButton
+import com.example.core.common.MoneyUtils
 import com.example.core.database.BudgetChangeSource
 import com.example.core.database.ExpenseEntity
 import com.example.core.update.AppUpdateState
@@ -93,6 +94,7 @@ import com.example.ui.components.MarqueeTickerBar
 import com.example.ui.components.MigrationReportDialog
 import com.example.ui.components.SecurityStatementDialog
 import com.example.ui.components.SharedBudgetImportDialog
+import com.example.ui.components.SmartCalculatorDialog
 import com.example.ui.components.SuccessCheckmarkOverlay
 import com.example.ui.components.SyncProgressBanner
 import com.example.ui.components.SyncReminderDialog
@@ -231,12 +233,17 @@ internal fun AuthenticatedMainContent(
     val biometricEnabled by vm.biometricEnabled.collectAsStateWithLifecycle()
     val appLockEnabled by vm.appLockEnabled.collectAsStateWithLifecycle()
     val flagSecureEnabled by vm.flagSecureEnabled.collectAsStateWithLifecycle()
+    val isSavingExpense by vm.isSavingExpense.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(if (initialOpenExpenses) MainTab.EXPENSES else MainTab.HOME) }
     var reportsInitialTab by remember { mutableIntStateOf(0) }
     var showAddSheet by remember { mutableStateOf(initialOpenAdd) }
     var editingExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
     var prefillQuickButton by remember { mutableStateOf<CustomQuickButton?>(null) }
+    var prefillAmountMinor by remember { mutableStateOf<Long?>(null) }
+    var prefillItemName by remember { mutableStateOf<String?>(null) }
+    var continuousSaveSeq by remember { mutableIntStateOf(0) }
+    var showCalculatorDialog by remember { mutableStateOf(false) }
     var showAiSheet by remember { mutableStateOf(false) }
     var aiInitialPrompt by remember { mutableStateOf<String?>(null) }
     var detailExpenseId by remember { mutableStateOf<String?>(null) }
@@ -370,7 +377,24 @@ internal fun AuthenticatedMainContent(
     }
 
     val canEdit = settings.activeRole != "VIEWER"
-    val isOwnerOrLocal = settings.activeRole == "OWNER" || settings.activeFamilyId.isBlank()
+    val isOwnerOrLocal = settings.activeRole == "OWNER" || (settings.activeFamilyId.isBlank() && canEdit)
+
+    LaunchedEffect(canEdit) {
+        if (!canEdit) {
+            showAddSheet = false
+            showAiSheet = false
+            if (moreSubRoute in setOf(
+                    MoreSubRoute.RECURRING,
+                    MoreSubRoute.CLEANUP,
+                    MoreSubRoute.IMPORT_EXPORT,
+                    MoreSubRoute.TRASH,
+                    MoreSubRoute.MEMBERS
+                )
+            ) {
+                moreSubRoute = MoreSubRoute.MENU
+            }
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
@@ -553,6 +577,7 @@ internal fun AuthenticatedMainContent(
                 }
             )
             MoreSubRoute.ABOUT -> AboutAppScreen(onBack = { moreSubRoute = MoreSubRoute.MENU })
+            MoreSubRoute.CALCULATOR,
             MoreSubRoute.MENU -> Unit
         }
     } else {
@@ -775,7 +800,8 @@ internal fun AuthenticatedMainContent(
                                                 },
                                                 onRemoveQuickButton = vm::removeCustomQuickButton,
                                                 onLogRecurringNow = vm::logRecurringNow,
-                                                onLoadDemoYear = vm::loadFullYearDemoData
+                                                onLoadDemoYear = vm::loadFullYearDemoData,
+                                                onOpenCalculator = { showCalculatorDialog = true }
                                             )
                                         }
                                         MainTab.EXPENSES -> {
@@ -896,8 +922,12 @@ internal fun AuthenticatedMainContent(
                                                 conflictCount = conflictExpenses.size,
                                                 listState = moreMenuListState,
                                                 onNavigate = {
-                                                    returnToSettingsFromSound = false
-                                                    moreSubRoute = it
+                                                    if (it == MoreSubRoute.CALCULATOR) {
+                                                        showCalculatorDialog = true
+                                                    } else {
+                                                        returnToSettingsFromSound = false
+                                                        moreSubRoute = it
+                                                    }
                                                 },
                                                 onOpenConflicts = { showConflictsDialog = true },
                                                 onSyncNow = vm::syncNow
@@ -995,6 +1025,7 @@ internal fun AuthenticatedMainContent(
                 val budgets by vm.budgets.collectAsStateWithLifecycle()
                 val allNotes by vm.notes.collectAsStateWithLifecycle()
                 val itemNotes = allNotes.filter { it.relatedItemKey == key }
+                val categoryDisplayName = scopedExpenses.firstOrNull { it.itemKey == key }?.itemName ?: key
                 CategoryDetailScreen(
                     itemKey = key,
                     allExpenses = scopedExpenses,
@@ -1013,6 +1044,22 @@ internal fun AuthenticatedMainContent(
                     onBack = { detailCategoryKey = null },
                     onSaveBudget = { k, d, m -> vm.saveItemBudget(k, d, m) },
                     onOpenExpenseDetail = { detailExpenseId = it },
+                    onEditExpense = { exp ->
+                        editingExpense = exp
+                        prefillQuickButton = null
+                        prefillAmountMinor = null
+                        prefillItemName = null
+                        showAddSheet = true
+                    },
+                    onDeleteExpense = vm::deleteExpenseWithUndo,
+                    onDeleteBatch = vm::deleteBatchWithUndo,
+                    onAddExpenseForCategory = {
+                        editingExpense = null
+                        prefillQuickButton = null
+                        prefillAmountMinor = null
+                        prefillItemName = categoryDisplayName
+                        showAddSheet = true
+                    },
                     onAddCategoryNote = vm::addNote,
                     onReplyNote = vm::replyNote,
                     onMessage = vm::emitSnackbar
@@ -1030,28 +1077,65 @@ internal fun AuthenticatedMainContent(
     }
 
     // Modal Overlays & Dialogs
-    if (showAddSheet) {
+    if (showAddSheet && canEdit) {
         val allActive by vm.allActiveExpenses.collectAsStateWithLifecycle()
         AddEditExpenseSheet(
             editingExpense = editingExpense,
             existingExpenses = allActive,
             useArabicDigits = settings.useArabicDigits,
             prefillQuickButton = prefillQuickButton,
+            prefillAmountMinor = prefillAmountMinor,
+            prefillItemName = prefillItemName,
+            continuousEntryEnabled = settings.continuousExpenseEntry,
+            isSaving = isSavingExpense,
+            continuousSaveSeq = continuousSaveSeq,
+            customFieldShortcuts = settings.customFieldShortcuts,
+            hiddenFieldShortcuts = settings.hiddenFieldShortcuts,
+            onToggleContinuousEntry = vm::setContinuousExpenseEntry,
+            onAddFieldShortcut = vm::addFieldShortcut,
+            onRemoveFieldShortcut = vm::removeOrHideFieldShortcut,
             onSave = { editId, item, ben, minor, cur, fx, notesStr, spentAt, uris, catGroup ->
                 vm.saveExpense(editId, item, ben, minor, cur, fx, notesStr, spentAt, uris, categoryGroup = catGroup) {
-                    showAddSheet = false
-                    editingExpense = null
-                    prefillQuickButton = null
                     saveSuccessMessage = if (editId == null) "تم إضافة المصروف بنجاح" else "تم تحديث المصروف بنجاح"
                     showSaveSuccessOverlay = true
+                    if (editId == null && settings.continuousExpenseEntry) {
+                        continuousSaveSeq++
+                    } else {
+                        showAddSheet = false
+                        editingExpense = null
+                        prefillQuickButton = null
+                        prefillAmountMinor = null
+                        prefillItemName = null
+                    }
                 }
             },
             onDismiss = {
                 showAddSheet = false
                 editingExpense = null
                 prefillQuickButton = null
+                prefillAmountMinor = null
+                prefillItemName = null
+                continuousSaveSeq = 0
             },
             onMessage = vm::emitSnackbar
+        )
+    }
+
+    if (showCalculatorDialog) {
+        SmartCalculatorDialog(
+            useArabicDigits = settings.useArabicDigits,
+            applyButtonLabel = if (canEdit) "إضافة كمصروف" else "إغلاق",
+            onDismiss = { showCalculatorDialog = false },
+            onApplyAmount = { computed ->
+                showCalculatorDialog = false
+                if (canEdit) {
+                    editingExpense = null
+                    prefillQuickButton = null
+                    prefillItemName = null
+                    prefillAmountMinor = MoneyUtils.toMinorUnits(computed)
+                    showAddSheet = true
+                }
+            }
         )
     }
 
@@ -1097,12 +1181,14 @@ internal fun AuthenticatedMainContent(
     if (showViewerRating) {
         ViewerRatingDialog(onSubmit = vm::submitViewerFeedback, onDismiss = vm::dismissViewerRating)
     }
-    incomingBudget?.let { payload ->
-        SharedBudgetImportDialog(
-            payload = payload,
-            onApply = vm::applySharedBudgetPayload,
-            onDismiss = vm::dismissIncomingBudget
-        )
+    if (isOwnerOrLocal) {
+        incomingBudget?.let { payload ->
+            SharedBudgetImportDialog(
+                payload = payload,
+                onApply = vm::applySharedBudgetPayload,
+                onDismiss = vm::dismissIncomingBudget
+            )
+        }
     }
     if (showConflictsDialog) {
         ConflictResolutionDialog(

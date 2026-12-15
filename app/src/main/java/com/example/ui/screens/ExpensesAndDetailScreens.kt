@@ -138,7 +138,7 @@ fun ExpensesListScreen(
     onDeleteExpense: (String) -> Unit,
     onDeleteBatch: (List<String>) -> Unit
 ) {
-    val isOwnerOrLocal = settings.activeRole == "OWNER" || settings.activeFamilyId.isBlank()
+    val isOwnerOrLocal = settings.activeRole == "OWNER" || (settings.activeFamilyId.isBlank() && settings.activeRole != "VIEWER")
     val canEditAny = settings.activeRole != "VIEWER"
     fun canModify(exp: ExpenseEntity): Boolean = isOwnerOrLocal || (settings.activeRole == "EDITOR" && exp.createdBy == currentUserUid)
     fun canDelete(exp: ExpenseEntity): Boolean = isOwnerOrLocal

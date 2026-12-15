@@ -58,6 +58,37 @@ object ReportsEngine {
         var count: Int = 0
     )
 
+    fun computeMonthlySeries(expenses: List<ExpenseEntity>): List<MonthSummary> {
+        val byMonth = HashMap<String, MutableList<ExpenseEntity>>()
+        val monthTotals = HashMap<String, Long>()
+        for (exp in expenses) {
+            if (exp.deletedAt != null) continue
+            val ym = DateTimeUtils.yearMonthKey(exp.spentAt)
+            byMonth.getOrPut(ym) { ArrayList() }.add(exp)
+            monthTotals[ym] = (monthTotals[ym] ?: 0L) + exp.amountMinor
+        }
+        if (byMonth.isEmpty()) return emptyList()
+
+        val last12Keys = byMonth.keys.sortedDescending().take(12).reversed()
+        var maxTotal = 1L
+        for (ym in last12Keys) {
+            val t = monthTotals[ym] ?: 0L
+            if (t > maxTotal) maxTotal = t
+        }
+
+        return last12Keys.map { ym ->
+            val list = byMonth[ym].orEmpty()
+            val total = monthTotals[ym] ?: 0L
+            MonthSummary(
+                yearMonth = ym,
+                label = DateTimeUtils.formatYearMonthLabel(ym),
+                totalMinor = total,
+                count = list.size,
+                barFraction = (total.toFloat() / maxTotal.toFloat()).coerceIn(0f, 1f)
+            )
+        }
+    }
+
     fun computeMonthlyComparison(expenses: List<ExpenseEntity>): MonthlyComparisonResult? {
         val byMonth = HashMap<String, MutableList<ExpenseEntity>>()
         val monthTotals = HashMap<String, Long>()
