@@ -273,7 +273,7 @@ jobs:
               "signingCertSha256": cert_sha256,
               "sizeBytes": int(size_bytes),
               "publishedAt": published_at,
-              "releaseNotes": "يتضمن هذا الإصدار تحسينات عامة وإصلاحات للأداء والاستقرار."
+              "releaseNotes": "هوية مسار الجديدة، مع ثلاث أيقونات تشغيل تتبدل تلقائيًا بفاصل مستهدف قدره 10 دقائق، إلى جانب تحسينات الاستقرار."
           }
           with open(path, "w", encoding="utf-8") as file:
               json.dump(manifest, file, ensure_ascii=False, separators=(",", ":"))
@@ -289,6 +289,6 @@ jobs:
           else
             gh release create "$APP_RELEASE_TAG" "$APK" "$MANIFEST" \
               --target "$GITHUB_SHA" \
-              --title "مصاريف العائلة $APP_VERSION_NAME" \
-              --notes "إصدار جديد من تطبيق مصاريف العائلة."
+              --title "مسار $APP_VERSION_NAME" \
+              --notes "إصدار جديد من تطبيق مسار لإدارة مصاريف العائلة."
           fi

@@ -29,6 +29,7 @@ import com.example.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -229,7 +230,11 @@ class ViewerPermissionsAndNotificationsTest {
         shadowOf(Looper.getMainLooper()).idle()
         composeRule.waitForIdle()
 
-        val afterManual = runBlocking(Dispatchers.IO) { app.repository.prefs.settingsFlow.first() }
+        val afterManual = runBlocking(Dispatchers.IO) {
+            withTimeout(5_000) {
+                app.repository.prefs.settingsFlow.first { it.reminderTime == "19:30" }
+            }
+        }
         assertEquals("19:30", afterManual.reminderTime)
     }
 

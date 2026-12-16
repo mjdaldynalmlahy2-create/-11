@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">مصاريف العائلة</string>
-    <string name="app_full_title">💰 نظام إدارة مصاريف العائلة</string>
+    <string name="app_name">مسار</string>
+    <string name="app_full_title">مسار | إدارة مصاريف العائلة</string>
     <string name="shortcut_add_expense">إضافة مصروف</string>
     <string name="shortcut_view_expenses">عرض المصاريف</string>
     <string name="widget_description">ملخص مصاريف الشهر الحالي مع زر إضافة مصروف سريع</string>
@@ -10,7 +10,7 @@
     <string name="author_name_info">إعداد: مجدالدين فايد الملاهي</string>
     <string name="author_name_en">MAJD ALDYEN ALMLHEY</string>
     <string name="author_phone">781415102</string>
-    <string name="splash_rights">جميع الحقوق محفوظة لدى مجد الدين الملاهي مع تحيات مجد الدين الملاهي</string>
+    <string name="splash_rights">جميع الحقوق محفوظة © مجد الدين الملاهي • مع أطيب التحيات</string>
     <string name="splash_loading">جاري تحميل البيانات...</string>
     <string name="splash_version">الإصدار %1$s</string>
 

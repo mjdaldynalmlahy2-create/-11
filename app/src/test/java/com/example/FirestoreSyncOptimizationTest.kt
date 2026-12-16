@@ -48,9 +48,9 @@ class FirestoreSyncOptimizationTest {
     }
 
     @Test
-    fun `version bumped to 2_0_7 and versionCode 20007`() {
-        assertEquals("2.0.7", BuildConfig.VERSION_NAME)
-        assertEquals(20007, BuildConfig.VERSION_CODE)
+    fun `version bumped to 2_0_8 and versionCode 20008`() {
+        assertEquals("2.0.8", BuildConfig.VERSION_NAME)
+        assertEquals(20008, BuildConfig.VERSION_CODE)
     }
 
     @Test
