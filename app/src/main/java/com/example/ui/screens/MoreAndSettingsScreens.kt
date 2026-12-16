@@ -2352,7 +2352,7 @@ fun AboutAppScreen(onBack: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("💰", fontSize = 56.sp)
+            Text("مسار", fontSize = 42.sp, fontWeight = FontWeight.Black)
             Text(stringResource(R.string.app_full_title), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
             Text(stringResource(R.string.splash_version, BuildConfig.VERSION_NAME), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             HorizontalDivider()
