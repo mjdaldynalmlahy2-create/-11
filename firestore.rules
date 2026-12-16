@@ -25,6 +25,10 @@ service cloud.firestore {
       return /databases/$(database)/documents/families/$(fid)/members/$(uid);
     }
 
+    function familyPath(fid) {
+      return /databases/$(database)/documents/families/$(fid);
+    }
+
     function isMember(fid) {
       return isSignedIn() && exists(memberPath(fid, request.auth.uid));
     }
@@ -33,12 +37,16 @@ service cloud.firestore {
       return get(memberPath(fid, request.auth.uid)).data;
     }
 
+    function familyOwnerUid(fid) {
+      return get(familyPath(fid)).data.ownerUid;
+    }
+
     function isActiveMember(fid) {
       return isMember(fid) &&
              memberData(fid).familyId == fid &&
              memberData(fid).status == 'ACTIVE' &&
-             exists(/databases/$(database)/documents/families/$(fid)) &&
-             request.auth.uid in get(/databases/$(database)/documents/families/$(fid)).data.memberUids;
+             exists(familyPath(fid)) &&
+             request.auth.uid in get(familyPath(fid)).data.memberUids;
     }
 
     function memberRole(fid) {
@@ -91,6 +99,7 @@ service cloud.firestore {
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              data.defaultCurrency is string && data.defaultCurrency.size() >= 1 && data.defaultCurrency.size() <= 10 &&
              isValidReadableList(data.memberUids) &&
+             data.ownerUid in data.memberUids &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -109,9 +118,12 @@ service cloud.firestore {
     }
 
     function isValidMember(data, fid) {
-      return data.familyId == fid &&
+      return data.keys().hasAll(['familyId', 'ownerUid', 'readableByUids', 'uid', 'displayName', 'role', 'status', 'joinedAtMillis', 'lastSeenAtMillis', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['familyId', 'ownerUid', 'readableByUids', 'uid', 'displayName', 'email', 'role', 'status', 'inviteCode', 'joinedAtMillis', 'lastSeenAtMillis', 'createdAt', 'updatedAt']) &&
+             data.familyId == fid &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              isValidReadableList(data.readableByUids) &&
+             data.ownerUid in data.readableByUids &&
              data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
              (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
@@ -125,9 +137,12 @@ service cloud.firestore {
     }
 
     function isValidSettings(data, fid) {
-      return data.familyId == fid &&
+      return data.keys().hasAll(['familyId', 'ownerUid', 'readableByUids', 'blockViewers', 'hiddenItems', 'monthlyBudgetMinor', 'tickerText', 'reminderTime', 'securityStatementEnabled', 'defaultCurrency', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['familyId', 'ownerUid', 'readableByUids', 'blockViewers', 'hiddenItems', 'monthlyBudgetMinor', 'tickerText', 'reminderTime', 'securityStatementEnabled', 'defaultCurrency', 'createdAt', 'updatedAt']) &&
+             data.familyId == fid &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              isValidReadableList(data.readableByUids) &&
+             data.ownerUid in data.readableByUids &&
              data.blockViewers is bool &&
              data.hiddenItems is list && data.hiddenItems.size() <= 200 &&
              (data.hiddenItems.size() == 0 || data.hiddenItems[0] is string) &&
@@ -141,15 +156,19 @@ service cloud.firestore {
     }
 
     function isValidExpense(data, fid) {
-      return data.familyId == fid &&
+      return data.keys().hasAll(['familyId', 'ownerUid', 'readableByUids', 'itemName', 'itemKey', 'beneficiary', 'amountMinor', 'currency', 'notes', 'spentAtMillis', 'createdAtMillis', 'createdBy', 'createdByName', 'updatedBy', 'version', 'hidden', 'editedManually', 'contentSig', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['familyId', 'ownerUid', 'readableByUids', 'itemName', 'itemKey', 'beneficiary', 'amountMinor', 'currency', 'fxRate', 'categoryGroup', 'notes', 'spentAtMillis', 'createdAtMillis', 'createdBy', 'createdByName', 'updatedBy', 'version', 'deletedAtMillis', 'hidden', 'editedManually', 'contentSig', 'createdAt', 'updatedAt']) &&
+             data.familyId == fid &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              isValidReadableList(data.readableByUids) &&
+             data.ownerUid in data.readableByUids &&
              data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 120 &&
              data.itemKey is string && data.itemKey.size() >= 1 && data.itemKey.size() <= 120 &&
              data.beneficiary is string && data.beneficiary.size() >= 1 && data.beneficiary.size() <= 120 &&
              data.amountMinor is int && data.amountMinor > 0 &&
              data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 10 &&
              (!('fxRate' in data) || (data.fxRate is number && data.fxRate > 0)) &&
+             (!('categoryGroup' in data) || (data.categoryGroup is string && data.categoryGroup.size() <= 80)) &&
              data.notes is string && data.notes.size() <= 2000 &&
              data.spentAtMillis is int && data.spentAtMillis > 0 &&
              data.createdAtMillis is int && data.createdAtMillis > 0 &&
@@ -166,9 +185,12 @@ service cloud.firestore {
     }
 
     function isValidReceivable(data, fid) {
-      return data.familyId == fid &&
+      return data.keys().hasAll(['familyId', 'ownerUid', 'readableByUids', 'person', 'totalMinor', 'type', 'dateMillis', 'note', 'paid', 'createdBy', 'createdByName', 'version', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['familyId', 'ownerUid', 'readableByUids', 'person', 'totalMinor', 'type', 'dateMillis', 'dueDateMillis', 'note', 'paid', 'createdBy', 'createdByName', 'version', 'deletedAtMillis', 'createdAt', 'updatedAt']) &&
+             data.familyId == fid &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              isValidReadableList(data.readableByUids) &&
+             data.ownerUid in data.readableByUids &&
              data.person is string && data.person.size() >= 1 && data.person.size() <= 120 &&
              data.totalMinor is int && data.totalMinor > 0 &&
              data.type is string && (data.type == 'RECEIVABLE' || data.type == 'DEBT') &&
@@ -185,9 +207,12 @@ service cloud.firestore {
     }
 
     function isValidPayment(data, fid) {
-      return data.familyId == fid &&
+      return data.keys().hasAll(['familyId', 'ownerUid', 'readableByUids', 'receivableId', 'amountMinor', 'paidAtMillis', 'note', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['familyId', 'ownerUid', 'readableByUids', 'receivableId', 'amountMinor', 'paidAtMillis', 'note', 'createdBy', 'createdAt', 'updatedAt']) &&
+             data.familyId == fid &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              isValidReadableList(data.readableByUids) &&
+             data.ownerUid in data.readableByUids &&
              data.receivableId is string && isValidId(data.receivableId) &&
              data.amountMinor is int && data.amountMinor > 0 &&
              data.paidAtMillis is int && data.paidAtMillis > 0 &&
@@ -198,13 +223,16 @@ service cloud.firestore {
     }
 
     function isValidNote(data, fid) {
-      return data.familyId == fid &&
+      return data.keys().hasAll(['familyId', 'ownerUid', 'readableByUids', 'text', 'authorUid', 'authorName', 'authorRole', 'type', 'status', 'createdAtMillis', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['familyId', 'ownerUid', 'readableByUids', 'text', 'authorUid', 'authorName', 'authorRole', 'type', 'relatedExpenseId', 'relatedItemKey', 'status', 'adminReply', 'repliedByName', 'repliedAtMillis', 'createdAtMillis', 'deletedAtMillis', 'createdAt', 'updatedAt']) &&
+             data.familyId == fid &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              isValidReadableList(data.readableByUids) &&
+             data.ownerUid in data.readableByUids &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
              data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
              data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
-             data.authorRole is string && data.authorRole.size() >= 1 && data.authorRole.size() <= 20 &&
+             data.authorRole is string && isValidRole(data.authorRole) &&
              data.type is string && (data.type == 'GENERAL' || data.type == 'FIELD' || data.type == 'EXPENSE') &&
              (!('relatedExpenseId' in data) || (data.relatedExpenseId is string && data.relatedExpenseId.size() <= 128)) &&
              (!('relatedItemKey' in data) || (data.relatedItemKey is string && data.relatedItemKey.size() <= 120)) &&
@@ -219,9 +247,12 @@ service cloud.firestore {
     }
 
     function isValidBudget(data, fid) {
-      return data.familyId == fid &&
+      return data.keys().hasAll(['familyId', 'ownerUid', 'readableByUids', 'itemKey', 'displayName', 'monthlyBudgetMinor', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['familyId', 'ownerUid', 'readableByUids', 'itemKey', 'displayName', 'monthlyBudgetMinor', 'updatedBy', 'createdAt', 'updatedAt']) &&
+             data.familyId == fid &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              isValidReadableList(data.readableByUids) &&
+             data.ownerUid in data.readableByUids &&
              data.itemKey is string && data.itemKey.size() >= 1 && data.itemKey.size() <= 120 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
              data.monthlyBudgetMinor is int && data.monthlyBudgetMinor >= 0 &&
@@ -231,9 +262,12 @@ service cloud.firestore {
     }
 
     function isValidBudgetHistory(data, fid) {
-      return data.familyId == fid &&
+      return data.keys().hasAll(['familyId', 'ownerUid', 'readableByUids', 'itemKey', 'oldValueMinor', 'newValueMinor', 'source', 'note', 'actorName', 'atMillis', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['familyId', 'ownerUid', 'readableByUids', 'itemKey', 'oldValueMinor', 'newValueMinor', 'source', 'note', 'actorName', 'atMillis', 'createdAt', 'updatedAt']) &&
+             data.familyId == fid &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              isValidReadableList(data.readableByUids) &&
+             data.ownerUid in data.readableByUids &&
              data.itemKey is string && data.itemKey.size() >= 1 && data.itemKey.size() <= 120 &&
              data.oldValueMinor is int && data.oldValueMinor >= 0 &&
              data.newValueMinor is int && data.newValueMinor >= 0 &&
@@ -246,9 +280,12 @@ service cloud.firestore {
     }
 
     function isValidAudit(data, fid) {
-      return data.familyId == fid &&
+      return data.keys().hasAll(['familyId', 'ownerUid', 'readableByUids', 'entityType', 'entityId', 'action', 'actorUid', 'actorName', 'atMillis', 'diffJson', 'createdAt']) &&
+             data.keys().hasOnly(['familyId', 'ownerUid', 'readableByUids', 'entityType', 'entityId', 'action', 'actorUid', 'actorName', 'atMillis', 'diffJson', 'createdAt']) &&
+             data.familyId == fid &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              isValidReadableList(data.readableByUids) &&
+             data.ownerUid in data.readableByUids &&
              data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 40 &&
              data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
              data.action is string && data.action in ['CREATE', 'UPDATE', 'DELETE', 'RESTORE', 'PURGE', 'IMPORT', 'MERGE'] &&
@@ -260,9 +297,12 @@ service cloud.firestore {
     }
 
     function isValidActivity(data, fid) {
-      return data.familyId == fid &&
+      return data.keys().hasAll(['familyId', 'ownerUid', 'readableByUids', 'uid', 'displayName', 'role', 'atMillis', 'deviceLabel', 'createdAt']) &&
+             data.keys().hasOnly(['familyId', 'ownerUid', 'readableByUids', 'uid', 'displayName', 'role', 'atMillis', 'deviceLabel', 'createdAt']) &&
+             data.familyId == fid &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              isValidReadableList(data.readableByUids) &&
+             data.ownerUid in data.readableByUids &&
              data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
              data.role is string && isValidRole(data.role) &&
@@ -272,9 +312,12 @@ service cloud.firestore {
     }
 
     function isValidFeedback(data, fid) {
-      return data.familyId == fid &&
+      return data.keys().hasAll(['familyId', 'ownerUid', 'readableByUids', 'uid', 'rating', 'comment', 'atMillis', 'appVersion', 'androidVersion', 'locale', 'createdAt']) &&
+             data.keys().hasOnly(['familyId', 'ownerUid', 'readableByUids', 'uid', 'rating', 'comment', 'atMillis', 'appVersion', 'androidVersion', 'locale', 'createdAt']) &&
+             data.familyId == fid &&
              data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              isValidReadableList(data.readableByUids) &&
+             data.ownerUid in data.readableByUids &&
              data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
              data.rating is int && data.rating >= 1 && data.rating <= 5 &&
              data.comment is string && data.comment.size() <= 1000 &&
@@ -292,9 +335,9 @@ service cloud.firestore {
     function hasValidInviteForJoin(fid, code, requestedRole) {
       return code is string && isValidId(code) &&
              exists(/databases/$(database)/documents/family_invites/$(code)) &&
-             exists(/databases/$(database)/documents/families/$(fid)) &&
+             exists(familyPath(fid)) &&
              inviteDoc(code).familyId == fid &&
-             inviteDoc(code).ownerUid == get(/databases/$(database)/documents/families/$(fid)).data.ownerUid &&
+             inviteDoc(code).ownerUid == familyOwnerUid(fid) &&
              inviteDoc(code).expiresAtMillis > request.time.toMillis() &&
              inviteDoc(code).revoked == false &&
              inviteDoc(code).usedCount < inviteDoc(code).maxUses &&
@@ -325,7 +368,7 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(code) &&
                        incoming().ownerUid == request.auth.uid &&
                        isFamilyOwner(incoming().familyId) &&
-                       get(/databases/$(database)/documents/families/$(incoming().familyId)).data.ownerUid == request.auth.uid &&
+                       familyOwnerUid(incoming().familyId) == request.auth.uid &&
                        incoming().expiresAtMillis > request.time.toMillis() &&
                        incoming().usedCount == 0 &&
                        incoming().revoked == false &&
@@ -355,10 +398,10 @@ service cloud.firestore {
     }
 
     match /families/{fid} {
-      allow get: if isSignedIn() && isValidId(fid) &&
+      allow get: if isSignedIn() && isValidId(fid) && resource != null &&
                     (existing().ownerUid == request.auth.uid ||
                      (isActiveMember(fid) && request.auth.uid in existing().memberUids));
-      allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.memberUids;
+      allow list: if false;
       allow create: if isSignedIn() && isValidId(fid) &&
                        incoming().ownerUid == request.auth.uid &&
                        request.auth.uid in incoming().memberUids &&
@@ -383,7 +426,7 @@ service cloud.firestore {
 
       match /members/{memberUid} {
         allow get: if isSignedIn() && isValidId(memberUid) && isActiveMember(fid) &&
-                      (request.auth.uid == memberUid || request.auth.uid in existing().readableByUids);
+                      (request.auth.uid == memberUid || resource == null || request.auth.uid in existing().readableByUids);
         allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(memberUid) &&
                          isValidMember(incoming(), fid) &&
@@ -393,11 +436,12 @@ service cloud.firestore {
                             incoming().role == 'OWNER' &&
                             incoming().ownerUid == request.auth.uid &&
                             incoming().status == 'ACTIVE' &&
-                            getAfter(/databases/$(database)/documents/families/$(fid)).data.ownerUid == request.auth.uid) ||
+                            getAfter(familyPath(fid)).data.ownerUid == request.auth.uid) ||
                            (request.auth.uid == memberUid &&
                             (incoming().role == 'EDITOR' || incoming().role == 'VIEWER') &&
                             incoming().status == 'ACTIVE' &&
                             ('inviteCode' in incoming()) &&
+                            incoming().ownerUid == familyOwnerUid(fid) &&
                             hasValidInviteForJoin(fid, incoming().inviteCode, incoming().role))
                          );
         allow update: if isSignedIn() && isValidId(memberUid) &&
@@ -408,7 +452,8 @@ service cloud.firestore {
                          (
                            (isFamilyOwner(fid) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'displayName', 'readableByUids', 'lastSeenAtMillis', 'updatedAt'])) ||
-                           (request.auth.uid == memberUid &&
+                           (isActiveMember(fid) &&
+                            request.auth.uid == memberUid &&
                             incoming().role == existing().role &&
                             incoming().status == existing().status &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'lastSeenAtMillis', 'updatedAt']))
@@ -418,33 +463,39 @@ service cloud.firestore {
 
       match /settings/{settingId} {
         allow get: if isSignedIn() && isValidId(settingId) && isActiveMember(fid);
-        allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
+        allow list: if false;
         allow create: if isSignedIn() && isValidId(settingId) && isValidSettings(incoming(), fid) &&
-                         (isFamilyOwner(fid) ||
-                          (existsAfter(memberPath(fid, request.auth.uid)) &&
-                           getAfter(memberPath(fid, request.auth.uid)).data.role == 'OWNER' &&
-                           getAfter(memberPath(fid, request.auth.uid)).data.status == 'ACTIVE' &&
-                           getAfter(memberPath(fid, request.auth.uid)).data.ownerUid == request.auth.uid));
+                         (
+                           (isFamilyOwner(fid) && incoming().ownerUid == familyOwnerUid(fid)) ||
+                           (existsAfter(memberPath(fid, request.auth.uid)) &&
+                            getAfter(memberPath(fid, request.auth.uid)).data.role == 'OWNER' &&
+                            getAfter(memberPath(fid, request.auth.uid)).data.status == 'ACTIVE' &&
+                            getAfter(memberPath(fid, request.auth.uid)).data.ownerUid == request.auth.uid &&
+                            incoming().ownerUid == request.auth.uid)
+                         );
         allow update: if isSignedIn() && isValidId(settingId) && isFamilyOwner(fid) &&
                          isValidSettings(incoming(), fid) &&
                          incoming().familyId == existing().familyId &&
                          incoming().ownerUid == existing().ownerUid &&
+                         incoming().ownerUid == familyOwnerUid(fid) &&
                          incoming().createdAt == existing().createdAt;
         allow delete: if false;
       }
 
       match /expenses/{expenseId} {
         allow get: if isSignedIn() && isValidId(expenseId) && isActiveMember(fid) &&
-                      (request.auth.uid in existing().readableByUids);
+                      (resource == null || request.auth.uid in existing().readableByUids);
         allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(expenseId) &&
                          canWriteFamily(fid) &&
                          incoming().createdBy == request.auth.uid &&
+                         incoming().ownerUid == familyOwnerUid(fid) &&
                          isValidExpense(incoming(), fid);
         allow update: if isSignedIn() && isValidId(expenseId) &&
                          isValidExpense(incoming(), fid) &&
                          incoming().familyId == existing().familyId &&
                          incoming().ownerUid == existing().ownerUid &&
+                         incoming().ownerUid == familyOwnerUid(fid) &&
                          incoming().createdBy == existing().createdBy &&
                          incoming().createdAt == existing().createdAt &&
                          (
@@ -457,12 +508,16 @@ service cloud.firestore {
 
       match /receivables/{recId} {
         allow get: if isSignedIn() && isValidId(recId) && isActiveMember(fid) &&
-                      (request.auth.uid in existing().readableByUids);
+                      (resource == null || request.auth.uid in existing().readableByUids);
         allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(recId) && canWriteFamily(fid) &&
-                         incoming().createdBy == request.auth.uid && isValidReceivable(incoming(), fid);
+                         incoming().createdBy == request.auth.uid &&
+                         incoming().ownerUid == familyOwnerUid(fid) &&
+                         isValidReceivable(incoming(), fid);
         allow update: if isSignedIn() && isValidId(recId) && canWriteFamily(fid) &&
                          isValidReceivable(incoming(), fid) &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().ownerUid == familyOwnerUid(fid) &&
                          incoming().createdBy == existing().createdBy &&
                          incoming().createdAt == existing().createdAt &&
                          (isFamilyOwner(fid) || (isFamilyEditor(fid) && !('deletedAtMillis' in incoming()) && !('deletedAtMillis' in existing())));
@@ -471,19 +526,19 @@ service cloud.firestore {
 
       match /payments/{payId} {
         allow get: if isSignedIn() && isValidId(payId) && isActiveMember(fid) &&
-                      (request.auth.uid in existing().readableByUids);
+                      (resource == null || request.auth.uid in existing().readableByUids);
         allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(payId) && canWriteFamily(fid) &&
                          incoming().createdBy == request.auth.uid &&
                          isValidPayment(incoming(), fid) &&
-                         incoming().ownerUid == get(/databases/$(database)/documents/families/$(fid)).data.ownerUid &&
+                         incoming().ownerUid == familyOwnerUid(fid) &&
                          existsAfter(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)) &&
                          getAfter(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)).data.familyId == fid;
         allow update: if isSignedIn() && isValidId(payId) && isFamilyOwner(fid) &&
                          isValidPayment(incoming(), fid) &&
                          incoming().familyId == existing().familyId &&
                          incoming().ownerUid == existing().ownerUid &&
-                         incoming().ownerUid == get(/databases/$(database)/documents/families/$(fid)).data.ownerUid &&
+                         incoming().ownerUid == familyOwnerUid(fid) &&
                          incoming().receivableId == existing().receivableId &&
                          existsAfter(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)) &&
                          getAfter(/databases/$(database)/documents/families/$(fid)/receivables/$(incoming().receivableId)).data.familyId == fid &&
@@ -493,58 +548,87 @@ service cloud.firestore {
 
       match /notes/{noteId} {
         allow get: if isSignedIn() && isValidId(noteId) && isActiveMember(fid) &&
-                      (request.auth.uid in existing().readableByUids);
+                      (resource == null || request.auth.uid in existing().readableByUids);
         allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(noteId) && isActiveMember(fid) &&
-                         incoming().authorUid == request.auth.uid && isValidNote(incoming(), fid);
+                         incoming().authorUid == request.auth.uid &&
+                         incoming().authorRole == memberRole(fid) &&
+                         incoming().status == 'PENDING' &&
+                         !incoming().keys().hasAny(['adminReply', 'repliedByName', 'repliedAtMillis', 'deletedAtMillis']) &&
+                         incoming().ownerUid == familyOwnerUid(fid) &&
+                         incoming().readableByUids.hasOnly([incoming().ownerUid, request.auth.uid]) &&
+                         isValidNote(incoming(), fid);
         allow update: if isSignedIn() && isValidId(noteId) && isFamilyOwner(fid) &&
                          isValidNote(incoming(), fid) &&
+                         incoming().familyId == existing().familyId &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().ownerUid == familyOwnerUid(fid) &&
                          incoming().authorUid == existing().authorUid &&
-                         incoming().createdAt == existing().createdAt;
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().readableByUids.hasOnly([existing().ownerUid, existing().authorUid]);
         allow delete: if isSignedIn() && isValidId(noteId) && isFamilyOwner(fid);
       }
 
       match /budgets/{budgetId} {
         allow get: if isSignedIn() && isValidId(budgetId) && isActiveMember(fid) &&
-                      (request.auth.uid in existing().readableByUids);
+                      (resource == null || request.auth.uid in existing().readableByUids);
         allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
-        allow create: if isSignedIn() && isValidId(budgetId) && isFamilyOwner(fid) && isValidBudget(incoming(), fid);
+        allow create: if isSignedIn() && isValidId(budgetId) && isFamilyOwner(fid) &&
+                         incoming().ownerUid == familyOwnerUid(fid) &&
+                         isValidBudget(incoming(), fid);
         allow update: if isSignedIn() && isValidId(budgetId) && isFamilyOwner(fid) &&
-                         isValidBudget(incoming(), fid) && incoming().createdAt == existing().createdAt;
+                         isValidBudget(incoming(), fid) &&
+                         incoming().familyId == existing().familyId &&
+                         incoming().ownerUid == existing().ownerUid &&
+                         incoming().ownerUid == familyOwnerUid(fid) &&
+                         incoming().createdAt == existing().createdAt;
         allow delete: if isSignedIn() && isValidId(budgetId) && isFamilyOwner(fid);
       }
 
       match /budgetHistory/{historyId} {
         allow get: if isSignedIn() && isValidId(historyId) && isActiveMember(fid) &&
-                      (request.auth.uid in existing().readableByUids);
+                      (resource == null || request.auth.uid in existing().readableByUids);
         allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
-        allow create: if isSignedIn() && isValidId(historyId) && isFamilyOwner(fid) && isValidBudgetHistory(incoming(), fid);
+        allow create: if isSignedIn() && isValidId(historyId) && isFamilyOwner(fid) &&
+                         incoming().ownerUid == familyOwnerUid(fid) &&
+                         isValidBudgetHistory(incoming(), fid);
         allow update, delete: if false;
       }
 
       match /audit/{auditId} {
-        allow get: if isSignedIn() && isValidId(auditId) && isFamilyOwner(fid);
+        allow get: if isSignedIn() && isValidId(auditId) && isFamilyOwner(fid) &&
+                      (resource == null || request.auth.uid in existing().readableByUids);
         allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(auditId) && canWriteFamily(fid) &&
-                         incoming().actorUid == request.auth.uid && isValidAudit(incoming(), fid);
+                         incoming().actorUid == request.auth.uid &&
+                         incoming().ownerUid == familyOwnerUid(fid) &&
+                         isValidAudit(incoming(), fid);
         allow update, delete: if false;
       }
 
       match /activity/{activityId} {
-        allow get: if isSignedIn() && isValidId(activityId) && isFamilyOwner(fid);
+        allow get: if isSignedIn() && isValidId(activityId) && isActiveMember(fid) &&
+                      (isFamilyOwner(fid) || resource == null || request.auth.uid in existing().readableByUids);
         allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(activityId) && isActiveMember(fid) &&
-                         incoming().uid == request.auth.uid && isValidActivity(incoming(), fid);
+                         incoming().uid == request.auth.uid &&
+                         incoming().role == memberRole(fid) &&
+                         incoming().ownerUid == familyOwnerUid(fid) &&
+                         incoming().readableByUids.hasOnly([incoming().ownerUid, request.auth.uid]) &&
+                         isValidActivity(incoming(), fid);
         allow update: if false;
         allow delete: if isSignedIn() && isValidId(activityId) && isFamilyOwner(fid);
       }
 
       match /feedback/{feedbackId} {
         allow get: if isSignedIn() && isValidId(feedbackId) && isActiveMember(fid) &&
-                      (request.auth.uid in existing().readableByUids);
+                      (resource == null || request.auth.uid in existing().readableByUids);
         allow list: if isSignedIn() && isActiveMember(fid) && request.auth.uid in resource.data.readableByUids;
         allow create: if isSignedIn() && isValidId(feedbackId) && isActiveMember(fid) &&
-                         incoming().uid == request.auth.uid && isValidFeedback(incoming(), fid);
+                         incoming().uid == request.auth.uid &&
+                         incoming().ownerUid == familyOwnerUid(fid) &&
+                         incoming().readableByUids.hasOnly([incoming().ownerUid, request.auth.uid]) &&
+                         isValidFeedback(incoming(), fid);
         allow update, delete: if false;
       }
     }

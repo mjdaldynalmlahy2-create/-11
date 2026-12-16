@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -226,6 +227,44 @@ object FieldShortcutCodec {
     }
 }
 
+data class SyncWatermarks(
+    val expensesAt: Long = 0L,
+    val budgetsAt: Long = 0L,
+    val receivablesAt: Long = 0L,
+    val paymentsAt: Long = 0L,
+    val notesAt: Long = 0L,
+    val activityAt: Long = 0L,
+    val auditAt: Long = 0L,
+    val feedbackAt: Long = 0L,
+    val fullReconcileAt: Long = 0L
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("expensesAt", expensesAt)
+        put("budgetsAt", budgetsAt)
+        put("receivablesAt", receivablesAt)
+        put("paymentsAt", paymentsAt)
+        put("notesAt", notesAt)
+        put("activityAt", activityAt)
+        put("auditAt", auditAt)
+        put("feedbackAt", feedbackAt)
+        put("fullReconcileAt", fullReconcileAt)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): SyncWatermarks = if (obj == null) SyncWatermarks() else SyncWatermarks(
+            expensesAt = obj.optLong("expensesAt", 0L).coerceAtLeast(0L),
+            budgetsAt = obj.optLong("budgetsAt", 0L).coerceAtLeast(0L),
+            receivablesAt = obj.optLong("receivablesAt", 0L).coerceAtLeast(0L),
+            paymentsAt = obj.optLong("paymentsAt", 0L).coerceAtLeast(0L),
+            notesAt = obj.optLong("notesAt", 0L).coerceAtLeast(0L),
+            activityAt = obj.optLong("activityAt", 0L).coerceAtLeast(0L),
+            auditAt = obj.optLong("auditAt", 0L).coerceAtLeast(0L),
+            feedbackAt = obj.optLong("feedbackAt", 0L).coerceAtLeast(0L),
+            fullReconcileAt = obj.optLong("fullReconcileAt", 0L).coerceAtLeast(0L)
+        )
+    }
+}
+
 class AppPreferences(private val context: Context) {
     private object K {
         val THEME_ID = stringPreferencesKey("theme_id")
@@ -295,6 +334,7 @@ class AppPreferences(private val context: Context) {
         val CUSTOM_FIELD_SHORTCUTS = stringPreferencesKey("custom_field_shortcuts")
         val HIDDEN_FIELD_SHORTCUTS = stringPreferencesKey("hidden_field_shortcuts")
         val LAST_SEEN_VIEWER_ACTIVITY_AT = longPreferencesKey("last_seen_viewer_activity_at")
+        val SYNC_WATERMARKS_JSON = stringPreferencesKey("sync_watermarks_json")
     }
 
     val localDataScopeFlow: Flow<String> =
@@ -455,6 +495,29 @@ class AppPreferences(private val context: Context) {
         it[K.LAST_PULLED] = pulledAt
         it[K.LAST_SYNCED] = syncedAt
     }
+    suspend fun getSyncWatermarks(familyId: String, uid: String): SyncWatermarks {
+        if (familyId.isBlank() || uid.isBlank()) return SyncWatermarks()
+        val raw = context.appPrefsStore.data.map { it[K.SYNC_WATERMARKS_JSON] ?: "" }.first()
+        if (raw.isBlank()) return SyncWatermarks()
+        val scopeKey = "$familyId:$uid"
+        return runCatching {
+            val root = JSONObject(raw)
+            SyncWatermarks.fromJson(root.optJSONObject(scopeKey))
+        }.getOrDefault(SyncWatermarks())
+    }
+
+    suspend fun saveSyncWatermarks(familyId: String, uid: String, watermarks: SyncWatermarks) {
+        if (familyId.isBlank() || uid.isBlank()) return
+        val scopeKey = "$familyId:$uid"
+        context.appPrefsStore.edit { prefs ->
+            val root = runCatching {
+                val raw = prefs[K.SYNC_WATERMARKS_JSON] ?: ""
+                if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            }.getOrDefault(JSONObject())
+            root.put(scopeKey, watermarks.toJson())
+            prefs[K.SYNC_WATERMARKS_JSON] = root.toString()
+        }
+    }
     suspend fun setLastDailyReminderDate(day: String) = context.appPrefsStore.edit { it[K.LAST_REMINDER_DATE] = day }
     suspend fun setLastSeenViewerActivityAt(millis: Long) = context.appPrefsStore.edit { it[K.LAST_SEEN_VIEWER_ACTIVITY_AT] = millis }
     suspend fun setLastAutoExportDate(day: String) = context.appPrefsStore.edit { it[K.LAST_AUTO_EXPORT_DATE] = day }
@@ -536,6 +599,7 @@ class AppPreferences(private val context: Context) {
             it[K.ALERTED_BUDGET_STATES] = ""
             it[K.LAST_GOAL_CELEBRATED_MONTH] = ""
             it[K.DEMO_YEAR_SEEDED] = false
+            it[K.SYNC_WATERMARKS_JSON] = ""
         }
     }
 
@@ -570,6 +634,7 @@ class AppPreferences(private val context: Context) {
             it[K.ROLE] = "OWNER"
             it[K.OWNER_UID] = ""
             it[K.LAST_PULLED] = 0L
+            it[K.SYNC_WATERMARKS_JSON] = ""
             it[K.IS_OFFLINE_LOCAL_MODE] = false
             it[K.IS_SECRET_SINGLE_USER_MODE] = false
             it[K.SAVED_FIREBASE_UID] = ""

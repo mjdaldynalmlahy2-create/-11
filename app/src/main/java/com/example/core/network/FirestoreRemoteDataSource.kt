@@ -2,7 +2,6 @@ package com.example.core.network
 
 import android.content.Context
 import android.os.Build
-import java.security.SecureRandom
 import com.example.BuildConfig
 import com.example.R
 import com.example.core.common.UuidGenerator
@@ -14,6 +13,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
@@ -24,6 +24,13 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
+import java.security.SecureRandom
+
+data class FirestorePage<T>(
+    val items: List<T>,
+    val lastSnapshot: DocumentSnapshot?,
+    val hasMore: Boolean
+)
 
 class FirestoreRemoteDataSource private constructor(
     private val appContext: Context?,
@@ -235,100 +242,105 @@ class FirestoreRemoteDataSource private constructor(
         val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
         val code = codeRaw.trim().uppercase()
         val invitePath = "family_invites/$code"
+        val cleanVisitor = visitorName.trim().ifBlank { "مشاهد" }.take(80)
+        val email = (authOrNull?.currentUser?.email ?: "").take(120)
+
         return try {
-            val inviteSnap = withTimeout(10_000L) { db.collection("family_invites").document(code).get().await() }
-            val invite = inviteSnap.toObject(InviteDoc::class.java)
-                ?: return Result.failure(IllegalArgumentException("رمز الدعوة غير موجود"))
-            if (invite.revoked) return Result.failure(IllegalStateException("تم إلغاء هذه الدعوة"))
-            if (invite.usedCount >= invite.maxUses) return Result.failure(IllegalStateException("تجاوزت الدعوة الحد الأقصى للاستخدام"))
-            if (invite.expiresAtMillis < System.currentTimeMillis()) return Result.failure(IllegalStateException("انتهت صلاحية رمز الدعوة"))
-
-            val fid = invite.familyId
-            // A pending invite grants permission to join, not to read the family document.
-            // Membership is appended atomically with the member document and invite counter.
-            val now = System.currentTimeMillis()
-            val cleanVisitor = visitorName.trim().ifBlank { "مشاهد" }.take(80)
+            val inviteRef = db.collection("family_invites").document(code)
             val userRef = db.collection("users").document(uid)
-            val userExists = runCatching {
-                withTimeout(10_000L) { userRef.get().await().exists() }
-            }.getOrDefault(false)
 
-            val batch = db.batch()
-            batch.set(
-                db.collection("families").document(fid).collection("members").document(uid),
-                mapOf(
-                    "familyId" to fid,
-                    "ownerUid" to invite.ownerUid,
-                    "readableByUids" to listOf(invite.ownerUid, uid).distinct(),
-                    "uid" to uid,
-                    "displayName" to cleanVisitor,
-                    "email" to (authOrNull?.currentUser?.email ?: "").take(120),
-                    "role" to invite.role,
-                    "status" to "ACTIVE",
-                    "inviteCode" to code,
-                    "joinedAtMillis" to now,
-                    "lastSeenAtMillis" to now,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.update(
-                db.collection("families").document(fid),
-                mapOf(
-                    "memberUids" to FieldValue.arrayUnion(uid),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.update(
-                db.collection("family_invites").document(code),
-                mapOf(
-                    "usedCount" to (invite.usedCount + 1L),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            if (userExists) {
-                batch.update(
-                    userRef,
-                    mapOf(
-                        "displayName" to cleanVisitor,
-                        "familyId" to fid,
-                        "role" to invite.role,
-                        "updatedAt" to FieldValue.serverTimestamp()
+            val memberDoc = withTimeout(15_000L) {
+                db.runTransaction { tx ->
+                    // Execute all transaction reads before any writes.
+                    val inviteSnap = tx.get(inviteRef)
+                    val invite = inviteSnap.toObject(InviteDoc::class.java)
+                        ?: throw IllegalArgumentException("رمز الدعوة غير موجود")
+                    if (invite.revoked) throw IllegalStateException("تم إلغاء هذه الدعوة")
+                    if (invite.usedCount >= invite.maxUses) throw IllegalStateException("تجاوزت الدعوة الحد الأقصى للاستخدام")
+                    if (invite.expiresAtMillis < System.currentTimeMillis()) throw IllegalStateException("انتهت صلاحية رمز الدعوة")
+
+                    val userSnap = tx.get(userRef)
+                    val fid = invite.familyId
+                    val now = System.currentTimeMillis()
+                    val familyRef = db.collection("families").document(fid)
+                    val memberRef = familyRef.collection("members").document(uid)
+
+                    tx.set(
+                        memberRef,
+                        mapOf(
+                            "familyId" to fid,
+                            "ownerUid" to invite.ownerUid,
+                            "readableByUids" to listOf(invite.ownerUid, uid).distinct(),
+                            "uid" to uid,
+                            "displayName" to cleanVisitor,
+                            "email" to email,
+                            "role" to invite.role,
+                            "status" to "ACTIVE",
+                            "inviteCode" to code,
+                            "joinedAtMillis" to now,
+                            "lastSeenAtMillis" to now,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
-            } else {
-                batch.set(
-                    userRef,
-                    mapOf(
-                        "userId" to uid,
-                        "displayName" to cleanVisitor,
-                        "email" to (authOrNull?.currentUser?.email ?: "").take(120),
-                        "familyId" to fid,
-                        "role" to invite.role,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                    tx.update(
+                        familyRef,
+                        mapOf(
+                            "memberUids" to FieldValue.arrayUnion(uid),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
+                    tx.update(
+                        inviteRef,
+                        mapOf(
+                            "usedCount" to (invite.usedCount + 1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    if (userSnap.exists()) {
+                        tx.update(
+                            userRef,
+                            mapOf(
+                                "displayName" to cleanVisitor,
+                                "familyId" to fid,
+                                "role" to invite.role,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    } else {
+                        tx.set(
+                            userRef,
+                            mapOf(
+                                "userId" to uid,
+                                "displayName" to cleanVisitor,
+                                "email" to email,
+                                "familyId" to fid,
+                                "role" to invite.role,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+
+                    MemberDoc(
+                        id = uid,
+                        familyId = fid,
+                        ownerUid = invite.ownerUid,
+                        uid = uid,
+                        displayName = cleanVisitor,
+                        role = invite.role,
+                        status = "ACTIVE",
+                        inviteCode = code,
+                        joinedAtMillis = now,
+                        lastSeenAtMillis = now
+                    )
+                }.await()
             }
-            withTimeout(15_000L) { batch.commit().await() }
 
-            // Record visitor activity
-            recordActivity(fid, invite.ownerUid, cleanVisitor, invite.role)
+            // Record visitor activity after membership transaction commits cleanly.
+            recordActivity(memberDoc.familyId, memberDoc.ownerUid, cleanVisitor, memberDoc.role)
 
-            Result.success(
-                MemberDoc(
-                    id = uid,
-                    familyId = fid,
-                    ownerUid = invite.ownerUid,
-                    uid = uid,
-                    displayName = cleanVisitor,
-                    role = invite.role,
-                    status = "ACTIVE",
-                    inviteCode = code,
-                    joinedAtMillis = now,
-                    lastSeenAtMillis = now
-                )
-            )
+            Result.success(memberDoc)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -401,11 +413,28 @@ class FirestoreRemoteDataSource private constructor(
         }
     }
 
-    fun observeExpenses(familyId: String, isOwner: Boolean = true): Flow<List<ExpenseDoc>> = flow {
+    fun buildExpensesListQuery(
+        familyId: String,
+        uid: String,
+        isOwner: Boolean,
+        limitCount: Long = 100L
+    ): Query {
+        val base = db.collection("families").document(familyId).collection("expenses")
+            .whereArrayContains("readableByUids", uid)
+        val filtered = if (isOwner) base else base.whereEqualTo("hidden", false)
+        return filtered
+            .orderBy("spentAtMillis", Query.Direction.DESCENDING)
+            .limit(limitCount.coerceIn(1L, 500L))
+    }
+
+    fun observeExpenses(
+        familyId: String,
+        isOwner: Boolean = true,
+        limitCount: Long = 100L
+    ): Flow<List<ExpenseDoc>> = flow {
         val uid = requireUserId()
         val path = "families/$familyId/expenses"
-        val base = db.collection("families").document(familyId).collection("expenses")
-        val query = if (isOwner) base else base.whereEqualTo("hidden", false)
+        val query = buildExpensesListQuery(familyId, uid, isOwner, limitCount)
         emitAll(
             query
                 .snapshots()
@@ -421,11 +450,45 @@ class FirestoreRemoteDataSource private constructor(
         )
     }
 
-    fun observeNotes(familyId: String): Flow<List<NoteDoc>> = flow {
+    suspend fun fetchExpensesPage(
+        familyId: String,
+        isOwner: Boolean = true,
+        pageSize: Int = 50,
+        startAfterDoc: DocumentSnapshot? = null
+    ): Result<FirestorePage<ExpenseDoc>> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        val path = "families/$familyId/expenses"
+        return try {
+            val safeSize = pageSize.coerceIn(1, 200)
+            var query = buildExpensesListQuery(familyId, uid, isOwner, safeSize.toLong())
+            if (startAfterDoc != null) {
+                query = query.startAfter(startAfterDoc)
+            }
+            val snap = withTimeout(15_000L) { query.get().await() }
+            val items = snap.toObjects(ExpenseDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            Result.success(
+                FirestorePage(
+                    items = items,
+                    lastSnapshot = snap.documents.lastOrNull(),
+                    hasMore = snap.size() >= safeSize
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeNotes(familyId: String, limitCount: Long = 100L): Flow<List<NoteDoc>> = flow {
         val uid = requireUserId()
         val path = "families/$familyId/notes"
         emitAll(
             db.collection("families").document(familyId).collection("notes")
+                .whereArrayContains("readableByUids", uid)
+                .orderBy("createdAtMillis", Query.Direction.DESCENDING)
+                .limit(limitCount.coerceIn(1L, 500L))
                 .snapshots()
                 .map { it.toObjects(NoteDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .catch { error ->
@@ -437,6 +500,39 @@ class FirestoreRemoteDataSource private constructor(
                     throw error
                 }
         )
+    }
+
+    suspend fun fetchNotesPage(
+        familyId: String,
+        pageSize: Int = 50,
+        startAfterDoc: DocumentSnapshot? = null
+    ): Result<FirestorePage<NoteDoc>> {
+        val uid = try { requireUserId() } catch (e: Exception) { return Result.failure(e) }
+        val path = "families/$familyId/notes"
+        return try {
+            val safeSize = pageSize.coerceIn(1, 200)
+            var query = db.collection("families").document(familyId).collection("notes")
+                .whereArrayContains("readableByUids", uid)
+                .orderBy("createdAtMillis", Query.Direction.DESCENDING)
+                .limit(safeSize.toLong())
+            if (startAfterDoc != null) {
+                query = query.startAfter(startAfterDoc)
+            }
+            val snap = withTimeout(15_000L) { query.get().await() }
+            val items = snap.toObjects(NoteDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            Result.success(
+                FirestorePage(
+                    items = items,
+                    lastSnapshot = snap.documents.lastOrNull(),
+                    hasMore = snap.size() >= safeSize
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
     }
 
     fun observeSettings(familyId: String): Flow<FamilySettingsDoc?> = flow {
@@ -475,17 +571,17 @@ class FirestoreRemoteDataSource private constructor(
         )
     }
 
-    fun observeActivity(familyId: String): Flow<List<ActivityDoc>> = flow {
+    fun observeActivity(familyId: String, limitCount: Long = 25L): Flow<List<ActivityDoc>> = flow {
         val uid = requireUserId()
         val path = "families/$familyId/activity"
         emitAll(
             db.collection("families").document(familyId).collection("activity")
                 .whereArrayContains("readableByUids", uid)
+                .orderBy("atMillis", Query.Direction.DESCENDING)
+                .limit(limitCount.coerceIn(1L, 100L))
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(ActivityDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.atMillis }
-                        .take(100)
                 }
                 .catch { error ->
                     val fe = generateSequence(error) { it.cause }
@@ -500,12 +596,13 @@ class FirestoreRemoteDataSource private constructor(
         )
     }
 
-    fun observeMembers(familyId: String): Flow<List<MemberDoc>> = flow {
+    fun observeMembers(familyId: String, limitCount: Long = 50L): Flow<List<MemberDoc>> = flow {
         val uid = requireUserId()
         val path = "families/$familyId/members"
         emitAll(
             db.collection("families").document(familyId).collection("members")
                 .whereArrayContains("readableByUids", uid)
+                .limit(limitCount.coerceIn(1L, 100L))
                 .snapshots()
                 .map { it.toObjects(MemberDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .catch { error ->
@@ -519,11 +616,13 @@ class FirestoreRemoteDataSource private constructor(
         )
     }
 
-    fun observeInvites(): Flow<List<InviteDoc>> = flow {
+    fun observeInvites(limitCount: Long = 50L): Flow<List<InviteDoc>> = flow {
         val uid = requireUserId()
         emitAll(
             db.collection("family_invites")
                 .whereEqualTo("ownerUid", uid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(limitCount.coerceIn(1L, 100L))
                 .snapshots()
                 .map { it.toObjects(InviteDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
                 .catch { error ->
@@ -555,14 +654,34 @@ class FirestoreRemoteDataSource private constructor(
     suspend fun updateMemberStatusAndRole(familyId: String, memberUid: String, role: String, status: String): Result<Unit> {
         val path = "families/$familyId/members/$memberUid"
         return try {
-            requireUserId()
-            db.document(path).update(
+            val uid = requireUserId()
+            val familyRef = db.collection("families").document(familyId)
+            val memberRef = familyRef.collection("members").document(memberUid)
+            val batch = db.batch()
+            batch.update(
+                memberRef,
                 mapOf(
                     "role" to role,
                     "status" to status,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            )
+            // Keep authoritative family roster in sync when blocking or restoring a non-owner member.
+            if (memberUid != uid) {
+                val rosterOp = if (status == "BLOCKED") {
+                    FieldValue.arrayRemove(memberUid)
+                } else {
+                    FieldValue.arrayUnion(memberUid)
+                }
+                batch.update(
+                    familyRef,
+                    mapOf(
+                        "memberUids" to rosterOp,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            withTimeout(15_000L) { batch.commit().await() }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -600,11 +719,17 @@ class FirestoreRemoteDataSource private constructor(
                 "defaultCurrency" to defaultCurrency.take(10),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            val snap = db.document(path).get().await()
-            if (snap.exists()) {
-                db.document(path).update(updateFields).await()
-            } else {
-                db.document(path).set(updateFields + ("createdAt" to FieldValue.serverTimestamp())).await()
+            val docRef = db.document(path)
+            try {
+                withTimeout(15_000L) { docRef.update(updateFields).await() }
+            } catch (fe: FirebaseFirestoreException) {
+                if (fe.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                    withTimeout(15_000L) {
+                        docRef.set(updateFields + ("createdAt" to FieldValue.serverTimestamp())).await()
+                    }
+                } else {
+                    throw fe
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

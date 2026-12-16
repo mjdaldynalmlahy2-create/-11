@@ -942,9 +942,7 @@ class MainViewModel(
                     old.first == new.first &&
                         old.second.activeFamilyId == new.second.activeFamilyId &&
                         old.second.syncMode == new.second.syncMode &&
-                        old.second.activeRole == new.second.activeRole &&
-                        old.second.notificationsEnabled == new.second.notificationsEnabled &&
-                        old.second.visitorNotificationsEnabled == new.second.visitorNotificationsEnabled
+                        old.second.activeRole == new.second.activeRole
                 }
                 .collectLatest { (uid, prefs) ->
                     val familyId = prefs.activeFamilyId
@@ -954,42 +952,54 @@ class MainViewModel(
                             repo.syncEngine.runSyncNow(isManual = false)
                         }
 
-                        // Keep both listeners scoped to this exact account/family/settings state.
-                        // collectLatest cancels this scope when one of the observed settings changes.
-                        coroutineScope {
-                            launch {
-                                try {
-                                    repo.remote.observeSettings(familyId).collect { remoteSettings ->
-                                        if (remoteSettings != null) {
-                                            repo.prefs.setBlockViewers(remoteSettings.blockViewers)
-                                            repo.prefs.setMonthlyBudgetMinor(remoteSettings.monthlyBudgetMinor)
-                                            repo.prefs.setCustomTickerText(remoteSettings.tickerText)
-                                            if (remoteSettings.defaultCurrency.isNotBlank()) {
-                                                repo.prefs.setDefaultCurrency(remoteSettings.defaultCurrency)
-                                            }
-                                            if (remoteSettings.reminderTime.isNotBlank() && prefs.activeRole != "VIEWER") {
-                                                repo.prefs.setReminderTime(remoteSettings.reminderTime)
-                                            }
-                                            repo.prefs.setHiddenItems(remoteSettings.hiddenItems.toSet())
-                                        }
+                        try {
+                            repo.remote.observeSettings(familyId).collect { remoteSettings ->
+                                if (remoteSettings != null) {
+                                    repo.prefs.setBlockViewers(remoteSettings.blockViewers)
+                                    repo.prefs.setMonthlyBudgetMinor(remoteSettings.monthlyBudgetMinor)
+                                    repo.prefs.setCustomTickerText(remoteSettings.tickerText)
+                                    if (remoteSettings.defaultCurrency.isNotBlank()) {
+                                        repo.prefs.setDefaultCurrency(remoteSettings.defaultCurrency)
                                     }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
+                                    if (remoteSettings.reminderTime.isNotBlank() && prefs.activeRole != "VIEWER") {
+                                        repo.prefs.setReminderTime(remoteSettings.reminderTime)
+                                    }
+                                    repo.prefs.setHiddenItems(remoteSettings.hiddenItems.toSet())
                                 }
                             }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+        }
 
-                            if (
-                                prefs.activeRole == "OWNER" &&
-                                prefs.notificationsEnabled &&
-                                prefs.visitorNotificationsEnabled
-                            ) {
-                                launch {
-                                    var firstSnapshot = true
-                                    val notifiedIds = HashSet<String>()
-                                    var lastSeenAt = prefs.lastSeenViewerActivityAtMillis
-                                    try {
-                                        repo.remote.observeActivity(familyId).collect { activities ->
+        viewModelScope.launch {
+            combine(authState, settings) { auth, prefs -> auth.firebaseUid to prefs }
+                .distinctUntilChanged { old, new ->
+                    old.first == new.first &&
+                        old.second.activeFamilyId == new.second.activeFamilyId &&
+                        old.second.syncMode == new.second.syncMode &&
+                        old.second.activeRole == new.second.activeRole &&
+                        old.second.notificationsEnabled == new.second.notificationsEnabled &&
+                        old.second.visitorNotificationsEnabled == new.second.visitorNotificationsEnabled
+                }
+                .collectLatest { (uid, prefs) ->
+                    val familyId = prefs.activeFamilyId
+                    if (
+                        !uid.isNullOrBlank() &&
+                        familyId.isNotBlank() &&
+                        prefs.syncMode != SyncMode.OFFLINE_FROZEN &&
+                        prefs.activeRole == "OWNER" &&
+                        prefs.notificationsEnabled &&
+                        prefs.visitorNotificationsEnabled
+                    ) {
+                        var firstSnapshot = true
+                        val notifiedIds = HashSet<String>()
+                        var lastSeenAt = prefs.lastSeenViewerActivityAtMillis
+                        try {
+                            repo.remote.observeActivity(familyId).collect { activities ->
                                             val memberActivities = activities.filter { activity ->
                                                 activity.uid != uid &&
                                                     !activity.role.equals("OWNER", ignoreCase = true)
@@ -1059,12 +1069,9 @@ class MainViewModel(
                                                 }
                                             }
                                         }
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (_: Exception) {
-                                    }
-                                }
-                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
                         }
                     }
                 }

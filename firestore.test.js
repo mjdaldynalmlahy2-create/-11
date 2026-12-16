@@ -699,3 +699,348 @@ test("Removing a UID from family.memberUids blocks nested reads even if its memb
       .get()
   );
 });
+
+test("Expenses accept optional categoryGroup and reject ghost fields on subcollections", async () => {
+  await seedFamilyAndMembers();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+  const nowMillis = Date.now() - 2000;
+
+  // Expense with categoryGroup succeeds
+  await assertSucceeds(
+    ownerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("expenses")
+      .doc("EXP-CAT")
+      .set({
+        familyId: FAMILY_ID,
+        ownerUid: OWNER_UID,
+        readableByUids: [OWNER_UID, VIEWER_UID],
+        itemName: "خبز",
+        itemKey: "خبز",
+        beneficiary: "البيت",
+        amountMinor: 2500,
+        currency: "YER",
+        categoryGroup: "مواد غذائية",
+        notes: "",
+        spentAtMillis: nowMillis,
+        createdAtMillis: nowMillis,
+        createdBy: OWNER_UID,
+        createdByName: "مجد الدين",
+        updatedBy: OWNER_UID,
+        version: 1,
+        hidden: false,
+        editedManually: false,
+        contentSig: "cat-123",
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+
+  // Ghost field on expense rejected
+  await assertFails(
+    ownerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("expenses")
+      .doc("EXP-GHOST")
+      .set({
+        familyId: FAMILY_ID,
+        ownerUid: OWNER_UID,
+        readableByUids: [OWNER_UID, VIEWER_UID],
+        itemName: "خبز",
+        itemKey: "خبز",
+        beneficiary: "البيت",
+        amountMinor: 2500,
+        currency: "YER",
+        notes: "",
+        spentAtMillis: nowMillis,
+        createdAtMillis: nowMillis,
+        createdBy: OWNER_UID,
+        createdByName: "مجد الدين",
+        updatedBy: OWNER_UID,
+        version: 1,
+        hidden: false,
+        editedManually: false,
+        contentSig: "ghost-123",
+        shadowFlag: true,
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+
+  // Ghost field on budget rejected
+  await assertFails(
+    ownerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("budgets")
+      .doc("BGT_1")
+      .set({
+        familyId: FAMILY_ID,
+        ownerUid: OWNER_UID,
+        readableByUids: [OWNER_UID],
+        itemKey: "خبز",
+        displayName: "خبز",
+        monthlyBudgetMinor: 10000,
+        updatedBy: OWNER_UID,
+        extraSecret: "hacked",
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+});
+
+test("Blocked member cannot update self or access subcollections; non-existent doc get behaves securely", async () => {
+  await seedFamilyAndMembers();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const viewerDb = testEnv.authenticatedContext(VIEWER_UID).firestore();
+  const strangerDb = testEnv.authenticatedContext(STRANGER_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  // Active member can check existence of missing expense doc cleanly
+  await assertSucceeds(
+    ownerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("expenses")
+      .doc("EXP-NONEXISTENT")
+      .get()
+  );
+
+  // Stranger cannot probe missing expense doc
+  await assertFails(
+    strangerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("expenses")
+      .doc("EXP-NONEXISTENT")
+      .get()
+  );
+
+  // List on root families or settings subcollection is blocked
+  await assertFails(ownerDb.collection("families").get());
+  await assertFails(
+    ownerDb.collection("families").doc(FAMILY_ID).collection("settings").get()
+  );
+
+  // Owner blocks viewer in member doc
+  await assertSucceeds(
+    ownerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("members")
+      .doc(VIEWER_UID)
+      .update({ status: "BLOCKED", updatedAt: now })
+  );
+
+  // Blocked member cannot self-update lastSeenAtMillis or read settings
+  await assertFails(
+    viewerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("members")
+      .doc(VIEWER_UID)
+      .update({
+        lastSeenAtMillis: Date.now() - 500,
+        updatedAt: new Date(Date.now() - 500),
+      })
+  );
+  await assertFails(
+    viewerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("settings")
+      .doc("main")
+      .get()
+  );
+});
+
+test("Notes, activity, and feedback enforce role integrity, initial status, and UID isolation", async () => {
+  await seedFamilyAndMembers();
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID).firestore();
+  const viewerDb = testEnv.authenticatedContext(VIEWER_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+  const nowMillis = Date.now() - 2000;
+
+  // Viewer cannot spoof authorRole = OWNER or pre-fill REPLIED/adminReply on create
+  await assertFails(
+    viewerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("notes")
+      .doc("NOTE-SPOOF-ROLE")
+      .set({
+        familyId: FAMILY_ID,
+        ownerUid: OWNER_UID,
+        readableByUids: [OWNER_UID, VIEWER_UID],
+        text: "ملاحظة",
+        authorUid: VIEWER_UID,
+        authorName: "علي",
+        authorRole: "OWNER",
+        type: "GENERAL",
+        status: "PENDING",
+        createdAtMillis: nowMillis,
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+
+  await assertFails(
+    viewerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("notes")
+      .doc("NOTE-SPOOF-REPLY")
+      .set({
+        familyId: FAMILY_ID,
+        ownerUid: OWNER_UID,
+        readableByUids: [OWNER_UID, VIEWER_UID],
+        text: "ملاحظة",
+        authorUid: VIEWER_UID,
+        authorName: "علي",
+        authorRole: "VIEWER",
+        type: "GENERAL",
+        status: "REPLIED",
+        adminReply: "تم",
+        createdAtMillis: nowMillis,
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+
+  // Valid note create by viewer succeeds and owner can reply
+  const noteRef = viewerDb
+    .collection("families")
+    .doc(FAMILY_ID)
+    .collection("notes")
+    .doc("NOTE-OK");
+  await assertSucceeds(
+    noteRef.set({
+      familyId: FAMILY_ID,
+      ownerUid: OWNER_UID,
+      readableByUids: [OWNER_UID, VIEWER_UID],
+      text: "يرجى مراجعة فاتورة الكهرباء",
+      authorUid: VIEWER_UID,
+      authorName: "علي",
+      authorRole: "VIEWER",
+      type: "GENERAL",
+      status: "PENDING",
+      createdAtMillis: nowMillis,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    ownerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("notes")
+      .doc("NOTE-OK")
+      .update({
+        status: "REPLIED",
+        adminReply: "تمت المراجعة",
+        repliedByName: "مجد الدين",
+        repliedAtMillis: Date.now() - 1000,
+        updatedAt: new Date(Date.now() - 1000),
+      })
+  );
+
+  // Activity rejects role spoofing, accepts valid viewer activity, and allows owner + author read
+  await assertFails(
+    viewerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("activity")
+      .doc("ACT-SPOOF")
+      .set({
+        familyId: FAMILY_ID,
+        ownerUid: OWNER_UID,
+        readableByUids: [OWNER_UID, VIEWER_UID],
+        uid: VIEWER_UID,
+        displayName: "علي",
+        role: "OWNER",
+        atMillis: nowMillis,
+        deviceLabel: "Pixel",
+        createdAt: now,
+      })
+  );
+  await assertSucceeds(
+    viewerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("activity")
+      .doc("ACT-OK")
+      .set({
+        familyId: FAMILY_ID,
+        ownerUid: OWNER_UID,
+        readableByUids: [OWNER_UID, VIEWER_UID],
+        uid: VIEWER_UID,
+        displayName: "علي",
+        role: "VIEWER",
+        atMillis: nowMillis,
+        deviceLabel: "Pixel",
+        createdAt: now,
+      })
+  );
+  await assertSucceeds(
+    viewerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("activity")
+      .doc("ACT-OK")
+      .get()
+  );
+  await assertSucceeds(
+    ownerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("activity")
+      .doc("ACT-OK")
+      .get()
+  );
+
+  // Feedback rejects spoofed readableByUids and allows valid submission
+  await assertFails(
+    viewerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("feedback")
+      .doc("FB-SPOOF")
+      .set({
+        familyId: FAMILY_ID,
+        ownerUid: OWNER_UID,
+        readableByUids: [OWNER_UID, VIEWER_UID, STRANGER_UID],
+        uid: VIEWER_UID,
+        rating: 5,
+        comment: "ممتاز",
+        atMillis: nowMillis,
+        appVersion: "2.0.7",
+        androidVersion: "15",
+        locale: "ar",
+        createdAt: now,
+      })
+  );
+  await assertSucceeds(
+    viewerDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("feedback")
+      .doc("FB-OK")
+      .set({
+        familyId: FAMILY_ID,
+        ownerUid: OWNER_UID,
+        readableByUids: [OWNER_UID, VIEWER_UID],
+        uid: VIEWER_UID,
+        rating: 5,
+        comment: "تطبيق مرتب",
+        atMillis: nowMillis,
+        appVersion: "2.0.7",
+        androidVersion: "15",
+        locale: "ar",
+        createdAt: now,
+      })
+  );
+});
+
