@@ -2,6 +2,12 @@ name: Publish signed Android update
 
 on:
   push:
+    branches:
+      - main
+      - "release/**"
+    tags:
+      - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -12,7 +18,7 @@ concurrency:
 
 jobs:
   publish:
-    if: startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v')
     name: Build, sign, and publish APK update
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -73,11 +79,22 @@ jobs:
           set -euo pipefail
           if [[ "$GITHUB_REF_TYPE" == "branch" && "$GITHUB_REF_NAME" == release/* ]]; then
             RELEASE_TAG="${GITHUB_REF_NAME#release/}"
-          else
+          elif [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
             RELEASE_TAG="$GITHUB_REF_NAME"
+          else
+            APP_VER_FROM_GRADLE="$(python3 - <<'PY'
+import re
+txt = open("app/build.gradle.kts", encoding="utf-8").read()
+m = re.search(r'val\s+appVersionName\s*=.*?"([0-9]+\.[0-9]+\.[0-9]+)"', txt)
+if not m:
+    raise SystemExit("Could not find appVersionName in app/build.gradle.kts")
+print(m.group(1))
+PY
+)"
+            RELEASE_TAG="v${APP_VER_FROM_GRADLE}"
           fi
           if [[ ! "$RELEASE_TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-            echo "Use a release branch release/v2.0.1 or a stable tag v2.0.1." >&2
+            echo "Use a release branch release/v2.0.1, a stable tag v2.0.1, or valid appVersionName in app/build.gradle.kts." >&2
             exit 1
           fi
           MAJOR="${BASH_REMATCH[1]}"
