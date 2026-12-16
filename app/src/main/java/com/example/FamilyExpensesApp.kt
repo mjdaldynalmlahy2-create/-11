@@ -49,6 +49,7 @@ open class FamilyExpensesApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        LauncherIconRotation.initialize(this)
         if (FirebaseApp.getApps(this).isEmpty()) {
             runCatching { FirebaseApp.initializeApp(this) }
         }
