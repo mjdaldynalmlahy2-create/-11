@@ -429,4 +429,22 @@ class AppUpdateManagerTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(vm.updateState.value is AppUpdateState.Checking)
     }
+
+    @Test
+    fun `BuildConfig versionCode matches semantic versionName and formats splash string dynamically`() {
+        val parts = BuildConfig.VERSION_NAME.split('.')
+        assertEquals("Expected major.minor.patch versionName", 3, parts.size)
+        val major = parts[0].toInt()
+        val minor = parts[1].toInt()
+        val patch = parts[2].toInt()
+        val expectedCode = major * 10000 + minor * 100 + patch
+        assertEquals(expectedCode, BuildConfig.VERSION_CODE)
+        assertTrue("Expected bumped versionCode >= 20006", BuildConfig.VERSION_CODE >= 20006)
+
+        val context = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
+        assertEquals(
+            "الإصدار ${BuildConfig.VERSION_NAME}",
+            context.getString(R.string.splash_version, BuildConfig.VERSION_NAME)
+        )
+    }
 }

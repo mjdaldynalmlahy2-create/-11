@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import android.app.Activity
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
@@ -88,10 +89,12 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -242,22 +245,22 @@ class MainViewModel(
     val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
 
     val settings: StateFlow<AppUserSettings> = repo.prefs.settingsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppUserSettings())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppUserSettings())
 
     val lockoutState: StateFlow<LockoutState> = repo.securityManager.lockoutFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, LockoutState())
 
     val biometricEnabled: StateFlow<Boolean> = repo.securityManager.biometricEnabledFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val appLockEnabled: StateFlow<Boolean> = repo.securityManager.appLockEnabledFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val flagSecureEnabled: StateFlow<Boolean> = repo.securityManager.flagSecureEnabledFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val hasLocalPin: StateFlow<Boolean> = repo.securityManager.hasLocalPinFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val syncProgress: StateFlow<SyncProgressState> = repo.syncEngine.progress
     val pendingSyncCount: StateFlow<Int> = repo.pendingSyncCount
@@ -619,14 +622,36 @@ class MainViewModel(
 
     private fun observeAuthAndStartup() {
         viewModelScope.launch {
+            val startupMs = SystemClock.elapsedRealtime()
             try {
                 val u = authOrNull?.currentUser
-                var s = repo.prefs.settingsFlow.first()
-                var startupError: String? = null
+                val (initialSettings, lockCheck) = coroutineScope {
+                    val settingsDef = async(Dispatchers.IO) { repo.prefs.settingsFlow.first() }
+                    val lockDef = async(Dispatchers.IO) { repo.securityManager.resolveStartupLockCheck() }
+                    settingsDef.await() to lockDef.await()
+                }
+                var s = initialSettings
                 val current = _authState.value
+                var verifyCloudInBackground = false
+
+                val willShowAppLock = lockCheck.appLockEnabled && lockCheck.hasValidCredential
+                fun applyStartupAppLockIfNeeded() {
+                    if (lockCheck.appLockEnabled) {
+                        if (lockCheck.hasValidCredential) {
+                            _lockErrorMessage.value = null
+                            _appLocked.value = true
+                        } else {
+                            launch(Dispatchers.IO) { repo.securityManager.setAppLockEnabled(false) }
+                        }
+                    }
+                }
+
                 if (u != null) {
                     if (s.isOfflineLocalMode) {
-                        repo.ensureLocalWorkspaceScope("firebase:${u.uid}:offline")
+                        withContext(Dispatchers.IO) {
+                            repo.ensureLocalWorkspaceScope("firebase:${u.uid}:offline")
+                        }
+                        applyStartupAppLockIfNeeded()
                         _authState.value = current.copy(
                             initialized = true,
                             firebaseUid = u.uid,
@@ -635,44 +660,31 @@ class MainViewModel(
                             isOfflineLocalMode = true,
                             isSecretSingleUserMode = false
                         )
-                    } else {
-                        val profile = repo.remote.loadOrCreateUserProfile().getOrNull()
-                        ensureFirebaseWorkspaceScope(u.uid, profile?.familyId)
-                        if (profile == null) {
-                            repo.prefs.clearFamilySession()
-                            startupError = "تعذر التحقق من حسابك لدى Firebase. تم إخفاء مساحة العائلة حتى عودة الاتصال وإعادة التحقق."
-                        } else if (profile.familyId.isNotBlank()) {
-                            val family = repo.remote.getFamily(profile.familyId).getOrNull()
-                            val member = repo.remote.getMember(profile.familyId, u.uid).getOrNull()
-                            when {
-                                member?.status == "BLOCKED" -> {
-                                    repo.ensureLocalWorkspaceScope("firebase:${u.uid}:blocked")
-                                    repo.prefs.clearFamilySession()
-                                    startupError = "🚫 تم حظر وصولك لهذه العائلة من قبل المدير"
-                                }
-                                family != null && ((member?.status == "ACTIVE" && u.uid in family.memberUids) || family.ownerUid == u.uid) -> {
-                                    val role = when {
-                                        member != null && member.role.isNotBlank() -> member.role
-                                        family.ownerUid == u.uid -> "OWNER"
-                                        profile.role == "EDITOR" || profile.role == "VIEWER" -> profile.role
-                                        else -> "VIEWER"
-                                    }
-                                    repo.prefs.setActiveFamilySession(
-                                        familyId = profile.familyId,
-                                        familyName = family.name.ifBlank { "العائلة" },
-                                        role = role,
-                                        ownerUid = family.ownerUid.ifBlank { u.uid }
-                                    )
-                                }
-                                else -> {
-                                    repo.prefs.clearFamilySession()
-                                    startupError = "تعذر التحقق من عضويتك في العائلة. أعد المحاولة عند توفر اتصال الإنترنت."
-                                }
-                            }
-                        } else {
-                            repo.prefs.clearFamilySession()
+                    } else if (s.activeFamilyId.isNotBlank()) {
+                        // Fast path: trust cached family workspace immediately so the PIN/biometric
+                        // lock screen appears without blocking on Firestore network latency, then
+                        // verify membership/status asynchronously in the background.
+                        withContext(Dispatchers.IO) {
+                            ensureFirebaseWorkspaceScope(u.uid, s.activeFamilyId)
                         }
-                        s = repo.prefs.settingsFlow.first()
+                        applyStartupAppLockIfNeeded()
+                        _authState.value = current.copy(
+                            initialized = true,
+                            firebaseUid = u.uid,
+                            email = u.email,
+                            displayName = current.displayName ?: u.displayName,
+                            isOfflineLocalMode = false,
+                            isSecretSingleUserMode = false
+                        )
+                        verifyCloudInBackground = true
+                    } else {
+                        val (resolvedSettings, startupError) = withContext(Dispatchers.IO) {
+                            fetchAndApplyCloudMembership(u)
+                        }
+                        s = resolvedSettings
+                        if (s.activeFamilyId.isNotBlank() || s.isOfflineLocalMode) {
+                            applyStartupAppLockIfNeeded()
+                        }
                         _authState.value = current.copy(
                             initialized = true,
                             firebaseUid = u.uid,
@@ -685,10 +697,15 @@ class MainViewModel(
                     }
                 } else {
                     if (s.isSecretSingleUserMode) {
-                        repo.ensureLocalWorkspaceScope("device:secret-local")
+                        withContext(Dispatchers.IO) {
+                            repo.ensureLocalWorkspaceScope("device:secret-local")
+                        }
+                        applyStartupAppLockIfNeeded()
                     } else if (s.activeFamilyId.isNotBlank() || s.isOfflineLocalMode) {
-                        repo.prefs.clearFamilySession()
-                        s = repo.prefs.settingsFlow.first()
+                        withContext(Dispatchers.IO) {
+                            repo.prefs.clearFamilySession()
+                            s = repo.prefs.settingsFlow.first()
+                        }
                     }
                     _authState.value = current.copy(
                         initialized = true,
@@ -697,9 +714,21 @@ class MainViewModel(
                         displayName = current.displayName ?: s.visitorName.takeIf { it.isNotBlank() }
                     )
                 }
-                // Splash waits 1.4s minimum
-                delay(1400L)
+
+                val hasWorkspace = (u != null && (s.activeFamilyId.isNotBlank() || s.isOfflineLocalMode)) || s.isSecretSingleUserMode
+                // Show PIN/Biometric lock immediately when enabled; otherwise keep a crisp 180ms
+                // minimum total splash floor from ViewModel init so cold-start frame 0 settles cleanly.
+                if (!(hasWorkspace && willShowAppLock)) {
+                    val remaining = (180L - (SystemClock.elapsedRealtime() - startupMs)).coerceAtLeast(0L)
+                    if (remaining > 0L) delay(remaining)
+                }
                 _splashDone.value = true
+
+                if (verifyCloudInBackground && u != null) {
+                    launch(Dispatchers.IO) {
+                        verifyCloudWorkspaceInBackground(u)
+                    }
+                }
 
                 if (!autoUpdateCheckedOnce) {
                     autoUpdateCheckedOnce = true
@@ -707,24 +736,16 @@ class MainViewModel(
                     checkForUpdates(isManual = false)
                 }
 
-                if ((u != null && (s.activeFamilyId.isNotBlank() || s.isOfflineLocalMode)) || s.isSecretSingleUserMode) {
-                    if (repo.securityManager.appLockEnabledFlow.first()) {
-                        if (repo.securityManager.hasValidUnlockCredential()) {
-                            _lockErrorMessage.value = null
-                            _appLocked.value = true
-                        } else {
-                            repo.securityManager.setAppLockEnabled(false)
+                if (hasWorkspace) {
+                    launch(Dispatchers.IO) {
+                        if (s.activeRole != "VIEWER") {
+                            runCatching { repo.seedFullYearDemoDataIfEligible() }
                         }
-                    }
-                    if (s.activeRole != "VIEWER") {
-                        runCatching { repo.seedFullYearDemoDataIfEligible() }
-                    }
-                    if (!s.securityPopupDisabled) {
-                        _showSecurityDialog.value = true
-                    }
-                    if (s.activeRole != "OWNER" && u != null && s.activeFamilyId.isNotBlank()) {
-                        val memberName = s.visitorName.ifBlank { u.displayName ?: "" }
-                        launch {
+                        if (!s.securityPopupDisabled) {
+                            _showSecurityDialog.value = true
+                        }
+                        if (!verifyCloudInBackground && s.activeRole != "OWNER" && u != null && s.activeFamilyId.isNotBlank()) {
+                            val memberName = s.visitorName.ifBlank { u.displayName ?: "" }
                             recordMemberEntryPresenceIfNeeded(
                                 uid = u.uid,
                                 familyId = s.activeFamilyId,
@@ -735,31 +756,31 @@ class MainViewModel(
                                 force = true
                             )
                         }
-                    }
-                    if (s.activeRole == "VIEWER") {
-                        repo.prefs.incrementViewerVisits()
-                        val updated = repo.prefs.settingsFlow.first()
-                        if (updated.viewerVisitCount >= 3 && !updated.viewerHasRated) {
-                            _showViewerRatingDialog.value = true
+                        if (s.activeRole == "VIEWER") {
+                            repo.prefs.incrementViewerVisits()
+                            val updated = repo.prefs.settingsFlow.first()
+                            if (updated.viewerVisitCount >= 3 && !updated.viewerHasRated) {
+                                _showViewerRatingDialog.value = true
+                            }
+                        } else if (s.lastPulledAtMillis == 0L && s.activeFamilyId.isNotBlank()) {
+                            _showSyncReminderDialog.value = true
                         }
-                    } else if (s.lastPulledAtMillis == 0L && s.activeFamilyId.isNotBlank()) {
-                        _showSyncReminderDialog.value = true
-                    }
-                }
 
-                // Monthly goal celebration: first open after a completed month where monthly budget was respected
-                if (s.monthlyBudgetMinor > 0L) {
-                    val cal = java.util.Calendar.getInstance().apply {
-                        add(java.util.Calendar.MONTH, -1)
-                    }
-                    val prevYm = DateTimeUtils.yearMonthKey(cal.timeInMillis)
-                    if (s.lastGoalCelebratedMonth != prevYm) {
-                        val active = repo.activeExpenses.first()
-                        val prevExpenses = active.filter { DateTimeUtils.yearMonthKey(it.spentAt) == prevYm }
-                        if (prevExpenses.isNotEmpty() && prevExpenses.sumOf { it.amountMinor } <= s.monthlyBudgetMinor) {
-                            repo.prefs.setLastGoalCelebratedMonth(prevYm)
-                            soundManager?.play(SoundEvent.GOAL_CELEBRATE)
-                            emitSnackbar("🎉 تهانينا! لم تتجاوز العائلة الميزانية في ${DateTimeUtils.formatYearMonthLabel(prevYm)}")
+                        // Monthly goal celebration: first open after a completed month where monthly budget was respected
+                        if (s.monthlyBudgetMinor > 0L) {
+                            val cal = java.util.Calendar.getInstance().apply {
+                                add(java.util.Calendar.MONTH, -1)
+                            }
+                            val prevYm = DateTimeUtils.yearMonthKey(cal.timeInMillis)
+                            if (s.lastGoalCelebratedMonth != prevYm) {
+                                val active = repo.activeExpenses.first()
+                                val prevExpenses = active.filter { DateTimeUtils.yearMonthKey(it.spentAt) == prevYm }
+                                if (prevExpenses.isNotEmpty() && prevExpenses.sumOf { it.amountMinor } <= s.monthlyBudgetMinor) {
+                                    repo.prefs.setLastGoalCelebratedMonth(prevYm)
+                                    soundManager?.play(SoundEvent.GOAL_CELEBRATE)
+                                    emitSnackbar("🎉 تهانينا! لم تتجاوز العائلة الميزانية في ${DateTimeUtils.formatYearMonthLabel(prevYm)}")
+                                }
+                            }
                         }
                     }
                 }
@@ -771,6 +792,105 @@ class MainViewModel(
                     errorMessage = _authState.value.errorMessage ?: e.localizedMessage
                 )
                 _splashDone.value = true
+            }
+        }
+    }
+
+    private suspend fun fetchAndApplyCloudMembership(u: FirebaseUser): Pair<AppUserSettings, String?> = coroutineScope {
+        var startupError: String? = null
+        val profile = repo.remote.loadOrCreateUserProfile().getOrNull()
+        ensureFirebaseWorkspaceScope(u.uid, profile?.familyId)
+        if (profile == null) {
+            repo.prefs.clearFamilySession()
+            startupError = "تعذر التحقق من حسابك لدى Firebase. تم إخفاء مساحة العائلة حتى عودة الاتصال وإعادة التحقق."
+        } else if (profile.familyId.isNotBlank()) {
+            val familyDef = async { repo.remote.getFamily(profile.familyId).getOrNull() }
+            val memberDef = async { repo.remote.getMember(profile.familyId, u.uid).getOrNull() }
+            val family = familyDef.await()
+            val member = memberDef.await()
+            when {
+                member?.status == "BLOCKED" -> {
+                    repo.ensureLocalWorkspaceScope("firebase:${u.uid}:blocked")
+                    repo.prefs.clearFamilySession()
+                    startupError = "🚫 تم حظر وصولك لهذه العائلة من قبل المدير"
+                }
+                family != null && ((member?.status == "ACTIVE" && u.uid in family.memberUids) || family.ownerUid == u.uid) -> {
+                    val role = when {
+                        member != null && member.role.isNotBlank() -> member.role
+                        family.ownerUid == u.uid -> "OWNER"
+                        profile.role == "EDITOR" || profile.role == "VIEWER" -> profile.role
+                        else -> "VIEWER"
+                    }
+                    repo.prefs.setActiveFamilySession(
+                        familyId = profile.familyId,
+                        familyName = family.name.ifBlank { "العائلة" },
+                        role = role,
+                        ownerUid = family.ownerUid.ifBlank { u.uid }
+                    )
+                }
+                else -> {
+                    repo.prefs.clearFamilySession()
+                    startupError = "تعذر التحقق من عضويتك في العائلة. أعد المحاولة عند توفر اتصال الإنترنت."
+                }
+            }
+        } else {
+            repo.prefs.clearFamilySession()
+        }
+        repo.prefs.settingsFlow.first() to startupError
+    }
+
+    private suspend fun verifyCloudWorkspaceInBackground(u: FirebaseUser) = coroutineScope {
+        val profile = repo.remote.loadOrCreateUserProfile().getOrNull() ?: return@coroutineScope
+        if (profile.familyId.isBlank()) {
+            repo.ensureLocalWorkspaceScope("firebase:${u.uid}:unassigned")
+            repo.prefs.clearFamilySession()
+            return@coroutineScope
+        }
+        ensureFirebaseWorkspaceScope(u.uid, profile.familyId)
+        val familyDef = async { repo.remote.getFamily(profile.familyId).getOrNull() }
+        val memberDef = async { repo.remote.getMember(profile.familyId, u.uid).getOrNull() }
+        val family = familyDef.await()
+        val member = memberDef.await()
+        when {
+            member?.status == "BLOCKED" -> {
+                repo.ensureLocalWorkspaceScope("firebase:${u.uid}:blocked")
+                repo.prefs.clearFamilySession()
+                _authState.value = _authState.value.copy(
+                    errorMessage = "🚫 تم حظر وصولك لهذه العائلة من قبل المدير"
+                )
+            }
+            family != null && ((member?.status == "ACTIVE" && u.uid in family.memberUids) || family.ownerUid == u.uid) -> {
+                val role = when {
+                    member != null && member.role.isNotBlank() -> member.role
+                    family.ownerUid == u.uid -> "OWNER"
+                    profile.role == "EDITOR" || profile.role == "VIEWER" -> profile.role
+                    else -> "VIEWER"
+                }
+                repo.prefs.setActiveFamilySession(
+                    familyId = profile.familyId,
+                    familyName = family.name.ifBlank { "العائلة" },
+                    role = role,
+                    ownerUid = family.ownerUid.ifBlank { u.uid }
+                )
+                val updatedSettings = repo.prefs.settingsFlow.first()
+                if (updatedSettings.activeRole != "OWNER") {
+                    val memberName = updatedSettings.visitorName.ifBlank { u.displayName ?: "" }
+                    recordMemberEntryPresenceIfNeeded(
+                        uid = u.uid,
+                        familyId = profile.familyId,
+                        ownerUid = family.ownerUid.ifBlank { u.uid },
+                        displayName = memberName,
+                        role = role,
+                        syncMode = updatedSettings.syncMode,
+                        force = true
+                    )
+                }
+            }
+            family != null -> {
+                repo.prefs.clearFamilySession()
+                _authState.value = _authState.value.copy(
+                    errorMessage = "تعذر التحقق من عضويتك في العائلة. أعد المحاولة عند توفر اتصال الإنترنت."
+                )
             }
         }
     }
@@ -968,6 +1088,7 @@ class MainViewModel(
 
     suspend fun attemptAutoSignIn(activity: Activity) {
         if (authOrNull?.currentUser != null) return
+        if (withContext(Dispatchers.IO) { repo.prefs.settingsFlow.first().isSecretSingleUserMode }) return
         val serverClientId = resolveGoogleServerClientId(activity) ?: return
         val cm = CredentialManager.create(activity)
         val googleIdOption = GetGoogleIdOption.Builder()

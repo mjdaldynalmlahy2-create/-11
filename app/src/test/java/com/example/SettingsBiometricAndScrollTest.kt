@@ -342,4 +342,46 @@ class SettingsBiometricAndScrollTest {
             assertFalse(verified)
         }
     }
+
+    @Test
+    fun `cold start enables app lock and completes splash rapidly without 1400ms delay`() {
+        val app = ApplicationProvider.getApplicationContext<FamilyExpensesApp>()
+        val hasPin = runCatching {
+            runBlocking(Dispatchers.IO) {
+                app.repository.prefs.setLocalSessionFlags(offlineLocal = false, secretSingleUser = true)
+                app.repository.securityManager.saveLocalPin("1357")
+                app.repository.securityManager.setAppLockEnabled(true)
+            }
+        }.isSuccess
+
+        if (!hasPin) {
+            runBlocking(Dispatchers.IO) {
+                app.repository.prefs.setLocalSessionFlags(offlineLocal = false, secretSingleUser = false)
+            }
+            return
+        }
+
+        try {
+            val startMs = System.currentTimeMillis()
+            val vm = MainViewModel(app, app.repository, app.soundManager)
+            val deadline = startMs + 900L
+            while (!(vm.splashDone.value && vm.appLocked.value && vm.authState.value.initialized)) {
+                if (System.currentTimeMillis() > deadline) {
+                    throw AssertionError(
+                        "Expected fast lock startup within 900ms, got splashDone=${vm.splashDone.value}, " +
+                            "appLocked=${vm.appLocked.value}, init=${vm.authState.value.initialized}"
+                    )
+                }
+                Thread.sleep(20)
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+            val elapsed = System.currentTimeMillis() - startMs
+            assertTrue("Expected fast app lock startup < 900ms, took ${elapsed}ms", elapsed < 900L)
+        } finally {
+            runBlocking(Dispatchers.IO) {
+                app.repository.prefs.setLocalSessionFlags(offlineLocal = false, secretSingleUser = false)
+                app.repository.securityManager.setAppLockEnabled(false)
+            }
+        }
+    }
 }

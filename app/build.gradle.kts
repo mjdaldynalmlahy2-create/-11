@@ -8,8 +8,8 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
-val appVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 20005
-val appVersionName = providers.gradleProperty("appVersionName").orNull ?: "2.0.5"
+val appVersionCode = providers.gradleProperty("appVersionCode").orNull?.toIntOrNull() ?: 20006
+val appVersionName = providers.gradleProperty("appVersionName").orNull ?: "2.0.6"
 
 android {
   namespace = "com.example"

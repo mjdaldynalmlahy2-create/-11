@@ -77,6 +77,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
+import com.example.BuildConfig
 import com.example.R
 import com.example.core.security.LockoutState
 import com.example.core.security.findFragmentActivity
@@ -214,7 +215,7 @@ fun SplashScreen() {
                 textAlign = TextAlign.Center
             )
             Text(
-                text = stringResource(R.string.splash_version),
+                text = stringResource(R.string.splash_version, BuildConfig.VERSION_NAME),
                 color = Color(0xFFDBEAFE),
                 style = MaterialTheme.typography.labelSmall
             )

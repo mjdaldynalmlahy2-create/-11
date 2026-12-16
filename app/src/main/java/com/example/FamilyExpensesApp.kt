@@ -18,6 +18,7 @@ import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -51,13 +52,15 @@ open class FamilyExpensesApp : Application(), Configuration.Provider {
         if (FirebaseApp.getApps(this).isEmpty()) {
             runCatching { FirebaseApp.initializeApp(this) }
         }
-        NotificationChannels.createAll(this)
         soundManager // Eagerly initialize & preload QUIET sounds asynchronously
-        FirestoreErrorHandler.attachDao(database.syncAndDiagnosticsDao())
         installUncaughtExceptionLogger()
         appScope.launch {
-            runCatching { repository.seedDefaultCurrenciesIfEmpty() }
-            runCatching { WorkScheduler.scheduleAll(this@FamilyExpensesApp) }
+            launch { runCatching { preferences.settingsFlow.first() } }
+            launch { runCatching { securityManager.warmUp() } }
+            launch { runCatching { NotificationChannels.createAll(this@FamilyExpensesApp) } }
+            launch { runCatching { FirestoreErrorHandler.attachDao(database.syncAndDiagnosticsDao()) } }
+            launch { runCatching { repository.seedDefaultCurrenciesIfEmpty() } }
+            launch { runCatching { WorkScheduler.scheduleAll(this@FamilyExpensesApp) } }
         }
     }
 

@@ -16,9 +16,11 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -30,6 +32,12 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 
 private val Context.securityDataStore by preferencesDataStore(name = "family_security_store")
+
+data class StartupLockCheckResult(
+    val appLockEnabled: Boolean,
+    val biometricEnabled: Boolean,
+    val hasValidCredential: Boolean
+)
 
 data class LockoutState(
     val failedAttempts: Int = 0,
@@ -45,6 +53,9 @@ data class LockoutState(
 }
 
 class SecurityManager(private val context: Context) {
+
+    @Volatile
+    private var cachedSecretKey: SecretKey? = null
 
     private object Keys {
         val FAILED_ATTEMPTS = intPreferencesKey("sec_failed_attempts")
@@ -83,6 +94,16 @@ class SecurityManager(private val context: Context) {
 
     val hasCustomViewerRolePasswordFlow: Flow<Boolean> =
         context.securityDataStore.data.map { !it[Keys.ENCRYPTED_VIEWER_ROLE_HASH].isNullOrBlank() }
+
+    suspend fun warmUp() = withContext(Dispatchers.IO) {
+        runCatching {
+            val prefs = context.securityDataStore.data.first()
+            if (prefs[Keys.APP_LOCK_ENABLED] == true) {
+                runCatching { getOrCreateKey() }
+            }
+        }
+        Unit
+    }
 
     suspend fun recordFailedAttempt(nowMillis: Long = System.currentTimeMillis()): LockoutState {
         var nextState = LockoutState()
@@ -128,47 +149,81 @@ class SecurityManager(private val context: Context) {
         context.securityDataStore.edit { it[Keys.FLAG_SECURE_ENABLED] = enabled }
     }
 
-    suspend fun recordBackgroundTimestamp(millis: Long = System.currentTimeMillis()) {
+    suspend fun recordBackgroundTimestamp(millis: Long = System.currentTimeMillis()) = withContext(Dispatchers.IO) {
         context.securityDataStore.edit { it[Keys.LAST_BACKGROUND_MS] = millis }
     }
 
-    suspend fun hasValidUnlockCredential(): Boolean {
-        val prefs = context.securityDataStore.data.first()
-        val encodedPin = prefs[Keys.ENCRYPTED_PIN_HASH]
-        // A stored value is not enough: verify that Android Keystore can still decrypt it.
-        val hasUsablePin = !encodedPin.isNullOrBlank() && decryptWithKeystore(encodedPin) != null
-        val biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false
-        return hasUsablePin || (biometricEnabled && isBiometricAvailable())
-    }
-
-    suspend fun shouldPromptAppLock(nowMillis: Long = System.currentTimeMillis()): Boolean {
+    suspend fun resolveStartupLockCheck(): StartupLockCheckResult = withContext(Dispatchers.IO) {
         val prefs = context.securityDataStore.data.first()
         val enabled = prefs[Keys.APP_LOCK_ENABLED] ?: false
-        if (!enabled) return false
-        // Never show an app-lock screen without a working unlock method.
-        if (!hasValidUnlockCredential()) {
-            context.securityDataStore.edit { it[Keys.APP_LOCK_ENABLED] = false }
-            return false
+        val biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false
+        if (!enabled) {
+            return@withContext StartupLockCheckResult(
+                appLockEnabled = false,
+                biometricEnabled = biometricEnabled,
+                hasValidCredential = false
+            )
         }
-        val lastBg = prefs[Keys.LAST_BACKGROUND_MS] ?: 0L
-        return lastBg > 0L && (nowMillis - lastBg) > 30_000L
+        val canBiometric = biometricEnabled && isBiometricAvailable()
+        if (canBiometric) {
+            return@withContext StartupLockCheckResult(
+                appLockEnabled = true,
+                biometricEnabled = true,
+                hasValidCredential = true
+            )
+        }
+        val encodedPin = prefs[Keys.ENCRYPTED_PIN_HASH]
+        val hasUsablePin = !encodedPin.isNullOrBlank() && decryptWithKeystore(encodedPin) != null
+        StartupLockCheckResult(
+            appLockEnabled = true,
+            biometricEnabled = biometricEnabled,
+            hasValidCredential = hasUsablePin
+        )
     }
 
-    suspend fun saveLocalPin(pin: String) {
+    suspend fun hasValidUnlockCredential(): Boolean = withContext(Dispatchers.IO) {
+        val prefs = context.securityDataStore.data.first()
+        val biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false
+        if (biometricEnabled && isBiometricAvailable()) return@withContext true
+        val encodedPin = prefs[Keys.ENCRYPTED_PIN_HASH]
+        // A stored value is not enough: verify that Android Keystore can still decrypt it.
+        !encodedPin.isNullOrBlank() && decryptWithKeystore(encodedPin) != null
+    }
+
+    suspend fun shouldPromptAppLock(nowMillis: Long = System.currentTimeMillis()): Boolean = withContext(Dispatchers.IO) {
+        val prefs = context.securityDataStore.data.first()
+        val enabled = prefs[Keys.APP_LOCK_ENABLED] ?: false
+        if (!enabled) return@withContext false
+        val lastBg = prefs[Keys.LAST_BACKGROUND_MS] ?: 0L
+        if (lastBg <= 0L || (nowMillis - lastBg) <= 30_000L) return@withContext false
+
+        val biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false
+        val hasValid = (biometricEnabled && isBiometricAvailable()) || run {
+            val encodedPin = prefs[Keys.ENCRYPTED_PIN_HASH]
+            !encodedPin.isNullOrBlank() && decryptWithKeystore(encodedPin) != null
+        }
+        if (!hasValid) {
+            context.securityDataStore.edit { it[Keys.APP_LOCK_ENABLED] = false }
+            return@withContext false
+        }
+        true
+    }
+
+    suspend fun saveLocalPin(pin: String) = withContext(Dispatchers.IO) {
         val hash = sha256(pin)
         val encrypted = encryptWithKeystore(hash)
         context.securityDataStore.edit { it[Keys.ENCRYPTED_PIN_HASH] = encrypted }
     }
 
-    suspend fun hasLocalPin(): Boolean {
+    suspend fun hasLocalPin(): Boolean = withContext(Dispatchers.IO) {
         val prefs = context.securityDataStore.data.first()
-        return !prefs[Keys.ENCRYPTED_PIN_HASH].isNullOrBlank()
+        !prefs[Keys.ENCRYPTED_PIN_HASH].isNullOrBlank()
     }
 
-    suspend fun verifyLocalPin(pin: String): Boolean {
+    suspend fun verifyLocalPin(pin: String): Boolean = withContext(Dispatchers.IO) {
         val prefs = context.securityDataStore.data.first()
-        val encoded = prefs[Keys.ENCRYPTED_PIN_HASH] ?: return false
-        val expected = decryptWithKeystore(encoded) ?: return false
+        val encoded = prefs[Keys.ENCRYPTED_PIN_HASH] ?: return@withContext false
+        val expected = decryptWithKeystore(encoded) ?: return@withContext false
         val verified = MessageDigest.isEqual(
             expected.toByteArray(Charsets.UTF_8),
             sha256(pin).toByteArray(Charsets.UTF_8)
@@ -182,7 +237,7 @@ class SecurityManager(private val context: Context) {
                 context.securityDataStore.edit { it[Keys.ENCRYPTED_PIN_HASH] = upgraded }
             }
         }
-        return verified
+        verified
     }
 
     suspend fun hasCustomManagerRolePassword(): Boolean =
@@ -472,9 +527,13 @@ class SecurityManager(private val context: Context) {
     }
 
     private fun getOrCreateKey(): SecretKey {
+        cachedSecretKey?.let { return it }
         val alias = "family_expenses_sec_key"
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
+        (ks.getKey(alias, null) as? SecretKey)?.let { existing ->
+            cachedSecretKey = existing
+            return existing
+        }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         gen.init(
             KeyGenParameterSpec.Builder(
@@ -485,7 +544,7 @@ class SecurityManager(private val context: Context) {
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .build()
         )
-        return gen.generateKey()
+        return gen.generateKey().also { cachedSecretKey = it }
     }
 
     private fun encryptWithKeystore(plain: String): String {
