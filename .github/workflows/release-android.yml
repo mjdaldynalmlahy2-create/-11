@@ -83,13 +83,13 @@ jobs:
             RELEASE_TAG="$GITHUB_REF_NAME"
           else
             APP_VER_FROM_GRADLE="$(python3 - <<'PY'
-import re
-txt = open("app/build.gradle.kts", encoding="utf-8").read()
-m = re.search(r'val\s+appVersionName\s*=.*?"([0-9]+\.[0-9]+\.[0-9]+)"', txt)
-if not m:
-    raise SystemExit("Could not find appVersionName in app/build.gradle.kts")
-print(m.group(1))
-PY
+          import re
+          txt = open("app/build.gradle.kts", encoding="utf-8").read()
+          m = re.search(r'val\s+appVersionName\s*=.*?"([0-9]+\.[0-9]+\.[0-9]+)"', txt)
+          if not m:
+              raise SystemExit("Could not find appVersionName in app/build.gradle.kts")
+          print(m.group(1))
+          PY
 )"
             RELEASE_TAG="v${APP_VER_FROM_GRADLE}"
           fi
