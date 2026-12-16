@@ -217,7 +217,11 @@ class ViewerPermissionsAndNotificationsTest {
         shadowOf(Looper.getMainLooper()).idle()
         composeRule.waitForIdle()
 
-        val afterPreset = runBlocking(Dispatchers.IO) { app.repository.prefs.settingsFlow.first() }
+        val afterPreset = runBlocking(Dispatchers.IO) {
+            withTimeout(5_000) {
+                app.repository.prefs.settingsFlow.first { it.reminderTime == "08:00" }
+            }
+        }
         assertEquals("08:00", afterPreset.reminderTime)
 
         // Manual Arabic-digit input also normalizes and persists
